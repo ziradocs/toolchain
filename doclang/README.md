@@ -88,15 +88,60 @@ and linted as without the flag, so the AST, the normalization and the diagnostic
 change. The value is one line: line breaks and control characters become spaces and bidi
 controls are removed. An empty or invisible-only value, one over 500 characters, and
 `--title` with `--format markdown` (whose output writes the document's own frontmatter) are
-usage errors, also with `--lint-only`.
+usage errors, also with `--lint-only`. Known limit: heading ids are assigned when the source is
+parsed, with the source's `title:`, and the flag does not reassign them. A section whose title
+contains `{{title}}` takes the id derived from the flag's value, counted like any other section
+title: the ids of level 2-6 headings are reserved first, and between two section titles the
+earlier one keeps the id and the later one takes `-2`. So links can move on both sides:
+
+- A heading whose id matched the source's title gets a suffix: with `title: Notas`,
+  `# {{title}}` and `## Notas`, `--title Otra` gives `#otra` and `#notas-2`, so a link to
+  `#notas` no longer reaches `## Notas`.
+- A heading whose id matches the flag's value can lose it to the `{{title}}` section: add a
+  later `# Otra` to that document and it becomes `#otra-2`, so a link to `#otra` reaches the
+  `{{title}}` section instead (in DOCX that section reads `{{title}}`, since DOCX does not
+  substitute it in the body). A `## Otra`, or a `# Otra` before the `{{title}}` section,
+  keeps `#otra`, and the `{{title}}` section takes `#otra-2`.
+
+HTML, PDF and DOCX agree on these ids. They stay unique and every TOC entry reaches its
+heading.
 
 Format caveats worth knowing up front: **DOCX** now honours `--toc`, `--numbering` and
 `--page-breaks` (previously it emitted a TOC unconditionally and ignored the other two), but
 does not yet emit cell shading. A link with a scheme (`https:`, `mailto:`) is a Word hyperlink,
 and a link to `#anchor` is an internal hyperlink to the bookmark of the heading whose HTML id is
-`anchor` (the id derived from its title, or a strict `SECTION`'s `id:`). A relative link, or an
+`anchor` (the id derived from its title, with `-2`, `-3`… when that derived id repeats, or a
+strict `SECTION`'s `id:`). A relative link, or an
 `#anchor` with no such heading, stays link-styled text. **Markdown** is partial —
 it skips PlantUML, maps and code groups, and emits charts as a placeholder fence.
+
+A heading with no Latin letters or digits gets the base id `seccion` (v2.61 gave it `id=""`)
+and counts in document order like any other heading, so it can take the id of a later heading
+titled `Seccion` or `Sección 2`. With `# 日本語` and `## Seccion`, the ids are `seccion` and
+`seccion-2` (v2.61: `""` and `seccion`), so a link to `#seccion` written for v2.61 reaches
+`# 日本語` instead of `## Seccion`. With `# 日本語`, `## Привет` and `## Sección 2`, the ids are
+`seccion`, `seccion-2` and `seccion-2-2` (v2.61: `""`, `""` and `seccion-2`), so a link to
+`#seccion-2` reaches `## Привет` instead of `## Sección 2`. The same holds in strict, and in
+HTML, PDF, DOCX and Markdown.
+
+Heading ids in **Markdown** are written as `{#id}` after the heading text, which is Pandoc and
+kramdown syntax: those readers take it as the heading's id, so `[x](#notas-2)` reaches the
+second `Notas`. GFM (GitHub, CommonMark) does not read it: it shows `{#id}` as part of the
+heading and derives its own id from that text, so links to it don't resolve there. doclang does
+not read it either: building the Markdown again leaves `{#id}` in the title (`# Notas {#notas-2}`
+becomes a section titled `Notas {#notas-2}`, id `notas-notas-2`). A level 2-6 heading writes
+its `{#id}` always, except one with no Latin letters or digits (id `seccion`, `seccion-N`) that
+no link of the document points to. A section title writes `{#id}` only when its id is not the
+one its title derives and something in the document links to it: a link to that id, or a
+`--toc` entry that the title in lowercase would not reach (a repeated title, a title with
+`{{variables}}`, or an id other than `seccion`/`seccion-N` with a suffix). Otherwise the section
+has no `{#id}` and the TOC links its title in lowercase, as before #267, so `# Введение` with no
+link to `#seccion` keeps `- [Введение](#введение)`, which GFM and Pandoc resolve; `# 🚀` keeps
+`- [🚀](#🚀)`, which resolves in neither, also as before. A document where no two headings get
+the same base id (a heading with no Latin letters counts as `seccion`), no section title has
+`{{variables}}` and no link points to a `seccion` id gives the same Markdown as before. Two
+`# Notas` with `--toc` give `- [Notas](#notas-2)` and `# Notas {#notas-2}`, which resolve in
+Pandoc and not in GFM.
 
 ### Themes
 

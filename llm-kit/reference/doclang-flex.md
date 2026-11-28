@@ -44,6 +44,16 @@ unless `--toc`/`--numbering` is passed.
 - Content before the first `#` (or the whole file, if it only uses
   `##`/`###`) is kept as a leading section with no heading; `##`/`###`
   keep their level there too.
+- Every heading gets a unique HTML id, in document order, sections included:
+  the first keeps the id derived from its text and repeats take `-2`, `-3`, …
+  (`# Setup` then `## Setup` give `#setup` and `#setup-2`; two `## Notes`
+  under different sections give `#notes` and `#notes-2`). A heading with no
+  Latin letters or digits gets `#seccion`. Link to a repeat with its suffix.
+- `seccion` counts like any other id: `# 日本語` then `## Seccion` give
+  `#seccion` and `#seccion-2`, and `# 日本語`, `## Привет`, `## Sección 2`
+  give `#seccion`, `#seccion-2` and `#seccion-2-2`. A link to `#seccion` or
+  `#seccion-2` written for v2.61 (where `# 日本語` had no id) reaches the
+  heading with no Latin letters, not `Seccion` or `Sección 2`.
 - A bare `---` line is treated as an ignorable separator (harmless, but
   unnecessary — you don't need slide-style `---` separators in DocLang).
 

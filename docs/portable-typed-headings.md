@@ -52,8 +52,16 @@ children of a slide, so both dialects produce the same AST for them. Flex also
 recognizes headings inside `:::` blocks, and those take their place in the
 sequence; strict has no heading syntax inside a block, so the strict
 formatters refuse a typed heading nested in a block instead of turning it into
-text (the DocLang flex formatter keeps it). DocLang anchors keep their
-existing rule (derived from the text, or `id:` on a strict `SECTION`).
+text (the DocLang flex formatter keeps it). DocLang anchors use the same
+counting without the `heading-` prefix (issue #267): derived from the text,
+unique in the document counting section titles too, `seccion` when the text
+leaves nothing, and an `id:` on a strict `SECTION` is never renamed. A
+`seccion` counts like any other id, so it can take the id of a later heading
+titled `Seccion` or `Sección 2`: `# 日本語` and `## Seccion` give `seccion` and
+`seccion-2` (v2.61: `""` and `seccion`), and a link to `#seccion` written for
+v2.61 reaches `# 日本語`; `# 日本語`, `## Привет` and `## Sección 2` give
+`seccion`, `seccion-2` and `seccion-2-2` (v2.61: `""`, `""` and `seccion-2`),
+and a link to `#seccion-2` reaches `## Привет`.
 
 ## AST
 

@@ -25,6 +25,49 @@ type MarkdownGenerator struct {
 	headingOffset int
 	// locate nombra la línea de un aviso (GeneratorOptions.LocateLine).
 	locate GeneratorOptions
+	// linkedAnchors son los ids a los que apunta un vínculo del documento
+	// ([x](#id) o href="#id"), recogidos por Generate antes de escribir el
+	// cuerpo. Un encabezado de nivel 2-6 con id de respaldo (seccion,
+	// seccion-N) solo escribe {#id} si está acá (ver renderElement).
+	linkedAnchors map[string]bool
+}
+
+// markdownLinkTargetPatterns reconocen el destino #id de un vínculo en el
+// Markdown que escribe este generador: [x](#id), [x](<#id>), [x](#id "t"),
+// la definición [x]: #id y el href="#id" de un HTML crudo.
+var markdownLinkTargetPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`\]\(\s*<?#([^)\s>"']+)`),
+	regexp.MustCompile(`(?m)^\s{0,3}\[[^\]]+\]:\s*<?#([^\s>]+)`),
+	regexp.MustCompile(`\bhref=["']#([^"']+)["']`),
+}
+
+func collectMarkdownLinkTargets(md string, into map[string]bool) {
+	for _, p := range markdownLinkTargetPatterns {
+		for _, m := range p.FindAllStringSubmatch(md, -1) {
+			into[m[1]] = true
+		}
+	}
+}
+
+// markdownFallbackAnchor es el id que reparte core cuando el texto de un
+// encabezado no deja ningún carácter para un id (anchors.DocumentFallback,
+// con su sufijo si se repite).
+var markdownFallbackAnchor = regexp.MustCompile(`^seccion(-[0-9]+)?$`)
+
+// isMarkdownFallbackAnchor dice si id es el de respaldo de un encabezado
+// cuyo texto no dio id (derived es renderer.DeriveAnchor del texto). Antes
+// de #267 ese encabezado no tenía id: un `## Цели` salía sin {#id}, y la
+// tabla de contenido enlazaba el título en minúsculas, que GFM y Pandoc
+// resuelven.
+func isMarkdownFallbackAnchor(id, derived string) bool {
+	return derived == "" && markdownFallbackAnchor.MatchString(id)
+}
+
+// markdownTOCSlug es el destino con que la tabla de contenido enlaza una
+// sección que no declara {#id}: el título en minúsculas con guiones, que
+// deja al visor destino resolverlo con su propio slug.
+func markdownTOCSlug(title string) string {
+	return strings.ToLower(strings.ReplaceAll(title, " ", "-"))
 }
 
 func markdownTypedPoints(items []ast.PointItem) bool {
@@ -266,14 +309,79 @@ func (m *MarkdownGenerator) Generate(doc *ast.AST, outputFile string, opts Gener
 
 	sectionHashes := strings.Repeat("#", sectionLevel)
 
+	// Vínculos del documento: el cuerpo se arma una vez con un logger mudo
+	// (renderElement solo avisa, no cambia estado) para saber a qué ids
+	// apunta algún [x](#id) antes de decidir qué encabezados lo declaran.
+	linked := map[string]bool{}
+	logger := m.logger
+	m.logger = util.NewNoop()
+	m.linkedAnchors = nil
+	for _, block := range doc.ContentBlocks {
+		if title, _ := block.SectionTitle(); title != "" {
+			collectMarkdownLinkTargets(title, linked)
+		}
+		for _, element := range block.Elements {
+			collectMarkdownLinkTargets(markdownElementImages(element, m.renderElement(element)), linked)
+		}
+	}
+	m.logger = logger
+	m.linkedAnchors = linked
+
+	// El id de cada encabezado de sección es el del HTML
+	// (renderer.DocumentSectionAnchors, issue #267, con el código literal de
+	// doclang). Cuando no es el que se deriva del título tal como lo escribe
+	// este Markdown (un id base repetido, un título sin caracteres para un
+	// id, o un título con {{variables}}, que el Markdown deja sin sustituir y
+	// el HTML deriva sustituido), la sección lo declara con {#id}, sintaxis
+	// de Pandoc y kramdown, solo si algo del documento lo necesita:
+	//
+	//   - un vínculo del documento apunta a ese id, o
+	//   - la tabla de contenido enlaza la sección y su título en minúsculas
+	//     no llega a ella: el título se repite (iría a la primera), tiene
+	//     {{variables}}, o su id, que no es de respaldo, lleva sufijo por otro
+	//     encabezado.
+	//
+	// Si nada lo necesita, la sección sale como antes de #267, sin {#id}:
+	// GFM no lee esa sintaxis y la mostraría en el título, y doclang tampoco
+	// la lee al volver a compilar el Markdown. Así, una sección sin letras
+	// latinas (id seccion o seccion-N) a la que ningún vínculo apunta y cuyo
+	// título no se repite sale igual que antes: `# Введение` deja en la tabla
+	// de contenido #введение, que GFM y Pandoc resuelven. `# 🚀` deja #🚀,
+	// que no resuelve en ninguno de los dos, igual que antes; declarar
+	// {#seccion} lo arreglaría en Pandoc a cambio de llaves visibles en GFM,
+	// y en un documento sin ids repetidos se prefiere la salida de antes.
+	sectionAnchors := renderer.DocumentSectionAnchors(doc, true)
+	declaredAnchor := make([]string, len(doc.ContentBlocks))
+	seenSlugs := map[string]bool{}
+	for i, block := range doc.ContentBlocks {
+		title, _ := block.SectionTitle()
+		if title == "" {
+			continue
+		}
+		slug := markdownTOCSlug(title)
+		repeated := seenSlugs[slug]
+		seenSlugs[slug] = true
+		anchor, derived := sectionAnchors[i], renderer.DeriveAnchor(title)
+		switch {
+		case anchor == derived:
+		case linked[anchor]:
+			declaredAnchor[i] = anchor
+		case opts.TOC && (repeated || !isMarkdownFallbackAnchor(anchor, derived)):
+			declaredAnchor[i] = anchor
+		}
+	}
+
 	// Table of contents
 	if opts.TOC {
 		fmt.Fprintf(&md, "%s Table of Contents\n\n", sectionHashes)
 		sectionNum := 1
-		for _, block := range doc.ContentBlocks {
+		for i, block := range doc.ContentBlocks {
 			title, numbered := block.SectionTitle()
 			if title != "" {
-				anchor := strings.ToLower(strings.ReplaceAll(title, " ", "-"))
+				anchor := markdownTOCSlug(title)
+				if declaredAnchor[i] != "" {
+					anchor = declaredAnchor[i]
+				}
 				if opts.Numbering && numbered {
 					fmt.Fprintf(&md, "- [%d. %s](#%s)\n", sectionNum, title, anchor)
 				} else {
@@ -292,10 +400,14 @@ func (m *MarkdownGenerator) Generate(doc *ast.AST, outputFile string, opts Gener
 	for i, block := range doc.ContentBlocks {
 		title, numbered := block.SectionTitle()
 		if title != "" {
+			idAttr := ""
+			if declaredAnchor[i] != "" {
+				idAttr = fmt.Sprintf(" {#%s}", declaredAnchor[i])
+			}
 			if opts.Numbering && numbered {
-				fmt.Fprintf(&md, "%s %d. %s\n\n", sectionHashes, sectionNum, title)
+				fmt.Fprintf(&md, "%s %d. %s%s\n\n", sectionHashes, sectionNum, title, idAttr)
 			} else {
-				fmt.Fprintf(&md, "%s %s\n\n", sectionHashes, title)
+				fmt.Fprintf(&md, "%s %s%s\n\n", sectionHashes, title, idAttr)
 			}
 			if numbered {
 				sectionNum++
@@ -339,6 +451,7 @@ func (m *MarkdownGenerator) renderElement(element ast.Element) string {
 		if elem.Level > 0 {
 			text := elem.Content
 			anchor := ""
+			linked := m.linkedAnchors
 			if m := headingHTMLPattern.FindStringSubmatch(elem.Content); m != nil {
 				text = m[1]
 				// issue #63 code review finding #1: text es HTML ya
@@ -368,8 +481,18 @@ func (m *MarkdownGenerator) renderElement(element ast.Element) string {
 				// difiere del sanitizeAnchor que usó el parser (acentos,
 				// emoji, puntuación se limpian distinto) o el auto-slug
 				// está deshabilitado.
+				//
+				// La excepción es el id de respaldo (seccion, seccion-N) que
+				// core le da desde #267 a un encabezado sin letras latinas,
+				// que antes no tenía id: sale sin {#id}, como antes, salvo
+				// que un vínculo del documento apunte a ese id. GFM no lee
+				// {#id} y lo mostraría en el título.
 				if idm := headingIDPattern.FindStringSubmatch(elem.Content); idm != nil && idm[1] != "" {
-					anchor = fmt.Sprintf(" {#%s}", idm[1])
+					fallback := elem.HeadingSource != "" && !elem.HeadingAnchorDeclared &&
+						isMarkdownFallbackAnchor(idm[1], renderer.DeriveAnchor(elem.HeadingSource))
+					if !fallback || linked[idm[1]] {
+						anchor = fmt.Sprintf(" {#%s}", idm[1])
+					}
 				}
 			} else if m := markdownHeadingPattern.FindStringSubmatch(elem.Content); m != nil {
 				text = m[1]
