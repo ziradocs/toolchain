@@ -4,6 +4,7 @@
 package generator
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -208,5 +209,111 @@ func TestRepeatedAnchorsWithVariablesAgreeAcrossFormats(t *testing.T) {
 		if !strings.Contains(md, link) {
 			t.Errorf("Markdown sin el link %s:\n%s", link, md)
 		}
+	}
+}
+
+func generateMarkdownFromSource(t *testing.T, src string, opts GeneratorOptions) string {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "doc.md")
+	opts.Format = "markdown"
+	if err := New(util.NewNoop()).Generate(parseDocLang(t, src), out, opts); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// Un encabezado sin letras latinas tiene id de respaldo (seccion,
+// seccion-N) desde #267. Si un vínculo del documento apunta a ese id, el
+// Markdown lo declara con {#id}, en la sección y en un encabezado de nivel
+// 2-6; si no, sale sin {#id}, como antes (lo fija
+// TestMarkdownFallbackAnchorsWithoutLinksMatchMain en cli).
+func TestMarkdownFallbackAnchorsDeclaredOnlyWhenLinked(t *testing.T) {
+	const body = "# Введение\n\nТекст %s.\n\n## Цели\n\nТекст.\n\n# Результаты\n\nТекст.\n"
+	for _, toc := range []bool{false, true} {
+		md := generateMarkdownFromSource(t, fmt.Sprintf(body, "[a](#seccion-2) [b](#seccion-3)"), GeneratorOptions{TOC: toc})
+		for _, want := range []string{"# Введение\n", "## Цели {#seccion-2}\n", "# Результаты {#seccion-3}\n"} {
+			if !strings.Contains(md, want) {
+				t.Errorf("toc=%v: falta %q en:\n%s", toc, want, md)
+			}
+		}
+		if strings.Contains(md, "{#seccion}") {
+			t.Errorf("toc=%v: # Введение declara {#seccion} sin vínculo que apunte ahí:\n%s", toc, md)
+		}
+		if toc && (!strings.Contains(md, "- [Введение](#введение)\n") || !strings.Contains(md, "- [Результаты](#seccion-3)\n")) {
+			t.Errorf("la tabla de contenido no sigue a los encabezados:\n%s", md)
+		}
+	}
+}
+
+// Una sección sin ninguna letra ni dígito (`# 🚀`) en un documento sin ids
+// repetidos sale como antes de #267 aunque haya TOC: la tabla enlaza #🚀,
+// que no resuelve en GFM ni en Pandoc, igual que antes, y el título no lleva
+// {#seccion}, que GFM mostraría. Con un vínculo a #seccion sí lo declara.
+func TestMarkdownSymbolOnlySectionMatchesMain(t *testing.T) {
+	const src = "# Intro\n\nTexto.\n\n# 🚀\n\nTexto.\n"
+	if got := generateMarkdownFromSource(t, src, GeneratorOptions{}); got != "# Intro\n\nTexto.\n\n# 🚀\n\nTexto.\n\n" {
+		t.Errorf("sin TOC:\n%q", got)
+	}
+	want := "# Table of Contents\n\n- [Intro](#intro)\n- [🚀](#🚀)\n\n# Intro\n\nTexto.\n\n# 🚀\n\nTexto.\n\n"
+	if got := generateMarkdownFromSource(t, src, GeneratorOptions{TOC: true}); got != want {
+		t.Errorf("con TOC =\n%q\nwant (main)\n%q", got, want)
+	}
+	linked := "# Intro\n\nVer [x](#seccion).\n\n# 🚀\n\nTexto.\n"
+	if got := generateMarkdownFromSource(t, linked, GeneratorOptions{TOC: true}); !strings.Contains(got, "- [🚀](#seccion)\n") || !strings.Contains(got, "# 🚀 {#seccion}\n") {
+		t.Errorf("con un vínculo a #seccion, # 🚀 no lo declara:\n%s", got)
+	}
+}
+
+// Una sección repetida declara {#id} solo si algo del documento lo enlaza:
+// un vínculo o la tabla de contenido. Sin ninguno de los dos sale como antes
+// de #267, sin {#id}, que GFM mostraría en el título.
+func TestMarkdownRepeatedSectionDeclaresAnchorOnlyWhenTargeted(t *testing.T) {
+	const plain = "# Notas\n\nUno.\n\n# Notas\n\nDos.\n"
+	if got := generateMarkdownFromSource(t, plain, GeneratorOptions{}); got != "# Notas\n\nUno.\n\n# Notas\n\nDos.\n\n" {
+		t.Errorf("sin vínculo ni TOC:\n%q", got)
+	}
+	if got := generateMarkdownFromSource(t, plain, GeneratorOptions{TOC: true}); !strings.Contains(got, "- [Notas](#notas-2)\n") || !strings.Contains(got, "# Notas {#notas-2}\n") {
+		t.Errorf("con TOC, la segunda sección no declara notas-2:\n%s", got)
+	}
+	linked := "# Notas\n\nUno [ir](#notas-2).\n\n# Notas\n\nDos.\n"
+	if got := generateMarkdownFromSource(t, linked, GeneratorOptions{}); !strings.Contains(got, "# Notas {#notas-2}\n") || strings.Count(got, "{#") != 1 {
+		t.Errorf("con un vínculo a #notas-2, solo la segunda sección declara su id:\n%s", got)
+	}
+}
+
+// Título elevado en DOCX (planDOCXTitle): con `title: 概要` y un `# 概要` que
+// dice lo mismo, el primer encabezado sale en el lugar del título y lleva el
+// marcador del id de esa sección (seccion), no el que deriva el título solo
+// (vacío). [x](#seccion) va a ese marcador, _Toc0, y no a otro.
+func TestDOCXHoistedTitleKeepsSectionAnchor(t *testing.T) {
+	const src = "---\ntitle: 概要\n---\n\n# 概要\n\n[x](#seccion) [y](#seccion-2) [z](#seccion-3)\n\n## 概要\n\nb\n\n# 概要\n\nc\n"
+	for name, opts := range map[string]GeneratorOptions{
+		"plain":             {},
+		"toc and numbering": {TOC: true, Numbering: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			xml, _ := generateDocxFromSource(t, src, opts)
+			order := docxBookmarkNamePattern.FindAllStringSubmatch(xml, -1)
+			if len(order) != 3 || order[0][1] != "0" {
+				t.Fatalf("marcadores = %v, want _Toc0.._Toc2", order)
+			}
+			// _Toc0 es el título elevado: el primer párrafo del cuerpo.
+			if first := docxParagraphPattern.FindString(xml); !strings.Contains(first, `w:name="_Toc0"`) {
+				t.Fatalf("_Toc0 no está en el primer párrafo (el título elevado): %s", first)
+			}
+			got := map[string]string{}
+			for _, l := range docxLinks(xml) {
+				got[l.text] = l.attrs["w:anchor"]
+			}
+			for text, want := range map[string]string{"x": "_Toc0", "y": "_Toc1", "z": "_Toc2"} {
+				if got[text] != want {
+					t.Errorf("%q va a %q, want %q; links: %v", text, got[text], want, got)
+				}
+			}
+		})
 	}
 }

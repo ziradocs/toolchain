@@ -61,3 +61,86 @@ func TestTitleFlagKeepsHeadingIDsUnique(t *testing.T) {
 		}
 	}
 }
+
+var (
+	wBookmarkRe  = regexp.MustCompile(`<w:bookmarkStart [^>]*w:name="([^"]+)"`)
+	wHyperlinkRe = regexp.MustCompile(`(?s)<w:hyperlink [^>]*w:anchor="([^"]+)"[^>]*>(.*?)</w:hyperlink>`)
+)
+
+// El otro lado de --title en el DOCX: la sección `# {{title}}` toma el id
+// que deriva el valor de la bandera, en orden de documento con las demás
+// secciones (los ids de nivel 2-6 se reservan antes). Con `title: Notas`,
+// `# {{title}}`, `## Notas` y `# Otra`, `--title Otra` da otra a la sección
+// {{title}}, notas-2 a `## Notas` y otra-2 a `# Otra`, así que [c](#otra)
+// llega a la sección {{title}} y no a `# Otra`, igual que en el HTML. El
+// DOCX no sustituye {{title}} en el cuerpo, así que esa sección se ve como
+// {{title}}. Antes de #267 el DOCX derivaba del título crudo (title) y
+// [c](#otra) iba a `# Otra`.
+func TestTitleFlagDOCXLinksFollowHeadingIDs(t *testing.T) {
+	const src = "---\ntitle: Notas\n---\n\n# {{title}}\n\nVer [a](#notas), [b](#notas-2), [c](#otra).\n\n## Notas\n\nTexto.\n\n# Otra\n\nfin\n"
+	doc := docxPart(t, mustTitleBuild(t, src, "docx", "--title", "Otra"), "word/document.xml")
+	heading := map[string]string{}
+	var order []string
+	for _, p := range wParagraphRe.FindAllString(doc, -1) {
+		if m := wBookmarkRe.FindStringSubmatch(p); m != nil {
+			var text strings.Builder
+			for _, tm := range wTextRe.FindAllStringSubmatch(p, -1) {
+				text.WriteString(tm[1])
+			}
+			heading[m[1]] = text.String()
+			order = append(order, m[1])
+		}
+	}
+	if len(order) != 3 {
+		t.Fatalf("marcadores = %v, want 3 encabezados", order)
+	}
+	links := map[string]string{}
+	for _, m := range wHyperlinkRe.FindAllStringSubmatch(doc, -1) {
+		var text strings.Builder
+		for _, tm := range wTextRe.FindAllStringSubmatch(m[2], -1) {
+			text.WriteString(tm[1])
+		}
+		links[text.String()] = m[1]
+	}
+	for text, want := range map[string]string{"b": order[1], "c": order[0]} {
+		if links[text] != want {
+			t.Errorf("[%s] va a %q (%q), want %q (%q); links: %v", text, links[text], heading[links[text]], want, heading[want], links)
+		}
+	}
+	if heading[order[0]] != "{{title}}" || heading[order[1]] != "Notas" || !strings.HasSuffix(heading[order[2]], "Otra") {
+		t.Errorf("encabezados = %v", heading)
+	}
+	// [a](#notas): ningún encabezado tiene notas (el límite de
+	// TestTitleFlagKeepsHeadingIDsUnique), así que queda como texto.
+	if _, ok := links["a"]; ok {
+		t.Errorf("[a](#notas) es un hipervínculo a %q, y ningún encabezado tiene notas", links["a"])
+	}
+}
+
+// Un documento sin letras latinas y sin ids repetidos da en Markdown lo
+// mismo que antes de #267, byte a byte: sus encabezados toman ids de
+// respaldo (seccion, seccion-N) y ningún vínculo apunta ahí, así que no
+// declaran {#id}, que GFM mostraría en el título, y la tabla de contenido
+// enlaza el título en minúsculas, que GFM y Pandoc resuelven. Las cadenas
+// esperadas son la salida de doclang en main (a1ce36a).
+func TestMarkdownFallbackAnchorsWithoutLinksMatchMain(t *testing.T) {
+	const body = "# Введение\n\nТекст.\n\n## Цели\n\nТекст.\n\n# Результаты\n\nТекст.\n"
+	for _, tc := range []struct {
+		name, src string
+		args      []string
+		want      string
+	}{
+		{"front matter", "---\ntitle: Отчёт\n---\n\n" + body, nil,
+			"---\ntitle: Отчёт\n---\n\n# Отчёт\n\n## Table of Contents\n\n- [Введение](#введение)\n- [1. Результаты](#результаты)\n\n## Введение\n\nТекст.\n\n### Цели\n\n\nТекст.\n\n## 1. Результаты\n\nТекст.\n\n"},
+		{"sin front matter", body, nil,
+			"# Введение\n\nТекст.\n\n## Цели\n\n\nТекст.\n\n# Результаты\n\nТекст.\n\n"},
+		{"sin front matter con --toc", body, []string{"--toc"},
+			"# Table of Contents\n\n- [Введение](#введение)\n- [Результаты](#результаты)\n\n# Введение\n\nТекст.\n\n## Цели\n\n\nТекст.\n\n# Результаты\n\nТекст.\n\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := string(mustTitleBuild(t, tc.src, "markdown", tc.args...)); got != tc.want {
+				t.Errorf("Markdown =\n%q\nwant (main)\n%q", got, tc.want)
+			}
+		})
+	}
+}
