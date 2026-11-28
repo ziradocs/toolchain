@@ -115,6 +115,15 @@ strict `SECTION`'s `id:`). A relative link, or an
 `#anchor` with no such heading, stays link-styled text. **Markdown** is partial —
 it skips PlantUML, maps and code groups, and emits charts as a placeholder fence.
 
+A heading with no Latin letters or digits gets the base id `seccion` (v2.61 gave it `id=""`)
+and counts in document order like any other heading, so it can take the id of a later heading
+titled `Seccion` or `Sección 2`. With `# 日本語` and `## Seccion`, the ids are `seccion` and
+`seccion-2` (v2.61: `""` and `seccion`), so a link to `#seccion` written for v2.61 reaches
+`# 日本語` instead of `## Seccion`. With `# 日本語`, `## Привет` and `## Sección 2`, the ids are
+`seccion`, `seccion-2` and `seccion-2-2` (v2.61: `""`, `""` and `seccion-2`), so a link to
+`#seccion-2` reaches `## Привет` instead of `## Sección 2`. The same holds in strict, and in
+HTML, PDF, DOCX and Markdown.
+
 Heading ids in **Markdown** are written as `{#id}` after the heading text, which is Pandoc and
 kramdown syntax: those readers take it as the heading's id, so `[x](#notas-2)` reaches the
 second `Notas`. GFM (GitHub, CommonMark) does not read it: it shows `{#id}` as part of the
