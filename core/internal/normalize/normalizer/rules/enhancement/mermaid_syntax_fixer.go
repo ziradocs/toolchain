@@ -17,7 +17,11 @@ var ganttDatePattern = regexp.MustCompile(`(\s+:\w*,?\s*)(\d{4}-\d{2}),\s*(\d{4}
 
 // MermaidSyntaxFixerRule corrige errores de sintaxis específicos en diagramas Mermaid
 // Esta regla se ejecuta después del MermaidFormatterRule para corregir problemas de sintaxis
-type MermaidSyntaxFixerRule struct{}
+//
+// Las líneas de una fórmula en bloque se quedan como se escribieron (#571).
+type MermaidSyntaxFixerRule struct {
+	base.MathSource
+}
 
 // NewMermaidSyntaxFixerRule crea una nueva instancia de la regla
 func NewMermaidSyntaxFixerRule() *MermaidSyntaxFixerRule {
@@ -26,6 +30,7 @@ func NewMermaidSyntaxFixerRule() *MermaidSyntaxFixerRule {
 
 func (r *MermaidSyntaxFixerRule) Apply(content string) (string, error) {
 	lines := strings.Split(content, "\n")
+	math := r.FormulaMarks(lines)
 	result := make([]string, 0, len(lines))
 
 	i := 0
@@ -64,6 +69,7 @@ func (r *MermaidSyntaxFixerRule) Apply(content string) (string, error) {
 			i++
 
 			// Capturar todas las líneas del bloque mermaid
+			start := i
 			var mermaidLines []string
 			for i < len(lines) {
 				currentLine := lines[i]
@@ -89,6 +95,11 @@ func (r *MermaidSyntaxFixerRule) Apply(content string) (string, error) {
 			// Aplicar correcciones de sintaxis
 			if len(mermaidLines) > 0 {
 				correctedLines := r.fixMermaidSyntax(mermaidLines)
+				for k := range correctedLines {
+					if math[start+k] {
+						correctedLines[k] = mermaidLines[k]
+					}
+				}
 				result = append(result, correctedLines...)
 			}
 		} else {

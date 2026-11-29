@@ -38,7 +38,12 @@ var (
 )
 
 // ChartJSONRule limpia comentarios inline en JSON para charts si es necesario
-type ChartJSONRule struct{}
+//
+// Un chart que empieza o sigue en una fórmula en bloque se queda como se
+// escribió (#571).
+type ChartJSONRule struct {
+	base.MathSource
+}
 
 // NewChartJSONRule crea una nueva instancia de la regla
 func NewChartJSONRule() *ChartJSONRule {
@@ -136,6 +141,7 @@ func (r *ChartJSONRule) cleanJSONComments(jsonStr string) string {
 func (r *ChartJSONRule) Apply(content string) (string, error) {
 	// Buscar bloques chart seguidos de JSON con comentarios
 	lines := strings.Split(content, "\n")
+	math := r.FormulaMarks(lines)
 	var result []string
 	i := 0
 	modified := false
@@ -145,7 +151,7 @@ func (r *ChartJSONRule) Apply(content string) (string, error) {
 
 		// Buscar patrón <<chart: tipo>>
 		chartMatch := chartBlockPattern.FindStringSubmatch(strings.TrimSpace(line))
-		if chartMatch != nil {
+		if chartMatch != nil && !math[i] {
 			result = append(result, line)
 			i++
 
@@ -155,7 +161,7 @@ func (r *ChartJSONRule) Apply(content string) (string, error) {
 				if strings.HasPrefix(nextLine, "{") {
 					// Procesar bloque JSON completo
 					jsonBlock, endIndex, hasComments := r.extractJSONBlock(lines, i)
-					if hasComments {
+					if hasComments && base.FirstMarked(math, i-1, endIndex+1) < 0 {
 						// Limpiar comentarios del bloque completo
 						cleanedJSON := r.cleanJSONComments(jsonBlock)
 						// Dividir de nuevo en líneas y agregar

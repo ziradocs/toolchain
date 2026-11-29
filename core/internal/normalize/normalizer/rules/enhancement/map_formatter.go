@@ -5,10 +5,16 @@ package enhancement
 
 import (
 	"strings"
+
+	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
 )
 
 // MapFormatterRule formatea bloques de datos de mapas sin indentación adecuada
-type MapFormatterRule struct{}
+//
+// Las líneas de una fórmula en bloque se quedan como se escribieron (#571).
+type MapFormatterRule struct {
+	base.MathSource
+}
 
 // NewMapFormatterRule crea una nueva instancia de MapFormatterRule
 func NewMapFormatterRule() *MapFormatterRule {
@@ -17,6 +23,7 @@ func NewMapFormatterRule() *MapFormatterRule {
 
 func (r *MapFormatterRule) Apply(content string) (string, error) {
 	lines := strings.Split(content, "\n")
+	math := r.FormulaMarks(lines)
 	var result []string
 	inMapBlock := false
 	blockStart := -1
@@ -26,6 +33,9 @@ func (r *MapFormatterRule) Apply(content string) (string, error) {
 
 		// Detectar inicio de bloque de mapa
 		if strings.HasPrefix(trimmed, "<<map>>") {
+			// Un bloque sin terminar se pierde al abrir otro, salvo sus
+			// líneas de una fórmula.
+			result = appendMarked(result, lines, math, blockStart+1, i, inMapBlock)
 			inMapBlock = true
 			blockStart = i
 			result = append(result, line)
@@ -41,7 +51,7 @@ func (r *MapFormatterRule) Apply(content string) (string, error) {
 				mapLines := lines[blockStart+1 : i]
 				// Solo formatear si no está ya formateado
 				if r.needsFormatting(mapLines) {
-					formattedLines := r.formatMapData(mapLines)
+					formattedLines := r.formatOutsideFormulas(mapLines, math, blockStart)
 					result = append(result, formattedLines...)
 				} else {
 					// Mantener el formato original
@@ -62,7 +72,7 @@ func (r *MapFormatterRule) Apply(content string) (string, error) {
 	if inMapBlock && blockStart != -1 {
 		mapLines := lines[blockStart+1:]
 		if r.needsFormatting(mapLines) {
-			formattedLines := r.formatMapData(mapLines)
+			formattedLines := r.formatOutsideFormulas(mapLines, math, blockStart)
 			result = append(result, formattedLines...)
 		} else {
 			result = append(result, mapLines...)
@@ -70,6 +80,37 @@ func (r *MapFormatterRule) Apply(content string) (string, error) {
 	}
 
 	return strings.Join(result, "\n"), nil
+}
+
+// formatOutsideFormulas formatea mapLines, las líneas del bloque de mapa que
+// abre lines[blockStart], hasta la primera línea de una fórmula (math): desde
+// ahí, y todo el bloque si lo abre una línea de una fórmula, quedan como se
+// escribieron (#571).
+func (r *MapFormatterRule) formatOutsideFormulas(mapLines []string, math []bool, blockStart int) []string {
+	cut := base.FirstMarked(math, blockStart, blockStart+1+len(mapLines))
+	if cut < 0 {
+		return r.formatMapData(mapLines)
+	}
+	if cut <= blockStart+1 {
+		return mapLines
+	}
+	k := cut - blockStart - 1
+	out := append([]string(nil), r.formatMapData(mapLines[:k])...)
+	return append(out, mapLines[k:]...)
+}
+
+// appendMarked agrega a result las líneas de lines[from:to] marcadas en math,
+// si open.
+func appendMarked(result, lines []string, math []bool, from, to int, open bool) []string {
+	if !open {
+		return result
+	}
+	for j := from; j < to; j++ {
+		if math[j] {
+			result = append(result, lines[j])
+		}
+	}
+	return result
 }
 
 // needsFormatting determina si un bloque de mapa necesita formateo

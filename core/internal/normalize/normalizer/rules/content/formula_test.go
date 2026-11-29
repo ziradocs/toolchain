@@ -1,0 +1,79 @@
+// Copyright 2026 Misael Monterroca
+// SPDX-License-Identifier: Apache-2.0
+
+package content
+
+import (
+	"testing"
+
+	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
+)
+
+type formulaCase struct{ input, want string }
+
+func runFormulaCases(t *testing.T, rule base.TransformRule, cases map[string]formulaCase) {
+	t.Helper()
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, err := rule.Apply(tc.input)
+			if err != nil {
+				t.Fatalf("Apply() error = %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("Apply(%q) =\n%q\nwant\n%q", tc.input, got, tc.want)
+			}
+		})
+	}
+}
+
+// Issue #571: con un "## A" antes en la lámina, HeadersRule convertía en
+// "**B**" el "## B" de una fórmula. Fuera de la fórmula convierte como antes, y
+// la fórmula cuenta como contenido de la lámina.
+func TestHeadersRule_Apply_LeavesFormulasAsWritten(t *testing.T) {
+	same := func(s string) formulaCase { return formulaCase{s, s} }
+	runFormulaCases(t, NewHeadersRule(), map[string]formulaCase{
+		"## in $$":                 same("## A\n\n$$\nq\n## B\n$$\n"),
+		"## in an unclosed $$":     same("## A\n\n$$\nq\n## B\n"),
+		"## in ~~~math":            same("## A\n\n~~~math\nq\n## B\n~~~\n"),
+		"## in <<math>>":           same("## A\n\n<<math>>\nq\n## B\n<<end>>\n"),
+		"## on the closing line":   same("## A\n\n$$\nq\n## B $$\n"),
+		"after the formula":        {"## A\n\n$$\nq\n$$\n\n## C\n", "## A\n\n$$\nq\n$$\n\n**C**\n"},
+		"$$ after a paragraph":     {"## A\n\nTexto\n$$\n## B\n$$\n", "## A\n\nTexto\n$$\n**B**\n$$\n"},
+		"second slide":             same("## A\n\nuno\n\n---\n\n## T\n\ndos\n\n$$\n## B\n$$\n"),
+		"CRLF":                     same("## A\r\n\r\n$$\r\nq\r\n## B\r\n$$\r\n"),
+		"with frontmatter":         same("---\ntitle: T\n---\n\n## A\n\n$$\nq\n## B\n$$\n"),
+		"no formula, as before":    {"## A\n\ntexto\n\n## B\n", "## A\n\ntexto\n\n**B**\n"},
+		"formula, then a heading":  {"## A\n\n$$\nq\n## B\n$$\n## C\n", "## A\n\n$$\nq\n## B\n$$\n**C**\n"},
+		"first ## in the formula":  same("$$\n## B\nq\n$$\n"),
+		"formula right after a ##": same("## A\n$$\n## B\n$$\n"),
+		// "## B" pasa a "**B**", así que el "$$" de la línea siguiente queda en
+		// un párrafo y no abre una fórmula: el parser lee "## C" como un
+		// encabezado más, y la regla lo convierte como antes.
+		"$$ left in a paragraph": {"## A\n\ntexto\n## B\n$$\n## C\n$$\n", "## A\n\ntexto\n**B**\n$$\n**C**\n$$\n"},
+	})
+}
+
+// TitleSubtitleRule tampoco reescribe un "## " ni un "### " de una fórmula.
+func TestTitleSubtitleRule_Apply_LeavesFormulasAsWritten(t *testing.T) {
+	same := func(s string) formulaCase { return formulaCase{s, s} }
+	runFormulaCases(t, NewTitleSubtitleRule(), map[string]formulaCase{
+		"### after # in $$":   same("# S\n\nIntro.\n\n$$\n# x\n### y\n$$\n"),
+		"## after # in $$":    same("$$\n# x\n\n## y\n$$\n"),
+		"outside, as before":  {"# S\n\n## T\n\nIntro.\n", "# S\n\nT\n\nIntro.\n"},
+		"### outside, before": {"# S\n### T\n\n$$\nx\n$$\n", "# S\n## T\n\n$$\nx\n$$\n"},
+	})
+}
+
+// InlineHTMLTagsRule no reescribe las tags de una fórmula: "a<sub>2</sub>" en
+// un $$ es de la fórmula.
+func TestInlineHTMLTagsRule_Apply_LeavesFormulasAsWritten(t *testing.T) {
+	same := func(s string) formulaCase { return formulaCase{s, s} }
+	runFormulaCases(t, NewInlineHTMLTagsRule(), map[string]formulaCase{
+		"<sub> in $$":             same("# S\n\n$$\na<sub>2</sub>\n$$\n"),
+		"<u> in a one-line $$":    same("# S\n\n$$ <u>x</u> $$\n"),
+		"<sub> in an unclosed $$": same("# S\n\n$$\na<sub>2</sub>\n"),
+		"after ## in <<math>>":    same("# S\n\n<<math>>\n## x\n<sup>2</sup>\n<<end>>\n"),
+		"outside, as before":      {"# S\n\n$$\nx\n$$\n\nH<sub>2</sub>O\n", "# S\n\n$$\nx\n$$\n\nH[2]{.sub}O\n"},
+		"$$ after a paragraph":    {"Texto\n$$\na<sub>2</sub>\n$$\n", "Texto\n$$\na[2]{.sub}\n$$\n"},
+	})
+}

@@ -64,6 +64,7 @@ var cleanCodeContent = regexp.MustCompile("(?is)^<code\\b[^>]*>([^<>\\[\\]`]*)</
 // Los atributos se descartan: el conjunto de tags que el sanitizer emite es
 // cerrado y sin atributos, así que conservarlos no tendría a dónde ir.
 type InlineHTMLTagsRule struct {
+	base.MathSource
 	analyzer *base.DocumentAnalyzer
 }
 
@@ -72,7 +73,16 @@ func NewInlineHTMLTagsRule() *InlineHTMLTagsRule {
 }
 
 func (r *InlineHTMLTagsRule) Apply(content string) (string, error) {
-	lines := strings.Split(content, "\n")
+	lines, modified := r.RewriteOutsideFormulas(strings.Split(content, "\n"), r.rewrite)
+	if !modified {
+		return content, nil
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+// rewrite reescribe las tags de lines fuera de un fence, de un bloque <<…>> y
+// de una fórmula (math): en un $$, un "<sub>" es de la fórmula (#571).
+func (r *InlineHTMLTagsRule) rewrite(lines []string, math []bool) bool {
 	modified := false
 	inFence := false
 	inEmbeddedBlock := false
@@ -106,7 +116,7 @@ func (r *InlineHTMLTagsRule) Apply(content string) (string, error) {
 			inEmbeddedBlock = true
 			continue
 		}
-		if inEmbeddedBlock {
+		if inEmbeddedBlock || math[i] {
 			continue
 		}
 
@@ -115,11 +125,7 @@ func (r *InlineHTMLTagsRule) Apply(content string) (string, error) {
 			modified = true
 		}
 	}
-
-	if !modified {
-		return content, nil
-	}
-	return strings.Join(lines, "\n"), nil
+	return modified
 }
 
 // rewriteInlineHTML reescribe una línea, protegiendo primero los tramos de

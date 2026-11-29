@@ -6,6 +6,8 @@ package enhancement
 import (
 	"regexp"
 	"strings"
+
+	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
 )
 
 // Patrones compilados una sola vez a nivel de paquete (en vez de en cada
@@ -39,7 +41,12 @@ var (
 
 // CodeGroupFormatterRule normaliza la sintaxis de code-groups desde Markdown extended
 // Convierte ::::code-group + :::code-item{title="..."} a formato reconocido por el parser
-type CodeGroupFormatterRule struct{}
+//
+// Las líneas de una fórmula en bloque se quedan como se escribieron (#571): la
+// regla las lee como antes, pero no las reescribe ni las quita.
+type CodeGroupFormatterRule struct {
+	base.MathSource
+}
 
 // NewCodeGroupFormatterRule crea una nueva regla de formateo de code-groups
 func NewCodeGroupFormatterRule() *CodeGroupFormatterRule {
@@ -59,10 +66,19 @@ func (r *CodeGroupFormatterRule) Priority() int {
 // Apply aplica la transformación
 func (r *CodeGroupFormatterRule) Apply(content string) (string, error) {
 	// Convertir ::::code-group → :::code-group
-	result := codeGroupStartPattern.ReplaceAllString(content, ":::code-group")
+	lines := strings.Split(content, "\n")
+	math := r.FormulaMarks(lines)
+	if base.AnyMarked(math) {
+		for i, line := range lines {
+			if !math[i] {
+				lines[i] = codeGroupStartPattern.ReplaceAllString(line, ":::code-group")
+			}
+		}
+	} else {
+		lines = strings.Split(codeGroupStartPattern.ReplaceAllString(content, ":::code-group"), "\n")
+	}
 
 	// Procesar cada code-item
-	lines := strings.Split(result, "\n")
 	var processedLines []string
 	inCodeGroup := false
 	inCodeItem := false
@@ -71,10 +87,17 @@ func (r *CodeGroupFormatterRule) Apply(content string) (string, error) {
 	currentLanguage := ""
 	currentTitle := ""
 	var codeBlockContent []string
+	codeBlockOpen := "" // la línea que abrió el bloque, si es de una fórmula
+	var codeBlockMath []string
 
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
 		trimmed := strings.TrimSpace(line)
+		if math[i] && codeGroupStartPattern.MatchString(line) {
+			// Se queda como se escribió, pero abre el code-group igual que
+			// antes, cuando ya se había convertido.
+			trimmed = ":::code-group"
+		}
 
 		// Detectar inicio de code-group
 		if trimmed == ":::code-group" {
@@ -86,7 +109,11 @@ func (r *CodeGroupFormatterRule) Apply(content string) (string, error) {
 		// Detectar fin de code-group (wrapper legacy, cierre de 4 dos puntos)
 		if inCodeGroup && trimmed == "::::" {
 			inCodeGroup = false
-			processedLines = append(processedLines, ":::")
+			if math[i] {
+				processedLines = append(processedLines, line)
+			} else {
+				processedLines = append(processedLines, ":::")
+			}
 			continue
 		}
 
@@ -138,6 +165,9 @@ func (r *CodeGroupFormatterRule) Apply(content string) (string, error) {
 				}
 			}
 			inCodeItem = true
+			if math[i] {
+				processedLines = append(processedLines, line)
+			}
 			continue // No agregar esta línea, esperamos el bloque de código
 		}
 
@@ -150,6 +180,10 @@ func (r *CodeGroupFormatterRule) Apply(content string) (string, error) {
 			}
 			inCodeBlock = true
 			codeBlockContent = []string{}
+			codeBlockOpen, codeBlockMath = "", nil
+			if math[i] {
+				codeBlockOpen = line
+			}
 			continue
 		}
 
@@ -160,9 +194,17 @@ func (r *CodeGroupFormatterRule) Apply(content string) (string, error) {
 			if currentTitle != "" {
 				label = " [" + currentTitle + "]"
 			}
-			processedLines = append(processedLines, "```"+currentLanguage+label)
+			if codeBlockOpen != "" {
+				processedLines = append(processedLines, codeBlockOpen)
+			} else {
+				processedLines = append(processedLines, "```"+currentLanguage+label)
+			}
 			processedLines = append(processedLines, codeBlockContent...)
-			processedLines = append(processedLines, "```")
+			if math[i] {
+				processedLines = append(processedLines, line)
+			} else {
+				processedLines = append(processedLines, "```")
+			}
 
 			// Reset state
 			inCodeBlock = false
@@ -175,17 +217,32 @@ func (r *CodeGroupFormatterRule) Apply(content string) (string, error) {
 		// Detectar cierre de code-item (:::)
 		if inCodeItem && !inCodeBlock && codeItemEndPattern.MatchString(trimmed) {
 			inCodeItem = false
+			if math[i] {
+				processedLines = append(processedLines, line)
+			}
 			continue // No agregar esta línea
 		}
 
 		// Acumular contenido del bloque de código
 		if inCodeBlock {
 			codeBlockContent = append(codeBlockContent, line)
+			if math[i] {
+				codeBlockMath = append(codeBlockMath, line)
+			}
 			continue
 		}
 
 		// Líneas normales
 		processedLines = append(processedLines, line)
+	}
+
+	// Un bloque de código sin cerrar se pierde, como siempre, salvo sus
+	// líneas de una fórmula.
+	if inCodeBlock {
+		if codeBlockOpen != "" {
+			processedLines = append(processedLines, codeBlockOpen)
+		}
+		processedLines = append(processedLines, codeBlockMath...)
 	}
 
 	return strings.Join(processedLines, "\n"), nil

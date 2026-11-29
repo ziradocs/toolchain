@@ -11,6 +11,7 @@ import (
 
 // GraphicsRule maneja placeholders de gráficos generados por AI
 type GraphicsRule struct {
+	base.MathSource
 	chartInference *base.ChartTypeInference
 	mode           string // "convert", "comment", "remove"
 }
@@ -28,7 +29,16 @@ func NewGraphicsRule(mode string) *GraphicsRule {
 }
 
 func (r *GraphicsRule) Apply(content string) (string, error) {
-	lines := strings.Split(content, "\n")
+	lines, modified := r.RewriteOutsideFormulas(strings.Split(content, "\n"), r.rewrite)
+	if modified {
+		return strings.Join(lines, "\n"), nil
+	}
+	return content, nil
+}
+
+// rewrite reemplaza los placeholders de lines que no son de una fórmula
+// (math): en un $$, "Graph: G" es de la fórmula (#571).
+func (r *GraphicsRule) rewrite(lines []string, math []bool) bool {
 	modified := false
 
 	// Patrón multiidioma para gráficos
@@ -46,7 +56,7 @@ func (r *GraphicsRule) Apply(content string) (string, error) {
 		}
 
 		// VALIDACIÓN 2: No aplicar si la línea actual es un elemento SlideLang válido
-		if r.isSlideLangElement(trimmed) {
+		if r.isSlideLangElement(trimmed) || math[i] {
 			continue
 		}
 
@@ -75,11 +85,7 @@ func (r *GraphicsRule) Apply(content string) (string, error) {
 			}
 		}
 	}
-
-	if modified {
-		return strings.Join(lines, "\n"), nil
-	}
-	return content, nil
+	return modified
 }
 
 func (r *GraphicsRule) createChartBlock(chartType, description string) string {
