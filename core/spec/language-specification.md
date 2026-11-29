@@ -612,8 +612,17 @@ between them, at the top level of a section or slide and inside a typed grid
 column, because the strict parser reads a pipe table up to the first line that
 does not start with `|`.
 
-A `QUOTE` body is the lines that follow it, up to a blank line, a `---`, or the
-start of another element. A blank line does not end the quote when the next
+A `QUOTE` body is the lines that follow it, up to a blank line, a `---`, the
+start of another element, or the next `SLIDE` or `SECTION` at column 0 (the
+`block_boundary` above), with no blank line needed before it. Up to v2.62.0 a
+quote took that line into its body when nothing separated them, and the build
+stopped with `internal error: QUOTE element consumed past the next
+SLIDE/SECTION boundary`: before any `SLIDE` in a presentation, and in a
+document before a `SECTION` with no space after it (`SECTION`, `SECTION<tab>"B"`)
+or a `SLIDE` at column 0. Now the next slide or section starts there, and a
+line that is not valid there (`SLIDE` in a document, `SECTION` with no title)
+gets the same error it gets after a `TEXT`. A `SLIDE …` line indented inside
+the quote is still quote text. A blank line does not end the quote when the next
 line with text is indented deeper than the `QUOTE` keyword: it stays inside as
 an empty line, so a quote can have several paragraphs, the way a `CODE` body
 keeps its blank lines (every blank line counts, not only the first):

@@ -115,7 +115,14 @@ func (p *QuoteParser) parseStrict(ctx *ParseContext, startIndex int, pos diagnos
 		// Parar en separador de slide o en el inicio de otro elemento. Una
 		// línea más sangrada que QUOTE solo corta con la palabra clave
 		// completa (EndsStrictBody, issue #489); en flex, como siempre.
-		if line == "---" || p.endsBody(ctx, i, quoteIndent) {
+		//
+		// El SLIDE o SECTION siguiente en columna 0 (IsStrictBlockBoundary,
+		// sobre la línea cruda) también corta, aunque no haya línea en blanco
+		// antes: EndsStrictBody no conoce SLIDE ni un SECTION sin espacio
+		// después (`SECTION`, `SECTION\t"B"`), y la cita se tragaba esa línea
+		// hasta que el parser la cortaba con un error interno. Solo cuenta la
+		// columna 0: un "SLIDE …" sangrado sigue siendo texto de la cita.
+		if line == "---" || IsStrictBlockBoundary(ctx.Lines[i]) || p.endsBody(ctx, i, quoteIndent) {
 			break
 		}
 
