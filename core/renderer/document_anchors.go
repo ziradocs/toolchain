@@ -22,9 +22,11 @@ import (
 // ids (doclang usa true en todos).
 //
 // Los encabezados de nivel 2-6 traen su id en el AST (el parser ya los dejó
-// únicos), así que se reservan tal cual; después cada título de sección
-// toma, en orden, su id base (DocumentSectionAnchorBases) o el primer sufijo
-// -N libre.
+// únicos), así que se reservan tal cual, y también el id de cada etiqueta de
+// referencia cruzada (issue #554: una sección "Notas" y una tabla con
+// `label: notas` compartían id="notas", y el \ref llegaba a la sección);
+// después cada título de sección toma, en orden, su id base
+// (DocumentSectionAnchorBases) o el primer sufijo -N libre.
 //
 // Con los mismos títulos, esto da los mismos ids que la cuenta del parser,
 // que reparte secciones y encabezados intercalados en orden de documento:
@@ -90,6 +92,9 @@ func documentSectionAnchors(doc *ast.AST, variables map[string]interface{}) []st
 			set.Reserve(id)
 		}
 	})
+	for _, id := range anchors.DocumentLabelAnchors(doc) {
+		set.Reserve(id)
+	}
 	bases := sectionAnchorBases(doc, variables)
 	out := make([]string, len(doc.ContentBlocks))
 	anchors.WalkDocument(doc, func(i int, _ string) {

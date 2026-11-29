@@ -699,6 +699,41 @@ level-2 `id: notas` and a section titled "Notas" used to share `notas`, so `#not
 section; now the `id:` keeps `notas` and the section is `notas-2`. `doclang fmt` writes back an
 `id:` where the author wrote it, unless the counting derives the same anchor without it.
 
+**A cross-reference label keeps its anchor** (issue #554). The anchor of a labeled figure,
+table or equation is the one its label derives (`label: "eq:euler"` gives `eq-euler`): the `id`
+of the object in the HTML and the destination of every `\ref` to it. It is reserved, like a
+strict `id:`, before any heading anchor is assigned, wherever the label is in the document, so a
+heading whose anchor would be a label's takes the next free suffix instead. With `## Eq Euler`
+and an equation labeled `eq:euler`, the heading is `eq-euler-2`, and in the HTML and the PDF
+`\ref{eq:euler}` and a link to `#eq-euler` written by hand reach the equation, wherever each
+one is. Before, the two shared `eq-euler`, and both links reached whichever came first in the
+document: the heading when it came first. A `\ref` has to reach its object, and the label's
+anchor is the only one that does not depend on the rest of the document (readers of the AST
+derive it from the label, which has no anchor field), so the heading is the one that moves.
+
+A heading's anchor changes only in a document where a label's anchor equals the anchor that
+heading had before, its base anchor or a suffixed one (with a label `notas-2` and two
+`## Notas`, the second `Notas` becomes `notas-3`). Later headings can move with it, as when a
+repeated heading is added before them: with `## Eq Euler`, `## Eq Euler 2` and that equation,
+the second heading becomes `eq-euler-2-2`, because the first one now takes `eq-euler-2`. A
+document where no label's anchor is the anchor of a heading keeps every anchor. A label whose
+text leaves no anchor characters reserves nothing. Labels are counted when the source is
+parsed: a label that a `--filter` adds afterwards is not reserved for level 2-6 headings.
+
+A strict `id:` equal to a label's anchor is not renamed either: both are declared and keep
+sharing the anchor, as two equal `id:` values do, so the HTML repeats that id and a `\ref` to
+the label reaches whichever of the two comes first. `doclang fmt` keeps an `id:` that the
+counting derives only because a label holds an earlier anchor of its family (an
+`id: eq-euler-2` on `Eq Euler` with that equation), as it did before, so the heading's anchor
+does not come to depend on the label.
+
+In DOCX a labeled object has no bookmark, so a link to a label's anchor, a `\ref` or one
+written by hand, stays link-styled text with a warning: before, when a heading shared that
+anchor, it was a hyperlink to the heading. In Markdown, where a labeled object has no anchor
+either, a level 2-6 heading writes its new `{#id}`, and so does a section with `--toc`; a
+section without `--toc` writes no `{#id}`, so a Markdown reader still gives that section the
+label's anchor and takes a `\ref` there, as before.
+
 A section is kept whether or not it has elements, in both dialects and in any position: a
 declared `SECTION`, or a flex `#` with heading text, opens a block even when the next line is
 another section or the end of the file. The author wrote it on purpose, and a section added
