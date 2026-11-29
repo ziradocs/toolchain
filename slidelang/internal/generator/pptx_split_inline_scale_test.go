@@ -20,6 +20,9 @@ func TestPptxSplitInlineScalesLinearly(t *testing.T) {
 		"[a](b":        func(n int) string { return strings.Repeat("[a](b", n) },
 		"énfasis":      func(n int) string { return strings.Repeat("*a* **b** ", n) },
 		"idioma largo": func(n int) string { return "[" + strings.Repeat("*a* ", n) + "]{lang=fr}" },
+		// Una cita o un valor de muchas líneas sin formato: antes cada línea
+		// copiaba todo lo acumulado.
+		"líneas": func(n int) string { return strings.Repeat("lorem ipsum dolor sit amet, consectetur\n", 64*n) },
 	} {
 		assertLinear(t, name, func(s string) { pptxSplitInline(s) }, gen)
 	}

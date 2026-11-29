@@ -137,6 +137,9 @@ func TestPPTXTextContent_SubSupAndCodeWithBackticks(t *testing.T) {
 	for _, tc := range []struct{ html, want string }{
 		{`<h3 id="x">H<sub>2</sub>O y 10<sup>6</sup></h3>`, "H_2O y 10^6"},
 		{"<h3 id=\"x\">usa <code>`c`</code> y <code>a``b</code></h3>", "usa `c` y a``b"},
+		// Un backtick literal del encabezado no se empareja con el del code
+		// span vuelto a la fuente.
+		{"<h3 id=\"x\">Literal ` y <code>c</code></h3>", "Literal ` y c"},
 	} {
 		text, _ := pptxTextContent(ast.NewRawHTMLTextElement(diagnostics.NewPosition(1, 1), tc.html))
 		var got string
@@ -146,5 +149,16 @@ func TestPPTXTextContent_SubSupAndCodeWithBackticks(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%s: %q (source %q), want %q", tc.html, got, text, tc.want)
 		}
+	}
+}
+
+// Dos negritas pegadas dentro de una cursiva (`c****a****b***`) se leen como
+// en el HTML: "ab" en negritas y cursiva.
+func TestPPTXTextContent_AdjacentBold(t *testing.T) {
+	el := ast.NewRawHTMLTextElement(diagnostics.NewPosition(1, 1), `<h3 id="x">c*<em><strong>a</strong><strong>b</strong></em></h3>`)
+	text, _ := pptxTextContent(el)
+	got := pptxSplitInline(text)
+	if len(got) != 2 || got[0].text != "c*" || got[0].bold || got[1].text != "ab" || !got[1].bold || !got[1].italic {
+		t.Errorf("%q: %+v", text, got)
 	}
 }

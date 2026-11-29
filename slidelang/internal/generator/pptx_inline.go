@@ -49,32 +49,45 @@ func pptxSplitInline(content string) []pptxInlineSegment {
 // pptxSplitLines parte content por línea, como el HTML, y une los segmentos
 // con el salto dentro del texto plano que lo rodea: un párrafo de varias
 // líneas sin formato sigue siendo un solo segmento, y Paragraph.Text escribe
-// cada salto como un <a:br/>.
+// cada salto como un <a:br/>. El último segmento plano se arma en un
+// strings.Builder: concatenarlo línea por línea copiaba todo lo acumulado
+// cada vez, y una cita de decenas de miles de líneas tardaba segundos.
 func pptxSplitLines(content string) []pptxInlineSegment {
 	if !strings.Contains(content, "\n") {
 		return pptxSplitLine(content)
 	}
 	var out []pptxInlineSegment
-	for i, line := range strings.Split(content, "\n") {
-		segs := pptxSplitLine(line)
-		if i > 0 {
-			n := len(out)
-			lastPlain := n > 0 && pptxPlainSegment(out[n-1])
-			firstPlain := len(segs) > 0 && pptxPlainSegment(segs[0])
-			switch {
-			case lastPlain && firstPlain:
-				out[n-1].text += "\n" + segs[0].text
-				segs = segs[1:]
-			case lastPlain:
-				out[n-1].text += "\n"
-			case firstPlain:
-				segs[0].text = "\n" + segs[0].text
-			default:
-				out = append(out, pptxInlineSegment{text: "\n"})
-			}
+	var plain strings.Builder
+	pending := false
+	flush := func() {
+		if pending {
+			out = append(out, pptxInlineSegment{text: plain.String()})
+			plain.Reset()
+			pending = false
 		}
-		out = append(out, segs...)
 	}
+	for i, line := range strings.Split(content, "\n") {
+		if i > 0 {
+			plain.WriteString("\n")
+			pending = true
+		}
+		for j, seg := range pptxSplitLine(line) {
+			if !pptxPlainSegment(seg) {
+				flush()
+				out = append(out, seg)
+				continue
+			}
+			// Dentro de una línea, un segmento plano después de otro sigue
+			// aparte, como lo dejó pptxSplitLine; el primero de la línea se
+			// une con el salto.
+			if j > 0 || i == 0 {
+				flush()
+			}
+			plain.WriteString(seg.text)
+			pending = true
+		}
+	}
+	flush()
 	return out
 }
 
@@ -187,7 +200,7 @@ func pptxEmitLine(line string, kept []pptxMatch) []pptxInlineSegment {
 		parent.kids = append(parent.kids, n)
 		stack = append(stack, n)
 	}
-	return pptxEmitRange(line, root.loc[2], root.loc[3], root.kids, pptxInlineSegment{})
+	return pptxResolveScripts(pptxEmitRange(line, root.loc[2], root.loc[3], root.kids, pptxInlineSegment{}))
 }
 
 // pptxEmitRange escribe line[from:to], con los formatos kids adentro, sobre
@@ -260,17 +273,17 @@ func pptxEmitRange(line string, from, to int, kids []*pptxNode, base pptxInlineS
 				}
 				flush(start)
 				inner := pptxEmitRange(line, from, to, n.kids, style)
-				before, after := pptxScriptWrap(class, pptxPlainText(inner))
-				if before != "" {
-					mark := base
-					mark.text = before
-					segments = append(segments, mark)
+				mark := pptxScriptMarks[class]
+				if mark != "" {
+					open := base
+					open.script, open.scriptMark = 1, mark
+					segments = append(segments, open)
 				}
 				segments = append(segments, inner...)
-				if after != "" {
-					mark := base
-					mark.text = after
-					segments = append(segments, mark)
+				if mark != "" {
+					closing := base
+					closing.script = -1
+					segments = append(segments, closing)
 				}
 				plainFrom = end
 			}
@@ -420,15 +433,6 @@ func (b pptxBounds) crossedBy(m pptxMatch) bool {
 		}
 	}
 	return false
-}
-
-// pptxPlainText es el texto de segs sin formato.
-func pptxPlainText(segs []pptxInlineSegment) string {
-	var b strings.Builder
-	for _, s := range segs {
-		b.WriteString(s.text)
-	}
-	return b.String()
 }
 
 // pptxCodeSpans devuelve los code spans de una línea, cada uno como [inicio,

@@ -250,6 +250,10 @@ func TestPptxSplitInline_SubSupKeepTheirMark(t *testing.T) {
 		{"[é]{.sup}", "^é"},
 		{"**10[6]{.sup}**", "10^6"},
 		{"[e[x]{.sup}]{lang=es}", "[e^x]{lang=es}"},
+		// Lo que sigue se leería junto: llaves.
+		{"x[2]{.sup}1", "x^{2}1"},
+		{"x[n]{.sub}m y", "x_{n}m y"},
+		{"**x[2]{.sup}**1", "x^{2}1"},
 	} {
 		var text strings.Builder
 		for _, seg := range pptxSplitInline(tc.src) {

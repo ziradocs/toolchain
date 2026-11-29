@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/mmonterroca/pptxgo/drawingml"
@@ -547,9 +548,14 @@ func pptxTextContent(e *ast.TextElement) (text string, heading bool) {
 // pptxInlineHTMLToText convierte el HTML inline de un encabezado de vuelta a
 // su fuente Markdown. Ver pptxTextContent para el porqué del orden.
 func pptxInlineHTMLToText(html string) string {
+	// Dos negritas (o cursivas, o code spans) pegadas se leen como una sola:
+	// <strong>a</strong><strong>b</strong> se ve igual que <strong>ab</strong>,
+	// y vuelta a la fuente como "**a****b**" se leería como otra cosa.
+	html = pptxAdjacentTagsRe.ReplaceAllString(html, "")
 	out := renderer.LangSpanHTMLToSource(pptxEscapeLiteralDelimiters(html))
+	fence := pptxFenceLength(out)
 	out = pptxCodeHTMLRe.ReplaceAllStringFunc(out, func(m string) string {
-		return pptxCodeSpanSource(pptxCodeHTMLRe.FindStringSubmatch(m)[1])
+		return pptxCodeSpanSource(pptxCodeHTMLRe.FindStringSubmatch(m)[1], fence)
 	})
 	for _, r := range pptxInlineHTMLToMarkdown {
 		out = r.re.ReplaceAllString(out, r.repl)
@@ -565,28 +571,48 @@ func pptxInlineHTMLToText(html string) string {
 // su contenido no debe reinterpretarse.
 var pptxCodeHTMLRe = regexp.MustCompile(`(?s)<code>(.*?)</code>`)
 
-// pptxCodeSpanSource escribe content como un code span que pptxCodeSpans lee
-// con ese mismo contenido: la racha de backticks es una más larga que la más
-// larga de adentro, y lleva un espacio de cada lado cuando el contenido
-// empieza o termina con un backtick, o empieza y termina con un espacio
-// (pptxCodeSpanContent quita uno de cada lado).
-func pptxCodeSpanSource(content string) string {
-	longest, run := 0, 0
-	for i := 0; i < len(content); i++ {
-		if content[i] == '`' {
-			run++
-			longest = max(longest, run)
-		} else {
-			run = 0
+// pptxAdjacentTagsRe es el cierre de una etiqueta inline seguido de la
+// apertura de la misma.
+var pptxAdjacentTagsRe = regexp.MustCompile(`</strong><strong>|</em><em>|</code><code>|</del><del>|</mark><mark>`)
+
+// pptxFenceLength es el largo de una racha de backticks que no aparece en s,
+// ni dentro ni fuera de un <code>: con ella, un code span vuelto a la fuente
+// no cierra antes de tiempo ni se empareja con un backtick literal del resto
+// del encabezado.
+func pptxFenceLength(s string) int {
+	seen := map[int]bool{}
+	for i := 0; i < len(s); {
+		if s[i] != '`' {
+			i++
+			continue
 		}
+		j := i
+		for j < len(s) && s[j] == '`' {
+			j++
+		}
+		seen[j-i] = true
+		i = j
 	}
-	fence := strings.Repeat("`", longest+1)
+	n := 1
+	for seen[n] {
+		n++
+	}
+	return n
+}
+
+// pptxCodeSpanSource escribe content como un code span que pptxCodeSpans lee
+// con ese mismo contenido, con una racha de fence backticks (pptxFenceLength)
+// y un espacio de cada lado cuando el contenido empieza o termina con un
+// backtick, o empieza y termina con un espacio (pptxCodeSpanContent quita uno
+// de cada lado).
+func pptxCodeSpanSource(content string, fence int) string {
 	pad := ""
 	if strings.HasPrefix(content, "`") || strings.HasSuffix(content, "`") ||
 		len(content) >= 2 && content[0] == ' ' && content[len(content)-1] == ' ' && strings.Trim(content, " ") != "" {
 		pad = " "
 	}
-	return fence + pad + content + pad + fence
+	f := strings.Repeat("`", fence)
+	return f + pad + content + pad + f
 }
 
 // pptxEscapeLiteralDelimiters escribe con barra los delimitadores que el HTML
@@ -717,6 +743,11 @@ type pptxInlineSegment struct {
 	color *drawingml.Color
 	// fontSizePt es un tamaño absoluto en puntos, 0 = el del cuerpo.
 	fontSizePt float64
+	// script marca, mientras pptxSplitLine arma la línea, dónde abre (1) y
+	// cierra (-1) un subíndice o superíndice; scriptMark es su marca. Los
+	// resuelve pptxResolveScripts y no salen de pptxSplitLine.
+	script     int
+	scriptMark string
 }
 
 var (
@@ -810,22 +841,84 @@ var pptxSpanTokenStyle = map[string]pptxInlineSegment{
 }
 
 // pptxScriptMarks es la marca con la que el PPTX escribe un subíndice o un
-// superíndice, a falta de línea base (ver pptxSpanTokenStyle): la de TeX,
-// con llaves cuando el texto tiene más de un carácter, así que `H[2]{.sub}O`
-// sale "H_2O" y `10[12]{.sup}` sale "10^{12}", sin ambigüedad.
+// superíndice, a falta de línea base (ver pptxSpanTokenStyle): la de TeX.
+// Lleva llaves cuando el texto tiene más de un carácter, o cuando lo que
+// sigue es otro dígito u otra letra como él y se leería junto: `H[2]{.sub}O`
+// sale "H_2O", `10[12]{.sup}` sale "10^{12}" y `x[2]{.sup}1` sale "x^{2}1",
+// no "x^21" (pptxResolveScripts).
 var pptxScriptMarks = map[string]string{"sub": "_", "sup": "^"}
 
-// pptxScriptWrap devuelve las marcas que van antes y después del texto inner
-// de un token class, o "" si class no es sub ni sup.
-func pptxScriptWrap(class, inner string) (before, after string) {
-	mark := pptxScriptMarks[class]
-	if mark == "" {
-		return "", ""
+// pptxResolveScripts cambia los marcadores de subíndice y superíndice de
+// segs (ver pptxInlineSegment.script) por su marca: con llaves cuando el
+// texto de adentro tiene más de un carácter o cuando el primer carácter que
+// se ve después se leería junto (pptxScriptJoins). Lo que se ve después es
+// el texto que sigue en la línea, ya sin delimitadores de formato, o la
+// marca del subíndice siguiente.
+func pptxResolveScripts(segs []pptxInlineSegment) []pptxInlineSegment {
+	has := false
+	for _, s := range segs {
+		if s.script != 0 {
+			has = true
+			break
+		}
 	}
-	if utf8.RuneCountInString(inner) == 1 {
-		return mark, ""
+	if !has {
+		return segs
 	}
-	return mark + "{", "}"
+	// De atrás para adelante: lo que se ve después de uno puede ser la marca
+	// del siguiente, ya resuelta.
+	for i := len(segs) - 1; i >= 0; i-- {
+		if segs[i].script != 1 {
+			continue
+		}
+		j := i + 1
+		for j < len(segs) && segs[j].script != -1 {
+			j++
+		}
+		var inner strings.Builder
+		for _, s := range segs[i+1 : j] {
+			inner.WriteString(s.text)
+		}
+		next := ""
+		for _, s := range segs[min(j+1, len(segs)):] {
+			if s.text != "" {
+				next = s.text
+				break
+			}
+		}
+		mark := segs[i].scriptMark
+		if utf8.RuneCountInString(inner.String()) == 1 && !pptxScriptJoins(inner.String(), next) {
+			segs[i].text = mark
+		} else {
+			segs[i].text = mark + "{"
+			if j < len(segs) {
+				segs[j].text = "}"
+			}
+		}
+	}
+	out := segs[:0]
+	for _, s := range segs {
+		if s.script != 0 {
+			s.script, s.scriptMark = 0, ""
+			if s.text == "" {
+				continue
+			}
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// pptxScriptJoins dice si el primer carácter de next se leería como parte de
+// un subíndice o superíndice de un solo carácter inner: un dígito después de
+// un dígito o una letra después de una letra.
+func pptxScriptJoins(inner, next string) bool {
+	if next == "" {
+		return false
+	}
+	a, _ := utf8.DecodeRuneInString(inner)
+	b, _ := utf8.DecodeRuneInString(next)
+	return unicode.IsDigit(a) && unicode.IsDigit(b) || unicode.IsLetter(a) && unicode.IsLetter(b)
 }
 
 // pptxMaskEscapes devuelve s, del mismo largo, con el carácter de cada
