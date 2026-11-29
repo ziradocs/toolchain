@@ -58,6 +58,8 @@ func (p *PlantUMLParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	// (@startyaml) y en los demás es la que escribió el autor.
 	var body []string
 	foundStartUml := isNativeFormat // Si empezó con @startuml, ya lo encontramos
+	// closed: el cuerpo llegó a su cierre (``` o @enduml); ver DelimitedBody.
+	closed := false
 
 	if isMarkdownFormat {
 		// Formato Markdown: ```plantuml ... ```
@@ -69,6 +71,7 @@ func (p *PlantUMLParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 			// Terminar al encontrar closing backticks
 			if trimmed == "```" || trimmed == "````" {
 				consumedLines++
+				closed = true
 				break
 			}
 
@@ -88,6 +91,7 @@ func (p *PlantUMLParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 			if strings.HasPrefix(trimmed, "@enduml") {
 				body = append(body, "@enduml")
 				consumedLines++
+				closed = true
 				break
 			}
 
@@ -119,7 +123,7 @@ func (p *PlantUMLParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 			// "SLIDE" (p. ej. "SLIDE -> API: render") viviría en columna 0 y
 			// dispararía esto por error si corriera en ambos modos — flex ya
 			// tiene su propio límite (IsNewElement, unas líneas más abajo).
-			if ctx.Mode == "strict" && IsStrictBlockBoundary(line) {
+			if ctx.Mode == "strict" && ctx.IsBlockBoundary(line) {
 				break
 			}
 
@@ -128,6 +132,7 @@ func (p *PlantUMLParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 				body = append(body, line)
 				consumedLines++
 				foundEnduml = true
+				closed = true
 				break
 			}
 
@@ -192,8 +197,14 @@ func (p *PlantUMLParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		Element:       element,
 		ConsumedLines: consumedLines,
 		Error:         tagErr,
+		Unclosed:      !closed,
 	}
 }
+
+// delimitedBody: el cuerpo de un <<plantuml>> termina en su @enduml (ver
+// DelimitedBody). Sin él, PlantUMLParser agrega el @enduml y el bloque se
+// corta antes de la lámina siguiente como cualquier cuerpo sin cerrar.
+func (*PlantUMLParser) delimitedBody() {}
 
 // dedentPlantUMLBody es el contenido de un diagrama PlantUML: las líneas de
 // body sin la sangría común (dedentLines) y con @startuml y @enduml, que son

@@ -318,7 +318,7 @@ func (p *SpecialBlockParser) Parse(ctx *ParseContext, startIndex int) *ParseResu
 		// suelta (TestFlexParser_SubsectionHeadingNotStolenFromCodeOrSpecialBlock)
 		// y SÍ tiene que poder delegar un "<<chart:...>>" anidado en vez de
 		// cortar antes de llegar a tryParseNestedContent.
-		if strings.TrimSpace(ctx.Lines[i]) == "---" || IsStrictBlockBoundary(ctx.Lines[i]) {
+		if strings.TrimSpace(ctx.Lines[i]) == "---" || ctx.IsBlockBoundary(ctx.Lines[i]) {
 			break
 		}
 
@@ -367,8 +367,13 @@ func (p *SpecialBlockParser) Parse(ctx *ParseContext, startIndex int) *ParseResu
 		ConsumedLines: consumed,
 		Error:         nil,
 		Diagnostics:   nestedDiagnostics,
+		Unclosed:      !closed,
 	}
 }
+
+// delimitedBody: el cuerpo de un bloque ":::" termina en su ":::" (ver
+// DelimitedBody).
+func (*SpecialBlockParser) delimitedBody() {}
 
 // UnclosedSpecialBlockRuleID es el diagnóstico de un bloque ":::" sin su
 // ":::" de cierre. El parser de elementos lo emite como warning en todos los

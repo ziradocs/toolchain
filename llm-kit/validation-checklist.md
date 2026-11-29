@@ -81,7 +81,8 @@ and it applies to any slide typed `title` in either mode.)
       error); no `:::code-item{...}` tab left orphaned outside a real
       `:::code-group`/`::::code-group` wrapper (`CODEGROUP002` — error —
       this usually means the code-group normalization didn't run or
-      failed)
+      failed); in strict, the group ends with a `:::` line
+      (`CODEGROUP004` — warning)
 - [ ] **Special blocks**: `BlockType` is one of exactly `info`, `warning`,
       `danger`, `success`, `tip`, `details` (`SPECIAL001` — warning for
       anything else, e.g. `note`, `error`, `poll`, `notes`)

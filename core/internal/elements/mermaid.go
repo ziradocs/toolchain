@@ -33,6 +33,11 @@ func (p *MermaidParser) CanParse(line string, mode string) bool {
 	return false
 }
 
+// delimitedBody: el cuerpo de un <<mermaid>> es literal y termina en su
+// <<end>> o, por convención, por sangría, así que nunca queda Unclosed (ver
+// DelimitedBody): un participante que se llama SLIDE es parte del diagrama.
+func (*MermaidParser) delimitedBody() {}
+
 // Parse parsea un elemento Mermaid
 func (p *MermaidParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	if startIndex >= len(ctx.Lines) {

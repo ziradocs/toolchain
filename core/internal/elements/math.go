@@ -62,6 +62,9 @@ func (p *MathParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	var caption, label string
 	var diags []diagnostics.Diagnostic
 	consumedLines := 1
+	// closed: el $$ de flex no se mide; se toma por cerrado, que deja el
+	// bloque como siempre (ver DelimitedBody).
+	closed := true
 
 	if ctx.MathSource {
 		return p.parseLiteral(ctx, startIndex, isDollarFormat)
@@ -69,7 +72,7 @@ func (p *MathParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	if isDollarFormat {
 		consumedLines = p.parseDollarForm(ctx.Lines, startIndex, openingLine, &content)
 	} else {
-		consumedLines, diags = p.parseAngleForm(ctx, startIndex, &content, &caption, &label)
+		consumedLines, diags, closed = p.parseAngleForm(ctx, startIndex, &content, &caption, &label)
 	}
 
 	math := ast.NewMathElement(pos, content.String())
@@ -81,8 +84,13 @@ func (p *MathParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		ConsumedLines: consumedLines,
 		Error:         nil,
 		Diagnostics:   diags,
+		Unclosed:      !closed,
 	}
 }
+
+// delimitedBody: el cuerpo de un <<math>> termina en su <<end>> (ver
+// DelimitedBody).
+func (*MathParser) delimitedBody() {}
 
 // newMathMetadata registra el caption: y el label: de un <<math>>: uno
 // repetido pisa al anterior, y el anterior se avisa (MATH001).
@@ -233,22 +241,26 @@ func (p *MathParser) parseDollarForm(lines []string, startIndex int, openingLine
 // en su propia línea (p. ej. una matriz o vector nombrado así) dispararía
 // esto por error si corriera también en flex — y flex ya termina
 // correctamente en "---" o EOF.
-func (p *MathParser) parseAngleForm(ctx *ParseContext, startIndex int, content *strings.Builder, caption, label *string) (int, []diagnostics.Diagnostic) {
+//
+// El tercer resultado dice si el bloque terminó en su <<end>>.
+func (p *MathParser) parseAngleForm(ctx *ParseContext, startIndex int, content *strings.Builder, caption, label *string) (int, []diagnostics.Diagnostic, bool) {
 	lines, mode := ctx.Lines, ctx.Mode
 	meta := newMathMetadata(ctx)
 	consumed := 1
+	closed := false
 
 	for i := startIndex + 1; i < len(lines); i++ {
 		trimmedLine := strings.TrimSpace(lines[i])
 
 		if trimmedLine == "<<end>>" {
 			consumed++
+			closed = true
 			break
 		}
 		if trimmedLine == "---" {
 			break
 		}
-		if mode == "strict" && IsStrictBlockBoundary(lines[i]) {
+		if mode == "strict" && ctx.IsBlockBoundary(lines[i]) {
 			break
 		}
 		if trimmedLine == "" {
@@ -280,7 +292,7 @@ func (p *MathParser) parseAngleForm(ctx *ParseContext, startIndex int, content *
 		consumed++
 	}
 
-	return consumed, meta.diags
+	return consumed, meta.diags, closed
 }
 
 // parseLiteral preserves all payload lines. Strict removes only the exact
@@ -328,7 +340,7 @@ func (p *MathParser) parseLiteral(ctx *ParseContext, start int, dollar bool) *Pa
 			closed = true
 			break
 		}
-		if trimmed == "---" || ctx.Mode == "strict" && IsStrictBlockBoundary(raw) {
+		if trimmed == "---" || ctx.Mode == "strict" && ctx.IsBlockBoundary(raw) {
 			break
 		}
 		line := raw
@@ -379,5 +391,5 @@ func (p *MathParser) parseLiteral(ctx *ParseContext, start int, dollar bool) *Pa
 	m := ast.NewMathElement(ctx.Position(start), strings.Join(body, "\n"))
 	m.Caption = caption
 	m.Label = label
-	return &ParseResult{Element: m, ConsumedLines: consumed, Error: parseErr, Diagnostics: meta.diags}
+	return &ParseResult{Element: m, ConsumedLines: consumed, Error: parseErr, Diagnostics: meta.diags, Unclosed: !closed}
 }

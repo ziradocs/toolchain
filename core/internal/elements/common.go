@@ -89,6 +89,22 @@ type ParseContext struct {
 	// de tragárselos como texto. En slidelang `#`/`##` a media prosa siguen
 	// siendo texto (solo `###`+ corta, issue #194): por eso es opt-in.
 	DocumentHeadings bool
+
+	// SlideBoundaries lo fija strictBody en el cuerpo de un SLIDE de una
+	// presentación strict: ahí el separador de láminas también abre la lámina
+	// siguiente con un SLIDE sangrado menos de dos espacios o seguido de otro
+	// espacio Unicode (ver OpensStrictBlock). Para un elemento de cuerpo
+	// delimitado (DelimitedBody) queda en false mientras su cuerpo cierre. En
+	// un documento, en el cuerpo de una columna tipada y en flex queda en
+	// false.
+	SlideBoundaries bool
+}
+
+// IsBlockBoundary es el límite de bloque strict de este contexto: lo que el
+// separador del dialecto lee como el SLIDE o SECTION siguiente (ver
+// OpensStrictBlock).
+func (c *ParseContext) IsBlockBoundary(rawLine string) bool {
+	return OpensStrictBlock(rawLine, c.SlideBoundaries)
 }
 
 // Position traduce un índice 0-based dentro de ctx.Lines a una posición
@@ -113,6 +129,32 @@ type ParseResult struct {
 	// severidad Error), estos diagnósticos conservan la severidad que el
 	// ElementParser les asigne (típicamente Warning).
 	Diagnostics []diagnostics.Diagnostic
+
+	// Unclosed lo fija un parser de cuerpo delimitado (DelimitedBody) cuando
+	// el cuerpo no llegó a su propio cierre (`<<end>>`, `:::`, `@enduml`…):
+	// terminó en el fin de las líneas, en un `---`, en un límite de bloque
+	// (ctx.IsBlockBoundary) o, en un `<<quiz>>`, `<<poll>>` o `<<metric>>`, por
+	// sangría.
+	Unclosed bool
+}
+
+// DelimitedBody lo implementa un ElementParser cuyo cuerpo tiene un final
+// propio: un cierre explícito (`<<math>>`, `<<plantuml>>`, `<<chart>>`,
+// `<<grid>>`, `<<quiz>>`, `<<poll>>`, `<<metric>>`, un bloque `:::` y
+// `:::code-group`) o la sangría de un cuerpo literal (CODE y `<<mermaid>>`,
+// que nunca quedan Unclosed). Dentro de ese cuerpo una línea es contenido,
+// diga lo que diga, y el límite es solo el de columna 0: strictBody lo lee
+// con SlideBoundaries en false. Si el cuerpo no cierra
+// (ParseResult.Unclosed) y tomó una línea que el separador de láminas lee
+// como SLIDE, lo vuelve a leer con SlideBoundaries, para que no se trague la
+// lámina.
+//
+// Un ElementParser sin DelimitedBody (TEXT, POINTS, CHECKLIST, IMAGE, TABLE,
+// QUOTE, `@notes`…) se lee siempre con SlideBoundaries: su cuerpo no tiene
+// otro final que el elemento o la lámina siguiente.
+type DelimitedBody interface {
+	ElementParser
+	delimitedBody()
 }
 
 // LineError es el Error de un ElementParser que es de una línea interna del
@@ -325,9 +367,15 @@ var strictTopLevelKeywords = []string{"SLIDE", "SECTION"}
 // chart...). Cualquier parser strict de bloque delimitado que no tenga un
 // marcador de cierre obligatorio en cada línea (chart, math, plantuml)
 // necesita este chequeo para no tragarse el bloque siguiente cuando el
-// autor omite el cierre — ver isSlideBoundary en grid.go e
-// isChartContentBoundary en chart.go para los dos usos actuales; que
-// deleguen aquí en vez de reimplementar el criterio si cambia (issue #107).
+// autor omite el cierre (issue #107).
+//
+// Es la parte de columna 0 del límite de bloque. Un parser con ParseContext
+// pregunta ctx.IsBlockBoundary (OpensStrictBlock), que en el cuerpo de un
+// SLIDE agrega lo demás que el separador de láminas lee como SLIDE; esta
+// función sola queda para los que leen líneas sin contexto (el JSON de un
+// chart, el cuerpo de un quiz o un poll, vía IsEmbeddedBlockBoundary) y para
+// flex. Lo que esos se tragan en una presentación lo corta
+// strictBody.runElement en core/parser.
 func IsStrictBlockBoundary(rawLine string) bool {
 	for _, kw := range strictTopLevelKeywords {
 		if !strings.HasPrefix(rawLine, kw) {
@@ -339,6 +387,43 @@ func IsStrictBlockBoundary(rawLine string) bool {
 		}
 	}
 	return false
+}
+
+// OpensStrictBlock es el límite de bloque strict: reporta si rawLine (sin
+// recortar) abre el bloque siguiente, con el mismo criterio que el separador
+// que lo va a leer. Ningún elemento strict lee más allá de esa línea, salvo
+// que sea de la segunda forma de abajo y esté dentro de un cuerpo delimitado
+// que cierra (DelimitedBody).
+//
+//   - "SLIDE" o "SECTION" en columna 0 seguido del fin de la línea, un
+//     espacio o un tab (IsStrictBlockBoundary), en los dos dialectos. Es lo
+//     que el separador de secciones de un documento lee como SECTION; un
+//     SECTION sangrado no abre la sección (es un error).
+//   - Con slides (el cuerpo de un SLIDE de una presentación), además lo que
+//     el separador de láminas lee como un SLIDE: una línea que cierra el
+//     cuerpo del SLIDE (LeavesStrictBlockBody: no empieza con dos espacios) y
+//     cuyo primer campo es "SLIDE" (IsSlideLine).
+func OpensStrictBlock(rawLine string, slides bool) bool {
+	if IsStrictBlockBoundary(rawLine) {
+		return true
+	}
+	return slides && LeavesStrictBlockBody(rawLine) && IsSlideLine(strings.TrimSpace(rawLine))
+}
+
+// LeavesStrictBlockBody reporta si line cierra el cuerpo de un SLIDE o un
+// SECTION strict: tiene texto y no empieza con dos espacios. Es el corte de
+// parseIndentedElements en core/parser.
+func LeavesStrictBlockBody(line string) bool {
+	return strings.TrimSpace(line) != "" && !strings.HasPrefix(line, "  ")
+}
+
+// IsSlideLine reporta si trimmed es una línea SLIDE: su primer campo
+// (strings.Fields, que también separa en un espacio Unicode, VT o FF) es
+// "SLIDE". Es como parseContentBlock lee la línea que abre una lámina;
+// "SLIDEfoo" no lo es.
+func IsSlideLine(trimmed string) bool {
+	fields := strings.Fields(trimmed)
+	return len(fields) > 0 && fields[0] == "SLIDE"
 }
 
 // CalculateIndentLevel calcula el nivel de indentación de una línea

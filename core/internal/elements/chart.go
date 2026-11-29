@@ -348,6 +348,10 @@ func (p *ChartParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	// Una propiedad repetida (data:, series:, title:…) pisa a la anterior; la
 	// anterior se avisa (CHART007).
 	repeated := newRepeatedKeys(ctx, ChartLineRuleID, "chart-parser", "chart")
+	// closed: las propiedades terminaron en el <<end>> del chart (ver
+	// DelimitedBody). Las formas JSON y combo de arriba se toman por
+	// cerradas, que deja el bloque como siempre.
+	closed := false
 chartLoop:
 	for i := startIndex + 1; i < len(ctx.Lines); i++ {
 		line := ctx.Lines[i]
@@ -357,6 +361,7 @@ chartLoop:
 		// Check for closing tag FIRST
 		if trimmedLine == "<<end>>" {
 			consumedLines++
+			closed = true
 			break
 		}
 
@@ -738,8 +743,13 @@ chartLoop:
 		ConsumedLines: consumedLines,
 		Diagnostics:   diags,
 		Error:         nil,
+		Unclosed:      !closed,
 	}
 }
+
+// delimitedBody: las propiedades de un <<chart>> terminan en su <<end>> (ver
+// DelimitedBody).
+func (*ChartParser) delimitedBody() {}
 
 // parseMultiLineArray parsea un array multi-línea de datos para charts
 // arrayRowIndent decide dónde termina un array multi-línea de un chart, por

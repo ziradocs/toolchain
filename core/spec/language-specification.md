@@ -153,10 +153,55 @@ special_block     ::= ":::" block_type ("{" attributes "}")? title? NEWLINE bloc
 embedded_element  ::= "<<" element_type (":" element_subtype)? ">>"
                       NEWLINE element_data element_terminator
 element_terminator ::= "<<end>>" | block_boundary | EOF
+block_boundary    ::= ("SLIDE" | "SECTION") (" " | TAB | NEWLINE)   (* at column 0 *)
+                    | slide_line                                    (* presentations *)
 
 identifier ::= LETTER (LETTER | DIGIT | "_")*
 value      ::= STRING | NUMBER | BOOLEAN
 ```
+
+A `block_boundary` is a line that opens the next slide or section: `SLIDE` or
+`SECTION` at column 0 followed by the end of the line, a space or a tab, in
+both dialects. In a presentation a `slide_line` is one too: any line that the
+slide separator reads as a `SLIDE`, that is, one that is not indented two
+spaces or more and whose first word, split at any Unicode space (a no-break
+space, an em space, VT and FF included), is `SLIDE` (` SLIDE content`,
+`<tab>SLIDE content`, `SLIDE<no-break space>content`). An indented `SECTION`
+is not a boundary (a document rejects it with an error), and neither is a
+word that only starts with the keyword (`SLIDEfoo`). A block boundary ends the
+element before it without being consumed, and the next slide or section
+starts there.
+
+The exception is a body that has an end of its own and reaches it. In it a
+`slide_line` is content, and only the column-0 form ends the element, as it
+always did. Those bodies are the literal ones, a `CODE` or `CODE{verbatim}`
+(every line indented deeper than the `CODE` line, see below) and a
+`<<mermaid>>` (up to its `<<end>>` or, by convention, its indentation), and
+the ones with a closer, when the closer is there: a `<<math>>`, `<<chart>>`,
+`<<grid>>`, `<<quiz>>`, `<<poll>>` or `<<metric>>` with its `<<end>>`, a
+`<<plantuml>>` with its `@enduml`, and a `:::` block or `:::code-group` with
+its `:::`. A Go constant written by gofmt (`<tab><tab>SLIDE TokenType = iota`)
+inside a `CODE` or a code fence, or a `SLIDE -> API: render` participant inside
+a `<<plantuml>>`, is part of the diagram or the code. One of those elements
+that does not reach its closer ends at the `slide_line`, like any other: a
+`<<plantuml>>` without `@enduml` too, so a `<tab>SLIDE -> API: render` line in
+it opens a slide, and a closer that belongs to the slide below (the `<<end>>`
+of a `<<chart>>` after an unclosed `<<math>>` or `<<grid>>`, the `@enduml` of
+the next `<<plantuml>>`, the `:::` of a block after an unclosed
+`:::code-group`) closes the element above and keeps that slide inside it, as
+before.
+
+Up to v2.62.0 only the column-0 form ended an element; a `slide_line` started
+the next slide only when no element took it first. A `QUOTE`, an `@notes`, an
+unclosed `:::` block and an unclosed `<<plantuml>>` or `<<math>>` took any form
+of it; a `TEXT`, an unclosed `<<metric>>`, `<<quiz>>` or `<<poll>>` took one
+indented with a tab; and a `TEXT`, `POINTS`, `CHECKLIST`, `IMAGE` or `TABLE`
+with nothing below it took one indented with a space or a tab. The slide below
+was lost with no diagnostic, and after a `TEXT` its `title:` replaced the one
+of the slide above. Now each of them ends there. A `CODE` or a `<<mermaid>>`
+still takes a `slide_line` indented deeper than it as content, so the slide
+that line meant to open does not start, and the `title:` below it replaces
+the one of the slide above: write the `SLIDE` line at column 0.
 
 In a `TABLE` block (strict, and the same block in flex), `rows:` takes its
 rows on the lines below it, one `[…]` array per line, or, on its own line, a
@@ -262,7 +307,9 @@ lines joined with `<br>`, a nested list is flat and paragraphs are joined.
 `title="…"`. See [code block filenames](../../docs/portable-code-filenames.md).
 
 The body of a `CODE` block is every line indented deeper than its `CODE` line,
-blank lines included. The indentation that structures the body is the whitespace
+blank lines included, whatever the line says: one that starts with `SLIDE`
+(`<tab><tab>SLIDE TokenType = iota`, a tab counting as four spaces) is code,
+and only a line indented as much as the `CODE` line or less ends the body. The indentation that structures the body is the whitespace
 that all of its non-blank lines have in common (compared as a string, so a tab is
 one character), and it is removed; anything a line has beyond it is code. That
 common whitespace cannot be told apart from indentation that belongs to the code,
@@ -286,6 +333,15 @@ meaning of its own in strict, and no renderer reads it from there. Before this r
 such a header was an error, because the code-filename contract rejects a filename
 that starts with `{` or `[`. Code groups are unaffected: in strict they are
 `:::code-group` blocks with fenced code and `[label]`.
+
+A strict `:::code-group` that reaches a `block_boundary` without its closing
+`:::` (also from inside a fence with no closing ```` ``` ````) ends there. A
+group with no `:::` gets the warning `CODEGROUP004` on its `:::code-group`
+line, which names where the group ends: the boundary line, or the end of what
+contains it at the end of the file. Up to v2.62.0 the group took the boundary
+line and everything after it, with or without a blank line before it, and the
+build stopped with `internal error: :::code-group element consumed past the
+next SLIDE/SECTION boundary`; at the end of the file it had no diagnostic.
 
 Text after `TEXT` or `QUOTE` on its own line, after a space or a colon
 (`TEXT hola`, `TEXT: hola`, `QUOTE una cita`), is the first line of the
@@ -612,10 +668,21 @@ between them, at the top level of a section or slide and inside a typed grid
 column, because the strict parser reads a pipe table up to the first line that
 does not start with `|`.
 
-A `QUOTE` body is the lines that follow it, up to a blank line, a `---`, or the
-start of another element. A blank line does not end the quote when the next
-line with text is indented deeper than the `QUOTE` keyword: it stays inside as
-an empty line, so a quote can have several paragraphs, the way a `CODE` body
+A `QUOTE` body is the lines that follow it, up to a blank line, a `---`, the
+start of another element, or the next `block_boundary` (see the grammar
+above), with no blank line needed before it. Up to v2.62.0 a quote took a
+column-0 boundary into its body when nothing separated them, and the build
+stopped with `internal error: QUOTE element consumed past the next
+SLIDE/SECTION boundary`: before any `SLIDE` in a presentation, and in a
+document before a `SECTION` with no space after it (`SECTION`,
+`SECTION<tab>"B"`) or a `SLIDE` at column 0. Now the next slide or section
+starts there. In a document, a boundary that is not valid there (`SLIDE`,
+`SECTION` with no title) gets the same errors, on the same lines, as after a
+`TEXT`. A `SLIDE …` line indented two spaces or more inside the quote is still
+quote text, and so is `SLIDEfoo` at column 0, as before (after a `TEXT` the
+same line is the `expected SLIDE` error). A blank line does not end the quote
+when the next line with text is indented deeper than the `QUOTE` keyword: it
+stays inside as an empty line, so a quote can have several paragraphs, the way a `CODE` body
 keeps its blank lines (every blank line counts, not only the first):
 
 ```
@@ -675,8 +742,10 @@ instead of raw-HTML text; without it they keep the legacy form. See
 
 `element_data` for an `embedded_element` is **not** delimited line-by-line —
 it runs until whichever `element_terminator` comes first: an explicit
-`<<end>>`, the next top-level `block_boundary` (a `SLIDE`/`SECTION` keyword
-at column 0, closing the element without consuming it), or end of file. This
+`<<end>>`, the next top-level `block_boundary` (see above: a `SLIDE`/`SECTION`
+keyword at column 0, closing the element without consuming it, or a
+`slide_line` in a presentation, except inside a body that reaches its own end),
+or end of file. This
 is what lets `<<mermaid>>`, `<<plantuml>>`, `<<chart:type>>`, and `<<map>>`
 omit a closing tag by convention (see "Embedded Elements" below) without an
 unclosed block silently absorbing the rest of the document — each reaches

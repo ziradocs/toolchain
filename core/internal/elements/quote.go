@@ -115,7 +115,15 @@ func (p *QuoteParser) parseStrict(ctx *ParseContext, startIndex int, pos diagnos
 		// Parar en separador de slide o en el inicio de otro elemento. Una
 		// línea más sangrada que QUOTE solo corta con la palabra clave
 		// completa (EndsStrictBody, issue #489); en flex, como siempre.
-		if line == "---" || p.endsBody(ctx, i, quoteIndent) {
+		//
+		// El límite de bloque (ctx.IsBlockBoundary, sobre la línea cruda: el
+		// SLIDE o SECTION de columna 0 y, en una presentación, lo que el
+		// separador de láminas lee como SLIDE) también corta, aunque no haya
+		// línea en blanco antes: EndsStrictBody no conoce SLIDE ni un SECTION
+		// sin espacio después (`SECTION`, `SECTION\t"B"`), y la cita se
+		// tragaba esa línea. Un "SLIDE …" sangrado dos espacios o más, y
+		// "SLIDEfoo", siguen siendo texto de la cita.
+		if line == "---" || ctx.IsBlockBoundary(ctx.Lines[i]) || p.endsBody(ctx, i, quoteIndent) {
 			break
 		}
 
@@ -189,7 +197,7 @@ func repeatedQuoteMetadata(ctx *ParseContext, earlier, later int, key string) di
 // pertenece todavía a la cita: está más sangrada que QUOTE y no abre otro
 // elemento ni es un separador de slide.
 func (p *QuoteParser) continuesQuote(ctx *ParseContext, index, quoteIndent int) bool {
-	if CalculateIndentLevel(ctx.Lines[index]) <= quoteIndent {
+	if CalculateIndentLevel(ctx.Lines[index]) <= quoteIndent || ctx.IsBlockBoundary(ctx.Lines[index]) {
 		return false
 	}
 	trimmed := strings.TrimSpace(ctx.Lines[index])

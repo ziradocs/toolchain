@@ -221,7 +221,7 @@ func (p *GridParser) parseTypedColumnFlex(ctx *ParseContext, startIndex int) *Pa
 
 		if trimmed == ":::" ||
 			isFlexColumnOpen(trimmed) ||
-			IsStrictBlockBoundary(line) {
+			ctx.IsBlockBoundary(line) {
 			break
 		}
 		if trimmed == "" {
@@ -387,11 +387,13 @@ func (p *GridParser) parseStrictGrid(ctx *ParseContext, startIndex int) *ParseRe
 			inColumn = false
 		}
 	}
-	finish := func() *ParseResult {
+	// finish cierra el grid; closed dice si terminó en su <<end>> (ver
+	// DelimitedBody).
+	finish := func(closed bool) *ParseResult {
 		flushColumn()
 		gridElement.Columns = columns
 		gridElement.Content = strings.Join(stray, "\n")
-		return &ParseResult{Element: gridElement, ConsumedLines: consumed, Diagnostics: diags}
+		return &ParseResult{Element: gridElement, ConsumedLines: consumed, Diagnostics: diags, Unclosed: !closed}
 	}
 
 	for i := startIndex + 1; i < len(ctx.Lines); i++ {
@@ -401,19 +403,22 @@ func (p *GridParser) parseStrictGrid(ctx *ParseContext, startIndex int) *ParseRe
 		switch {
 		case trimmedLine == "<<end>>":
 			consumed++
-			return finish()
-		case isSlideBoundary(line):
+			return finish(true)
+		case ctx.IsBlockBoundary(line):
 			// Defensivo: un grid sin <<end>> (input malformado). No consumir
 			// esta línea — dejar que el parser principal la maneje como el
-			// inicio del siguiente slide. SOLO dispara en un marcador de slide
-			// REAL (columna 0, sin sangría): una línea de CONTENIDO indentada
+			// inicio del siguiente slide. SOLO dispara en un límite de bloque
+			// (ctx.IsBlockBoundary: columna 0; lo que el separador de láminas
+			// lee como SLIDE sangrado menos de dos espacios, solo si el grid no
+			// llega a su <<end>>, ver DelimitedBody): una línea de CONTENIDO
+			// indentada
 			// que casualmente empieza con "SLIDE " (p. ej. el texto
 			// "SLIDE overview" dentro de una columna) NO es un límite — el grid
 			// es <<end>>-delimitado, así que se preserva como contenido. Como
 			// formatStrictElement siempre indenta el cuerpo del grid, ese texto
 			// se re-emite indentado y nunca se confunde con un límite al
 			// reparsear (round-trip estable).
-			return finish()
+			return finish(false)
 		case trimmedLine == "<<column>>":
 			flushColumn()
 			inColumn = true
@@ -479,19 +484,12 @@ func (p *GridParser) parseStrictGrid(ctx *ParseContext, startIndex int) *ParseRe
 	}
 
 	// EOF sin <<end>>: cerrar con lo acumulado.
-	return finish()
+	return finish(false)
 }
 
-// isSlideBoundary reporta si line (SIN trim) es un marcador de bloque strict
-// de nivel superior — "SLIDE " (slidelang) o "SECTION " (doclang) en columna
-// 0, sin sangría. Un bloque real siempre está en la columna 0 (StrictParser y
-// DocumentStrictParser emiten y despachan ahí); una línea indentada que
-// casualmente empieza con esas palabras es contenido de columna, no un
-// límite. Delega en IsStrictBlockBoundary — ver ahí el porqué se chequea la
-// línea cruda.
-func isSlideBoundary(line string) bool {
-	return IsStrictBlockBoundary(line)
-}
+// delimitedBody: el cuerpo de un <<grid>> termina en su <<end>> (ver
+// DelimitedBody).
+func (*GridParser) delimitedBody() {}
 
 // leadingSpaceCount cuenta los espacios (solo ' ') al inicio de line. El
 // formatter indenta con espacios (indent() en formatter/util.go usa

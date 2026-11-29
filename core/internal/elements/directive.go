@@ -399,7 +399,7 @@ func (p *DirectiveParser) parseStrictNotesBody(ctx *ParseContext, startIndex int
 			continue
 		}
 		if strings.HasPrefix(trimmed, "@") || strings.HasPrefix(trimmed, "---") ||
-			strings.HasPrefix(trimmed, "#") || IsStrictBlockBoundary(raw) {
+			strings.HasPrefix(trimmed, "#") || ctx.IsBlockBoundary(raw) {
 			break
 		}
 		if sibling < 0 && opensStrictNotesSibling(ctx, raw, trimmed, headerIndent) {
