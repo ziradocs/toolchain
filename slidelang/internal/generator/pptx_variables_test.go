@@ -220,7 +220,7 @@ func TestPPTXVariables_SameAsHandWritten(t *testing.T) {
 }
 
 // Los campos que el parser no escribe desde una línea de prosa (el pie de
-// una imagen, el título y las etiquetas de una gráfica, la fuente de una
+// una imagen, el título y las series de una gráfica, la fuente de una
 // cita, las celdas con combinaciones) se arman a mano: con las variables y
 // con los valores escritos tienen que dar el mismo paquete, también la
 // imagen de la gráfica.
@@ -252,7 +252,9 @@ func TestPPTXVariables_ElementFieldsSameAsHandWritten(t *testing.T) {
 
 		chart := ast.NewChartElement(pos(), "bar")
 		chart.Title = v("Gráfica {{n}}")
-		chart.Labels = []string{v("A {{n}}"), "B"}
+		// labels: no se prueba: el PNG nativo toma las categorías de la
+		// primera columna de data, no de Labels. El título y las series sí
+		// llegan al PNG.
 		chart.Series = []string{v("Serie {{s}}")}
 		chart.Data = [][]interface{}{{"A", 10.0}, {"B", 20.0}}
 
