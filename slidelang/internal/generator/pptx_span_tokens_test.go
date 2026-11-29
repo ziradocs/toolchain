@@ -108,10 +108,8 @@ func TestPptxSplitInline_TokenStyles(t *testing.T) {
 				t.Errorf("color = %+v, se esperaba el rojo del bundle por defecto", s.color)
 			}
 		}},
-		// `sub`/`sup` necesitan una línea base que pptxgo no expone: el texto
-		// sale, el estilo no, y ni uno ni otro es un error.
-		{"sub", expectPlain},
-		{"sup", expectPlain},
+		// `sub`/`sup` van aparte (TestPptxSplitInline_SubSupKeepTheirMark):
+		// llevan su marca alrededor del texto.
 		// Un `highlight-*` pierde el FONDO —eso es lo inexpresable— pero
 		// conserva su color de texto, que la API sí soporta.
 		{"highlight-warning", func(t *testing.T, s pptxInlineSegment) {
@@ -236,6 +234,33 @@ func TestPptxSpanTokenStyle_ColorsMatchTheDefaultBundle(t *testing.T) {
 		if got.R != want[0] || got.G != want[1] || got.B != want[2] {
 			t.Errorf("%s = #%02X%02X%02X, se esperaba #%02X%02X%02X (el valor del bundle por defecto)",
 				class, got.R, got.G, got.B, want[0], want[1], want[2])
+		}
+	}
+}
+
+// `sub` y `sup` necesitan una línea base que pptxgo no escribe. El texto en
+// plano cambiaría el número ("H2O", "106"), así que llevan la marca de TeX,
+// con llaves cuando el texto tiene más de un carácter.
+func TestPptxSplitInline_SubSupKeepTheirMark(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{"H[2]{.sub}O", "H_2O"},
+		{"10[6]{.sup}", "10^6"},
+		{"10[12]{.sup} m", "10^{12} m"},
+		{"x[i j]{.sub}", "x_{i j}"},
+		{"[é]{.sup}", "^é"},
+		{"**10[6]{.sup}**", "10^6"},
+		{"[e[x]{.sup}]{lang=es}", "[e^x]{lang=es}"},
+		// Lo que sigue se leería junto: llaves.
+		{"x[2]{.sup}1", "x^{2}1"},
+		{"x[n]{.sub}m y", "x_{n}m y"},
+		{"**x[2]{.sup}**1", "x^{2}1"},
+	} {
+		var text strings.Builder
+		for _, seg := range pptxSplitInline(tc.src) {
+			text.WriteString(seg.text)
+		}
+		if text.String() != tc.want {
+			t.Errorf("%q: %q, want %q (%+v)", tc.src, text.String(), tc.want, pptxSplitInline(tc.src))
 		}
 	}
 }
