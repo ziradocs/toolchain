@@ -801,6 +801,21 @@ heading and labeled object DocLang draws.
 - *Declared anchors do not move.* A strict `id:` and a label keep their anchor, so a strict
   `id:` equal to a label's anchor, two equal `id:` values, and two labels with the same anchor
   (`fig:a` and `Fig: A!`) are left repeated.
+- *Repeated anchors are warned.* The document still builds and no output changes, but the
+  linter (`doclang build`, also with `--lint-only` and in `--report json` / `sarif`) gives a
+  warning on the second of the two elements, naming the first (by its label or its heading
+  text), which is the one a link reaches. After any `--filter` the AST has gone through JSON,
+  which does not carry the source text of a legacy level 2-6 heading, so that heading is named
+  "a heading". A typed heading (`ast_capabilities: [typed-headings-v1]`) keeps its `text` in the
+  JSON and is still named by it. It compares the anchors as they are drawn: the level 2-6 heading anchors in the
+  AST and the anchors of the labels the cross-reference pass numbered (section titles always
+  avoid both, so they never repeat). `ANCHOR001`: a heading and a label share an anchor (a
+  strict `id: eq-euler` and an equation labeled `eq:euler`); `\ref{eq:euler}` reaches the
+  heading when the heading comes first. `ANCHOR002`: two labels with the same anchor; the
+  second `\ref` reaches the first object. `ANCHOR003`: two headings with the same anchor (two
+  equal `id:` values). `ANCHOR004`: a label whose anchor is empty (`label: 日本`, `label: "---"`): the object is
+  drawn with `id=""` and its `\ref` links to `#`. The fix is to change the `id:` or the
+  `label:`. Like any rule, a `lint_policy:` can turn them off or make them errors.
 - *Where each one lives.* Level 2-6 anchors are stored in the AST (`<hN id>` / `anchor`),
   assigned when the source is parsed. A section title has no id field: every output (HTML
   body, TOC, sidebar, PDF, DOCX bookmarks and links, Markdown) computes it when it draws, by
@@ -824,7 +839,13 @@ heading and labeled object DocLang draws.
   and `eq-euler-2`. They stay unique.
 
 SlideLang heading anchors use the same suffix counting, with the `heading-` prefix, without
-reserving label anchors.
+reserving label anchors. A deck draws no `id` on a labeled object, so no anchor repeats there,
+but a label whose anchor is a heading's (`### Intro` and `label: "heading:intro"` both give
+`heading-intro`) sends its `\ref` to that heading, before or after it: `slidelang build` warns
+with `ANCHOR001` on the label, also when no `\ref` points at it yet. Only the headings a deck
+draws with an `id` count: those of the slide and of a grid column. A `### x` inside a `:::`
+block is drawn as text of the block, without `id`, so it does not count. `ANCHOR002` to
+`ANCHOR004` are document-only.
 
 What makes two headings collide is their base anchor, not their text: `# Hola, Mundo`,
 `## Hola Mundo` and `## Hola-Mundo` all derive `hola-mundo` and become `hola-mundo`,
@@ -850,7 +871,7 @@ move with it, as when a repeated heading is added before them: with `## Eq Euler
 `## Eq Euler 2` and that equation, the second heading becomes `eq-euler-2-2`, because the first
 one now takes `eq-euler-2`. A document where no label's anchor is the anchor of a heading keeps
 every anchor. Where a strict `id:` equals a label's anchor, the HTML repeats that id and a
-`\ref` to the label reaches whichever of the two comes first.
+`\ref` to the label reaches whichever of the two comes first, with an `ANCHOR001` warning.
 
 `doclang fmt` keeps an `id:` that the counting derives only because a label holds an earlier
 anchor of its family (an `id: eq-euler-2` on `Eq Euler` with that equation), as it did before
@@ -1748,6 +1769,8 @@ schema 2.20.0. See
    - Column elements should only be used within grid containers
    - A typed column (`<<column typed>>` / `::: column typed`) accepts elements only; a
      nested grid, a property line or a heading is an error
+   - An anchor a document draws twice, or a label with no characters for an anchor, is a
+     warning (`ANCHOR001` to `ANCHOR004`, see "Anchors of a document")
 
 3. **Directive Validation:**
    - Required parameters must be present

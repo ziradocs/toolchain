@@ -216,6 +216,8 @@ func DefaultRules() []Rule {
 		// Layout-specific validation
 		&LastSlideClosingRule{}, // Debe ejecutarse antes de SlideLayoutValidationRule
 		&SlideLayoutValidationRule{},
+		// Ids repetidos de encabezados y etiquetas (issue #554)
+		&AnchorCollisionRule{},
 	}
 }
 

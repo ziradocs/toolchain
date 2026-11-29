@@ -109,6 +109,11 @@ as they do for ZiraDocs, because the element parsers are shared:
 fewer cells is padded with empty cells and warned as `TABLE010`),
 `CODEGROUP001/002`, `IMG001`, `LINK001`, `CODE001`, `CHART001/003/004`, `SPECIAL001`.
 
+The anchor rules look at the whole document: `ANCHOR001` to `ANCHOR004` warn when the
+HTML would draw an anchor twice (a heading and a label, two labels such as `fig:a`
+and `Fig: A!`, two equal strict `id:` values) or a label has no character for an
+anchor (`label: 日本`). Change the `label:` or the `id:` so every anchor is unique.
+
 What doesn't carry over: the strict-mode rules (DocLang ignores `mode:`,
 so they never fire) and the per-layout slide schemas, which are written
 against the slide model. The layout schemas can still emit cosmetic

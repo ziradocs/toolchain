@@ -36,6 +36,13 @@ func slidelangLint(_ js.Value, args []js.Value) any {
 		return mustJSON(lintOutput{Diagnostics: parseDiags, Valid: false, Error: err.Error()})
 	}
 
+	// Unlike `slidelang build --lint-only` and the MCP `lint` tool, this does
+	// not run xref.Transform before linting, so labels stay unnumbered and
+	// ANCHOR001 (a label whose id is a heading's) never fires here. That is
+	// deliberate: with xref, an unresolved \ref or a repeated label would turn
+	// the response into an error with valid=false and drop every other
+	// diagnostic, and the playground and editors lint a deck while it is
+	// being typed, when a pending \ref is normal.
 	allDiags := parseDiags
 	slideCount := 0
 	if astNode != nil {
