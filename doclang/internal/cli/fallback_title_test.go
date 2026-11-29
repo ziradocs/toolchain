@@ -232,7 +232,18 @@ func TestFallbackTitle_PDF(t *testing.T) {
 	if _, err := chromium.NewChromiumManager("", false, &renderer.ChromiumLoggerAdapter{Logger: util.NewNoop()}).Detect(); err != nil {
 		t.Skipf("Chromium not available: %v", err)
 	}
+	// Cada PDF arranca Chromium: solo los casos que separan la regla nueva de
+	// la de antes (el /Title decía "Document") y uno con --title. El PDF toma
+	// el mismo título que el HTML (outputTitle), que cubren todos los casos.
+	pdfCases := map[string]bool{
+		"front matter sin title, con #":             true,
+		"front matter sin title ni #":               true,
+		"--title sobre front matter sin title ni #": true,
+	}
 	for _, tc := range fallbackTitleCases {
+		if !pdfCases[tc.name] {
+			continue
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			data := []byte(runFallbackTitleBuild(t, tc.src, "pdf", tc.args...))
 			if got := pdfTitle(t, data); got != tc.want {
