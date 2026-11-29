@@ -346,7 +346,13 @@ func (m *MarkdownGenerator) Generate(doc *ast.AST, outputFile string, opts Gener
 			})
 		}
 		for _, element := range block.Elements {
-			collectMarkdownLinkTargets(markdownElementImages(element, m.renderElement(element)), linked)
+			out := markdownElementImages(element, m.renderElement(element))
+			collectMarkdownLinkTargets(out, linked)
+			// Un # que el Markdown escribe como texto (en una cita, un `##`
+			// vacío) también es un encabezado para Pandoc, sin id en el HTML.
+			for _, text := range markdownTextHeadings(element, out) {
+				headings = append(headings, markdownHeading{text: text, section: -1})
+			}
 		}
 	}
 	m.headings = nil

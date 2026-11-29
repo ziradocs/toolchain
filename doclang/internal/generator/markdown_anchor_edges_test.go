@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // markdownMustContain compila src a Markdown y exige cada línea de want.
@@ -184,6 +185,16 @@ func TestPandocIdentifier(t *testing.T) {
 		"3.5 Ñandú":                "ñandú",
 		"Ver `<a href=\"#v12\">`":  "ver-a-hrefv12",
 		"Ver `[ir](#x)` y [b](#y)": "ver-irx-y-b",
+		"Wait... what":             "wait-what",
+		"A---B":                    "ab",
+		"x -- y":                   "x-y",
+		"a.b...c":                  "a.bc",
+		"a_b_":                     "a_b_",
+		"x_ y":                     "x_-y",
+		"Foo\\_":                   "foo_",
+		"__init__":                 "init",
+		"\\_x\\_":                  "x_",
+		"_a b_":                    "a-b",
 	} {
 		if got := pandocIdentifier(text); got != want {
 			t.Errorf("pandocIdentifier(%q) = %q, want %q", text, got, want)
@@ -195,11 +206,14 @@ func TestPandocIdentifier(t *testing.T) {
 // backticks con cierre más largo, y una cerca sin cierre, que no tapa nada.
 func TestCollectMarkdownLinkTargetsSkipsFences(t *testing.T) {
 	for md, want := range map[string]bool{
-		"~~~~\n[x](#a)\n~~~~\n":            false,
-		"```go\n[x](#a)\n`````\n":          false,
-		"   ```\n[x](#a)\n   ```\n":        false,
-		"```\n[x](#a)\n":                   true,
-		"Texto:\n\n    [x](#a)\n":          true,
+		"~~~~\n[x](#a)\n~~~~\n":     false,
+		"```go\n[x](#a)\n`````\n":   false,
+		"   ```\n[x](#a)\n   ```\n": false,
+		"```\n[x](#a)\n":            true,
+		"Texto:\n\n    [x](#a)\n":   true,
+		// Una cerca de backticks no lleva backticks en el info string: esta
+		// línea no abre código y el vínculo de abajo cuenta.
+		"``` a`b\n[x](#a)\n```\n":          true,
 		"Texto.\n\n```\nuno\n```\n[x](#a)": true,
 		// Un backtick suelto en un item no abre un code span que llegue al
 		// siguiente: los items son bloques distintos.
@@ -253,4 +267,86 @@ func TestMarkdownDocumentTitleCountsInPandocNumbering(t *testing.T) {
 			t.Errorf("toc=%v: el título repetido hace declarar un id:\n%s", toc, got)
 		}
 	}
+}
+
+// Un backtick dentro del título de un vínculo o de un atributo HTML no abre un
+// code span: en CommonMark y en Pandoc el vínculo y la etiqueta ganan, así que
+// el vínculo que sigue cuenta.
+func TestMarkdownBacktickInLinkTitleOrAttributeIsNotCode(t *testing.T) {
+	const doc = "# Notas\n\nUno.\n\n# Notas\n\n%s\n"
+	for name, body := range map[string]string{
+		"título":   "Ver [a](#notas \"el `\"), luego [b](#notas-2) y `z`.",
+		"atributo": "Un <span title=\"`\">raro</span> y <a href=\"#notas-2\">ir</a> y `code` fin.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			markdownMustContain(t, fmt.Sprintf(doc, body), GeneratorOptions{}, "# Notas {#notas-2}\n")
+		})
+	}
+}
+
+// El título de la tabla de contenido es un encabezado más para Pandoc: con
+// él, una sección `Table of Contents` queda table-of-contents-1 y se llevaría
+// el vínculo a #table-of-contents-1, así que declara su id.
+func TestMarkdownTOCHeadingCountsInPandocNumbering(t *testing.T) {
+	const src = "# Table of Contents\n\nVer [x](#table-of-contents-1).\n\n# Table of Contents 1\n\nDos.\n"
+	md := markdownMustContain(t, src, GeneratorOptions{TOC: true}, "# Table of Contents {#table-of-contents}\n", "# Table of Contents 1\n")
+	if strings.Count(md, "{#") != 1 {
+		t.Errorf("solo la primera sección declara su id:\n%s", md)
+	}
+}
+
+// Un # dentro de una cita es un encabezado para Pandoc aunque no tenga id en
+// el HTML: `> ## Notas` se queda con notas-1, así que la segunda sección Notas
+// ya no lo toma y no hace falta que declare su id.
+func TestMarkdownQuotedHeadingCountsInPandocNumbering(t *testing.T) {
+	const src = "# Notas\n\nUno [x](#notas-1).\n\n> ## Notas\n> t\n\n# Notas\n\nDos.\n\n# Notas 1\n\nTres.\n"
+	if md := generateMarkdownFromSource(t, src, GeneratorOptions{}); strings.Contains(md, "{#") {
+		t.Errorf("la cita no cuenta en la numeración de Pandoc:\n%s", md)
+	}
+}
+
+// La decisión de qué encabezados declaran {#id} es lineal en el número de
+// encabezados. Con `# Intro`, n veces `## 🚀`, `# Section` y `# Section 1` …
+// `# Section n-1` y tabla de contenido, cada 🚀 se queda en Pandoc con el id
+// de una sección y tiene que declarar el suyo; antes cada vuelta declaraba uno
+// y volvía a contar todo, y n = 1000 tardaba decenas de segundos.
+func TestMarkdownAnchorPlanScales(t *testing.T) {
+	const n = 1000
+	var src strings.Builder
+	src.WriteString("# Intro\n\n")
+	for range n {
+		src.WriteString("## 🚀\n\nx\n\n")
+	}
+	src.WriteString("# Section\n\ny\n\n")
+	for k := 1; k < n; k++ {
+		fmt.Fprintf(&src, "# Section %d\n\ny\n\n", k)
+	}
+	start := time.Now()
+	md := generateMarkdownFromSource(t, src.String(), GeneratorOptions{TOC: true})
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("%d encabezados tardan %v", 2*n+1, elapsed)
+	}
+	if got := strings.Count(md, "## 🚀 {#seccion"); got != n {
+		t.Errorf("%d 🚀 declaran su id, want %d", got, n)
+	}
+	if !strings.Contains(md, "- [Section](#section)\n") || !strings.Contains(md, "- [Section 999](#section-999)\n") {
+		t.Errorf("la tabla no enlaza las secciones por su título")
+	}
+}
+
+// Una entrada de la tabla de contenido también cuenta para la regla del
+// encabezado que se queda con un id ajeno. `## Введение!` y `# Введение` no
+// repiten título en minúsculas, pero en Pandoc los dos son введение: la
+// sección declara su id (seccion-2). Si ese id ya lo tiene en Pandoc un
+// encabezado anterior (`# 1 Seccion 2`, que Pandoc deriva seccion-2 al
+// saltarse el número), ese también declara el suyo, aunque esté antes del
+// encabezado que hizo declarar a la sección.
+func TestMarkdownTOCEntryTakenByEarlierHeading(t *testing.T) {
+	const src = "# Intro\n\nTexto.\n\n## Введение!\n\nUno.\n\n# Введение\n\nTres.\n"
+	md := markdownMustContain(t, src, GeneratorOptions{TOC: true}, "# Введение {#seccion-2}\n", "- [Введение](#seccion-2)\n")
+	if strings.Count(md, "{#") != 1 {
+		t.Errorf("solo la sección declara su id:\n%s", md)
+	}
+	const held = "# 1 Seccion 2\n\nDos.\n\n## Введение!\n\nUno.\n\n# Введение\n\nTres.\n"
+	markdownMustContain(t, held, GeneratorOptions{TOC: true}, "# 1 Seccion 2 {#1-seccion-2}\n", "# Введение {#seccion-2}\n", "- [Введение](#seccion-2)\n")
 }
