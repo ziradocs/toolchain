@@ -804,13 +804,15 @@ heading and labeled object DocLang draws.
 - *Repeated anchors are warned.* The document still builds and no output changes, but the
   linter (`doclang build`, also with `--lint-only` and in `--report json` / `sarif`) gives a
   warning on the second of the two elements, naming the first (by its label or its heading
-  text), which is the one a link reaches. It compares the anchors as they are drawn: the level 2-6 heading anchors in the
+  text), which is the one a link reaches. After any `--filter` the AST has gone through JSON,
+  which does not carry a heading's source text, so a level 2-6 heading named that way is "a
+  heading". It compares the anchors as they are drawn: the level 2-6 heading anchors in the
   AST and the anchors of the labels the cross-reference pass numbered (section titles always
   avoid both, so they never repeat). `ANCHOR001`: a heading and a label share an anchor (a
   strict `id: eq-euler` and an equation labeled `eq:euler`); `\ref{eq:euler}` reaches the
   heading when the heading comes first. `ANCHOR002`: two labels with the same anchor; the
   second `\ref` reaches the first object. `ANCHOR003`: two headings with the same anchor (two
-  equal `id:` values). `ANCHOR004`: a label whose anchor is empty (`label: 日本`): the object is
+  equal `id:` values). `ANCHOR004`: a label whose anchor is empty (`label: 日本`, `label: "---"`): the object is
   drawn with `id=""` and its `\ref` links to `#`. The fix is to change the `id:` or the
   `label:`. Like any rule, a `lint_policy:` can turn them off or make them errors.
 - *Where each one lives.* Level 2-6 anchors are stored in the AST (`<hN id>` / `anchor`),
@@ -839,7 +841,10 @@ SlideLang heading anchors use the same suffix counting, with the `heading-` pref
 reserving label anchors. A deck draws no `id` on a labeled object, so no anchor repeats there,
 but a label whose anchor is a heading's (`### Intro` and `label: "heading:intro"` both give
 `heading-intro`) sends its `\ref` to that heading, before or after it: `slidelang build` warns
-with `ANCHOR001` on the label. `ANCHOR002` to `ANCHOR004` are document-only.
+with `ANCHOR001` on the label, also when no `\ref` points at it yet. Only the headings a deck
+draws with an `id` count: those of the slide and of a grid column. A `### x` inside a `:::`
+block is drawn as text of the block, without `id`, so it does not count. `ANCHOR002` to
+`ANCHOR004` are document-only.
 
 What makes two headings collide is their base anchor, not their text: `# Hola, Mundo`,
 `## Hola Mundo` and `## Hola-Mundo` all derive `hola-mundo` and become `hola-mundo`,

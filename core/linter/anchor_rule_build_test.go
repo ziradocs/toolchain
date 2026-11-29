@@ -159,6 +159,14 @@ func TestAnchorCollisionRule_Documents(t *testing.T) {
 			want: []string{"ANCHOR004 3:1", "ANCHOR004 8:1"},
 		},
 		{
+			// AnchorID quita los - de las puntas: "---" no deja nada, y el
+			// mensaje no puede decir que - basta.
+			name: "etiqueta de solo guiones",
+			src:  "# Intro\n\n" + anchorMath("---"),
+			want: []string{"ANCHOR004 3:1"},
+			msg:  []string{`Label "---" has no letter or digit`, "a-z and 0-9, joined by -"},
+		},
+		{
 			name: "etiqueta dentro de una columna tipada con el id de otra",
 			src:  "# Intro\n\n" + anchorMath("fig:a") + "::: grid\n::: column typed\n" + anchorMath("Fig: A!") + ":::\n:::\n",
 			want: []string{"ANCHOR002 10:1"},
@@ -198,6 +206,11 @@ func TestAnchorCollisionRule_NoCollisionNoWarning(t *testing.T) {
 		// En SlideLang los objetos no llevan id: dos etiquetas con el mismo
 		// id y una sin caracteres no repiten ningún id del HTML.
 		{"slides, etiquetas que en un documento avisarían", "---\ntitle: Deck\nmode: flex\n---\n\n# Uno\n\n" + anchorMath("fig:a") + anchorMath("Fig: A!") + anchorMath("日本"), false},
+		// El generador de slides dibuja un bloque ::: desde su Content: el
+		// ### de adentro sale como texto, sin id, aunque el AST lo traiga
+		// como encabezado. Tampoco dentro de una columna tipada.
+		{"slides, encabezado dentro de :::", "---\ntitle: Deck\nmode: flex\n---\n\n# Uno\n\n:::info\n### Tres\n:::\n\n" + anchorMath("heading:tres") + "Ver \\ref{heading:tres}.\n", false},
+		{"slides, ::: dentro de una columna tipada", "---\ntitle: Deck\n---\n\n# Uno\n\n::: grid\n::: column typed\n:::warning\n#### Deeper\n:::\n:::\n::: column\nx\n:::\n:::\n\n" + anchorMath("heading-deeper"), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got, _ := anchorFindings(t, tc.src, tc.document); len(got) > 0 {
@@ -220,16 +233,23 @@ func TestAnchorCollisionRule_Slides(t *testing.T) {
 	}{
 		{"encabezado antes", front + "### Intro\n\n" + anchorMath("heading:intro") + "Ver \\ref{heading:intro}.\n", []string{"ANCHOR001 10:1"}},
 		{"encabezado después", front + anchorMath("heading:intro") + "### Intro\n\nVer \\ref{heading:intro}.\n", []string{"ANCHOR001 8:1"}},
+		{"sin \\ref", front + "### Intro\n\n" + anchorMath("heading:intro"), []string{"ANCHOR001 10:1"}},
+		// Con typed-headings-v1 el ### del ::: sigue sin id; el de la lámina
+		// sí lo lleva.
+		{"encabezados tipados, uno dentro de :::", "---\ntitle: Deck\nast_capabilities: [typed-headings-v1]\n---\n\n# Uno\n\n:::info\n### Tres\n:::\n\n### Intro\n\n" + anchorMath("heading:tres") + anchorMath("heading:intro"), []string{"ANCHOR001 19:1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, diags := anchorFindings(t, tc.src, false)
 			if strings.Join(got, ", ") != strings.Join(tc.want, ", ") {
 				t.Fatalf("got %v, want %v\n%s", got, tc.want, tc.src)
 			}
-			for _, frag := range []string{`Label "heading:intro"`, `"heading-intro"`, `the heading "Intro"`, "the slides draw no id on the equation", "reaches that heading"} {
+			for _, frag := range []string{`Label "heading:intro"`, `"heading-intro"`, `the heading "Intro"`, "the slides draw no id on the equation", `a \ref{heading:intro} reaches that heading`, "nothing is broken yet"} {
 				if !strings.Contains(diags[0].Message, frag) {
 					t.Errorf("message %q lacks %q", diags[0].Message, frag)
 				}
+			}
+			if strings.Contains(diags[0].Message, "start with") {
+				t.Errorf("message %q claims heading ids start with heading-, which an id: need not", diags[0].Message)
 			}
 		})
 	}

@@ -45,11 +45,22 @@ import (
 // archivo de un @include después del lint y una línea escrita en el mensaje
 // quedaría contada sobre el contenido expandido.
 //
-// En SlideLang (DialectAny o DialectSlides) solo corre ANCHOR001: el HTML de
-// un deck no le pone id a una figura, una tabla ni una ecuación, así que no
-// hay ids repetidos, pero un \ref cuya etiqueta da el id de un encabezado
-// (`### Intro` y `label: "heading:intro"` comparten heading-intro) llega a
-// ese encabezado, esté antes o después. Ahí el aviso va en la etiqueta.
+// En SlideLang solo corre ANCHOR001: el HTML de un deck no le pone id a una
+// figura, una tabla ni una ecuación, así que no hay ids repetidos, pero un
+// \ref cuya etiqueta da el id de un encabezado (`### Intro` y
+// `label: "heading:intro"` comparten heading-intro) llega a ese encabezado,
+// esté antes o después. Ahí el aviso va en la etiqueta. Cuentan solo los
+// encabezados que el generador de slides dibuja con id: los de la lámina y
+// los de una columna de grid (slideHeadings). Un `### x` dentro de un bloque
+// ::: sale como texto del bloque, sin id, aunque el AST lo traiga como
+// encabezado.
+//
+// DialectAny (quien llama no declaró dialecto) se comporta como SlideLang, y
+// es una decisión: todo caller del árbol que no declara dialecto es de
+// SlideLang (el CLI, el MCP y el WASM de slidelang), y lo que corre ahí
+// (ANCHOR001 en la etiqueta) también es un choque en un documento. Las
+// reglas de documentos, ANCHOR002 a ANCHOR004, darían avisos falsos en un
+// deck.
 type AnchorCollisionRule struct {
 	dialect Dialect
 }
@@ -74,18 +85,49 @@ func (r *AnchorCollisionRule) Check(node ast.Node) []diagnostics.Diagnostic {
 	if !ok {
 		return nil
 	}
-	owners := documentAnchorOwners(doc)
 	if r.dialect == DialectDocuments {
-		return documentAnchorDiagnostics(owners)
+		return documentAnchorDiagnostics(anchorOwners(doc, func(heading func(ast.Element)) {
+			anchors.WalkDocument(doc, nil, heading)
+		}))
 	}
-	return slideAnchorDiagnostics(owners)
+	return slideAnchorDiagnostics(anchorOwners(doc, func(heading func(ast.Element)) {
+		slideHeadings(doc, heading)
+	}))
 }
 
-// documentAnchorOwners devuelve, en orden de documento (ast.Walk), los
-// encabezados de nivel 2-6 con id y los objetos etiquetados que xref numeró.
-func documentAnchorOwners(doc *ast.AST) []anchorOwner {
+// slideHeadings visita los encabezados que el generador de slides dibuja con
+// id (slidelang/internal/generator/data, convertElement): los de cada lámina
+// y los de una columna de grid, a cualquier profundidad de grids. No baja a
+// un bloque :::, que el generador dibuja desde su Content.
+func slideHeadings(doc *ast.AST, heading func(ast.Element)) {
+	var walk func([]ast.Element)
+	walk = func(elements []ast.Element) {
+		for _, el := range elements {
+			switch e := el.(type) {
+			case *ast.TextElement:
+				if e.IsRawHTML && e.Level > 0 {
+					heading(e)
+				}
+			case *ast.HeadingElement:
+				heading(e)
+			case *ast.GridElement:
+				for i := range e.Columns {
+					walk(e.Columns[i].Elements)
+				}
+			}
+		}
+	}
+	for i := range doc.ContentBlocks {
+		walk(doc.ContentBlocks[i].Elements)
+	}
+}
+
+// anchorOwners devuelve, en orden de documento (ast.Walk), los encabezados
+// que walkHeadings visita y que traen id, y los objetos etiquetados que xref
+// numeró.
+func anchorOwners(doc *ast.AST, walkHeadings func(heading func(ast.Element))) []anchorOwner {
 	headings := map[ast.Element]bool{}
-	anchors.WalkDocument(doc, nil, func(el ast.Element) {
+	walkHeadings(func(el ast.Element) {
 		headings[el] = true
 	})
 	var owners []anchorOwner
@@ -126,7 +168,7 @@ func documentAnchorDiagnostics(owners []anchorOwner) []diagnostics.Diagnostic {
 	for i, o := range owners {
 		if o.id == "" {
 			diags = append(diags, diagnostics.NewWarning(fmt.Sprintf(
-				`Label %q has no character usable in an id (an id keeps only a-z, 0-9 and -), so the %s is drawn with id="" and \ref{%s} links to "#"; change the label: to one with ASCII letters or digits`,
+				`Label %q has no letter or digit usable in an id (an id keeps only a-z and 0-9, joined by -), so the %s is drawn with id="" and a \ref{%s} links to "#"; change the label: to one with ASCII letters or digits`,
 				o.label, o.kind, o.label), o.pos, "linter").WithRuleID("ANCHOR004"))
 			continue
 		}
@@ -146,7 +188,7 @@ func documentAnchorDiagnostics(owners []anchorOwner) []diagnostics.Diagnostic {
 		case !o.heading && !prev.heading:
 			rule = "ANCHOR002"
 			msg = fmt.Sprintf(
-				`Label %q gives the id %q, the same as label %q earlier in the document; the HTML repeats id=%q and \ref{%s} reaches the %s labeled %q; change one of the label: values so their ids differ (an id keeps only a-z, 0-9 and -)`,
+				`Label %q gives the id %q, the same as label %q earlier in the document; the HTML repeats id=%q and a \ref{%s} reaches the %s labeled %q; change one of the label: values so their ids differ (an id keeps only a-z and 0-9, joined by -)`,
 				o.label, o.id, prev.label, o.id, o.label, prev.kind, prev.label)
 		case o.heading:
 			rule = "ANCHOR001"
@@ -156,7 +198,7 @@ func documentAnchorDiagnostics(owners []anchorOwner) []diagnostics.Diagnostic {
 		default:
 			rule = "ANCHOR001"
 			msg = fmt.Sprintf(
-				`Label %q gives the id %q, which %s earlier in the document already has; the HTML repeats id=%q and \ref{%s} reaches the heading, not this %s; change the label: or the heading's id: so they differ`,
+				`Label %q gives the id %q, which %s earlier in the document already has; the HTML repeats id=%q and a \ref{%s} reaches the heading, not this %s; change the label: or the heading's id: so they differ`,
 				o.label, o.id, headingRef(prev), o.id, o.label, o.kind)
 		}
 		diags = append(diags, diagnostics.NewWarning(msg, o.pos, "linter").WithRuleID(rule))
@@ -183,15 +225,16 @@ func slideAnchorDiagnostics(owners []anchorOwner) []diagnostics.Diagnostic {
 			continue
 		}
 		diags = append(diags, diagnostics.NewWarning(fmt.Sprintf(
-			`Label %q gives the id %q, which is the id of %s; the slides draw no id on the %s, so \ref{%s} reaches that heading; change the label: (heading ids start with "heading-")`,
+			`Label %q gives the id %q, which is the id of %s; the slides draw no id on the %s, so a \ref{%s} reaches that heading instead (without one, nothing is broken yet); change the label: so the ids differ`,
 			o.label, o.id, headingRef(h), o.kind, o.label), o.pos, "linter").WithRuleID("ANCHOR001"))
 	}
 	return diags
 }
 
 // headingRef nombra un encabezado por su texto (`the heading "Intro"`), o
-// solo como "a heading" si el AST no lo trae (un encabezado legado que llegó
-// por JSON, de un --filter, pierde su HeadingSource).
+// solo como "a heading" si el AST no lo trae: un encabezado legado que llegó
+// por JSON pierde su HeadingSource, y con cualquier --filter el AST pasa por
+// JSON.
 func headingRef(o anchorOwner) string {
 	if o.text == "" {
 		return "a heading"

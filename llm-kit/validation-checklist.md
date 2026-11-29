@@ -252,7 +252,8 @@ list is not ZiraDocs-only:
   anchor twice (a strict `id:` equal to a label's anchor, two labels with the
   same anchor, two equal `id:` values) or a label has no character for an
   anchor. On a `.slidelang` only `ANCHOR001` runs: a label whose anchor is a
-  heading's sends its `\ref` to that heading.
+  heading's sends its `\ref` to that heading, before or after it. A heading
+  inside a `:::` block does not count, because the deck draws it without an id.
 - **Sections 2, 5 and 6 don't meaningfully apply.** The strict-mode rules
   never fire (DocLang ignores `mode:`), and the per-layout schemas are
   written for slides: `doclang build` and `doclang mcp` lint with the
