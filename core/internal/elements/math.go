@@ -302,13 +302,18 @@ func (p *MathParser) parseLiteral(ctx *ParseContext, start int, dollar bool) *Pa
 		rest := strings.TrimPrefix(opening, "$$")
 		// Con CRLF, el "\r" es del final de la línea, no de su texto: "$$\r"
 		// abre el bloque sin contenido y "$$x$$\r" es una fórmula de una línea,
-		// como en LF. Una línea con texto conserva su "\r".
+		// como en LF. Lo que sigue al "$$" es la primera línea de la fórmula:
+		// con texto conserva su "\r", y en blanco ("$$  \r") no lo conserva,
+		// como cualquier línea en blanco.
 		text := strings.TrimSuffix(rest, "\r")
 		if strings.HasSuffix(text, "$$") && len(text) >= 2 {
 			return &ParseResult{Element: ast.NewMathElement(ctx.Position(start), strings.TrimSuffix(text, "$$")), ConsumedLines: 1}
 		}
-		if text != "" {
+		switch {
+		case strings.TrimSpace(text) != "":
 			body = append(body, rest)
+		case text != "":
+			body = append(body, text)
 		}
 	}
 	var parseErr error

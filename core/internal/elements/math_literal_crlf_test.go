@@ -27,6 +27,7 @@ func TestMathParserLiteralCRLF(t *testing.T) {
 		{"one-line formula", []string{"$$x$$\r", "y\r"}, "x", 1},
 		{"text on the opening line", []string{"$$ a\r", "b $$\r"}, " a\r\nb ", 2},
 		{"blank line inside", []string{"$$\r", "a\r", "\r", "  \r", "b\r", "$$\r"}, "a\r\n\n  \nb\r", 6},
+		{"only spaces on the opening line", []string{"$$  \r", "x = 1\r", "$$\r"}, "  \nx = 1\r", 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := &ParseContext{Mode: "flex", Lines: tc.lines, MathSource: true}
