@@ -214,9 +214,12 @@ func TestBuildTitle_DOCX(t *testing.T) {
 		if got := docxTitlePartsText(t, titled, "word/header") + docxTitlePartsText(t, titled, "word/footer"); got != "H Guía Q3|F Guía Q3|" {
 			t.Errorf("header and footer = %q, want them with --title", got)
 		}
-		// DOCX no sustituye {{title}} en los párrafos del cuerpo, con o sin la
-		// bandera: --title no cambia eso.
-		if body := strings.Join(docxParagraphs(t, titled), "|"); !strings.Contains(body, "Cuerpo {{title}}.") {
+		// En el cuerpo {{title}} también toma el valor de la bandera (issue
+		// #565), como en el HTML; sin la bandera, el del front matter.
+		if body := strings.Join(docxParagraphs(t, titled), "|"); !strings.Contains(body, "Cuerpo Guía Q3.") {
+			t.Errorf("body paragraphs with --title: %q", body)
+		}
+		if body := strings.Join(docxParagraphs(t, plain), "|"); !strings.Contains(body, "Cuerpo Fuente.") {
 			t.Errorf("body paragraphs: %q", body)
 		}
 	})

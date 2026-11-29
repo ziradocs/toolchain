@@ -28,11 +28,33 @@ type bodyItem struct {
 	ordinal  int64
 	text     string
 	children []*bodyItem
+	// textStart es el byte de la línea donde empieza text, y pieces dónde
+	// está cada tramo de text en el cuerpo (la línea del item y las de
+	// continuación, que text junta con un espacio): docxProseVariables
+	// empareja los code spans sobre text, como el HTML, y los devuelve como
+	// rangos del cuerpo.
+	textStart int
+	pieces    []bodyPiece
 }
 
-// bodyPart es un tramo del cuerpo: prosa (lines) o una lista (items).
+// bodyPiece es el tramo [start, end) de la línea line del cuerpo.
+type bodyPiece struct {
+	line, start, end int
+}
+
+// continueWith agrega la línea lines[i], recortada, al texto del item.
+func (it *bodyItem) continueWith(lines []string, i int) {
+	piece := strings.TrimSpace(lines[i])
+	start := strings.Index(lines[i], piece)
+	it.text += " " + piece
+	it.pieces = append(it.pieces, bodyPiece{line: i, start: start, end: start + len(piece)})
+}
+
+// bodyPart es un tramo del cuerpo: prosa (lines, desde la línea start del
+// cuerpo) o una lista (items).
 type bodyPart struct {
 	lines []string
+	start int
 	items []*bodyItem
 }
 
@@ -44,8 +66,10 @@ func parseBodyItem(line string) (*bodyItem, bool) {
 		return nil, false
 	}
 	item := &bodyItem{indent: indent}
+	lead := len(line) - len(strings.TrimLeft(line, " \t"))
 	if len(trimmed) >= 2 && (trimmed[0] == '-' || trimmed[0] == '*' || trimmed[0] == '+') && trimmed[1] == ' ' {
 		item.text = strings.TrimSpace(trimmed[2:])
+		item.textStart = lead + 2 + strings.Index(trimmed[2:], item.text)
 		item.content = indent + 2
 		return item, true
 	}
@@ -60,6 +84,7 @@ func parseBodyItem(line string) (*bodyItem, bool) {
 	item.delim = trimmed[i]
 	item.ordinal, _ = strconv.ParseInt(trimmed[:i], 10, 64)
 	item.text = strings.TrimSpace(trimmed[i+2:])
+	item.textStart = lead + i + 2 + strings.Index(trimmed[i+2:], item.text)
 	item.content = indent + i + 2
 	return item, true
 }
@@ -88,9 +113,10 @@ func splitBody(content string) []bodyPart {
 	lines := strings.Split(content, "\n")
 	var parts []bodyPart
 	var prose []string
+	proseStart := 0
 	flush := func() {
 		if len(prose) > 0 {
-			parts = append(parts, bodyPart{lines: prose})
+			parts = append(parts, bodyPart{lines: prose, start: proseStart})
 			prose = nil
 		}
 	}
@@ -98,6 +124,9 @@ func splitBody(content string) []bodyPart {
 		first, ok := parseBodyItem(lines[i])
 		inParagraph := len(prose) > 0 && strings.TrimSpace(prose[len(prose)-1]) != ""
 		if !ok || inParagraph && first.ordered && first.ordinal != 1 {
+			if len(prose) == 0 {
+				proseStart = i
+			}
 			prose = append(prose, lines[i])
 			i++
 			continue
@@ -125,12 +154,13 @@ func splitBody(content string) []bodyPart {
 					break
 				}
 				if last != nil && bodyIndent(lines[i]) > last.indent && !startsBodyBlock(trimmed) {
-					last.text += " " + trimmed
+					last.continueWith(lines, i)
 					i++
 					continue
 				}
 				break
 			}
+			item.pieces = []bodyPiece{{line: i, start: item.textStart, end: item.textStart + len(item.text)}}
 			depth := len(stack)
 			for depth > 0 && item.indent < stack[depth-1].content {
 				depth--
@@ -141,7 +171,7 @@ func splitBody(content string) []bodyPart {
 			}
 			newList := len(siblings) == 0 || siblings[len(siblings)-1].ordered != item.ordered || siblings[len(siblings)-1].delim != item.delim
 			if last != nil && !blank && depth == len(stack) && newList && item.ordered && item.ordinal != 1 {
-				last.text += " " + strings.TrimSpace(lines[i])
+				last.continueWith(lines, i)
 				i++
 				continue
 			}

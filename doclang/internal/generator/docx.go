@@ -294,7 +294,7 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	// destino de un link #ancla. Con el código literal de doclang, como el
 	// HTML y el PDF, para que los tres repartan igual.
 	sectionAnchors := renderer.DocumentSectionAnchors(astDoc, true)
-	titlePlan := planDOCXTitle(astDoc, opts.Numbering, sectionAnchors)
+	titlePlan := planDOCXTitle(astDoc, opts.Numbering, sectionAnchors, g.variables)
 
 	// Renderizar frontmatter (título del documento)
 	if err := g.renderFrontMatter(doc, astDoc.FrontMatter, titlePlan); err != nil {
@@ -337,6 +337,9 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	for i := range astDoc.ContentBlocks {
 		block := &astDoc.ContentBlocks[i]
 		title, numbered := block.SectionTitle()
+		// El título de la sección con sus {{variables}}, como el <h1> del
+		// HTML (sin Markdown, fuera de sus code spans).
+		title = fieldVariables(title, g.variables)
 		num := 0
 		if opts.Numbering && numbered {
 			num = sectionNum
@@ -466,7 +469,10 @@ type docxTitlePlan struct {
 	omitTitle     bool
 }
 
-func planDOCXTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string) docxTitlePlan {
+// El encabezado se compara y se escribe con sus {{variables}} sustituidas,
+// como sale en el HTML: `# {{title}}` con title: Proyecto es el mismo
+// encabezado que `# Proyecto`.
+func planDOCXTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string, variables map[string]interface{}) docxTitlePlan {
 	plan := docxTitlePlan{hoistedBlock: -1}
 	if astDoc.FrontMatter == nil || astDoc.FrontMatter.Title == "" {
 		return plan
@@ -477,6 +483,7 @@ func planDOCXTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string) doc
 	for i := range astDoc.ContentBlocks {
 		block := &astDoc.ContentBlocks[i]
 		title, numbered := block.SectionTitle()
+		title = fieldVariables(title, variables)
 		if title == "" {
 			if len(block.Elements) > 0 {
 				contentBefore = true
@@ -984,6 +991,7 @@ func (g *DOCXGenerator) collectHeadings(astDoc *ast.AST, numbering bool) []TOCEn
 	for _, block := range astDoc.ContentBlocks {
 		// H1 (section title, o Heading si es el bloque de preámbulo)
 		title, numbered := block.SectionTitle()
+		title = fieldVariables(title, g.variables)
 		if title != "" {
 			entryTitle := title
 			if numbering && numbered {
@@ -1002,7 +1010,8 @@ func (g *DOCXGenerator) collectHeadings(astDoc *ast.AST, numbering bool) []TOCEn
 
 		// H1-H6 (text elements with raw HTML or markdown headers)
 		for _, elem := range block.Elements {
-			switch typedElem := elem.(type) {
+			// Con el mismo texto que escribe renderElement.
+			switch typedElem := g.withVariables(elem).(type) {
 			case *ast.TextElement:
 				content := typedElem.Content
 
@@ -1163,7 +1172,7 @@ func (g *DOCXGenerator) collectHeadings(astDoc *ast.AST, numbering bool) []TOCEn
 					// estático, la misma divergencia que el bloque de arriba
 					// corrige para column.Content.
 					for _, nested := range column.Elements {
-						textElem, ok := nested.(*ast.TextElement)
+						textElem, ok := g.withVariables(nested).(*ast.TextElement)
 						if !ok {
 							continue
 						}
@@ -1390,11 +1399,14 @@ func (g *DOCXGenerator) renderElement(doc domain.Document, elem ast.Element) err
 	prevLine := g.renderLine
 	g.renderLine = elem.GetPosition().Line
 	defer func() { g.renderLine = prevLine }()
+	// Las {{variables}} de la prosa, sustituidas como en el HTML (ver
+	// docx_variables.go).
+	elem = g.withVariables(elem)
 	switch e := elem.(type) {
 	case *ast.HeadingElement:
 		// Ver markdown.go: Generate ya baja los encabezados tipados a su forma
 		// legada, que el DOCX escribe como encabezado nativo de Word.
-		return g.renderText(doc, renderer.LegacyHeadingElement(e))
+		return g.renderText(doc, g.textWithVariables(renderer.LegacyHeadingElement(e)))
 	case *ast.TextElement:
 		return g.renderText(doc, e)
 	case *ast.PointsElement:
@@ -3370,7 +3382,7 @@ func (g *DOCXGenerator) renderMermaid(doc domain.Document, elem *ast.MermaidElem
 		// log genérico. Ahora queda un marcador en su lugar y un aviso que
 		// dice cuál diagrama faltó y cómo arreglarlo.
 		g.logger.Warn("DOCX: mermaid diagram (%s) at %s was not rendered: Chromium is not available. Install Chrome/Chromium/Edge, pass --chromium-path, or use --install-chromium", elem.DiagramType, g.opts.where("line", elem.Position.Line))
-		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, fieldVariables(elem.Title, g.variables))
 	}
 
 	g.logger.Info("DOCX", "Rendering Mermaid diagram (%s)...", elem.DiagramType)
@@ -3382,7 +3394,7 @@ func (g *DOCXGenerator) renderMermaid(doc domain.Document, elem *ast.MermaidElem
 	pngBytes, err := g.chromiumRenderer.RenderMermaidToPNGWithTheme(g.runCtx(), content, g.mermaidLayoutWidthPx(), 1600, g.diagramTheme)
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to render mermaid: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, fieldVariables(elem.Title, g.variables))
 	}
 
 	// Nombre por contenido: antes era mermaid_<tipo>.png, así que dos
@@ -3395,7 +3407,7 @@ func (g *DOCXGenerator) renderMermaid(doc domain.Document, elem *ast.MermaidElem
 	widthIn, heightIn, err := g.fitMermaidPNG(pngBytes, elem.Title != "")
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to read mermaid PNG size: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, fieldVariables(elem.Title, g.variables))
 	}
 
 	p, err := doc.AddParagraph()
@@ -3415,12 +3427,12 @@ func (g *DOCXGenerator) renderMermaid(doc domain.Document, elem *ast.MermaidElem
 	img, err := p.AddImageWithSize(pngPath, imageSizeFromInches(widthIn, heightIn))
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to insert mermaid image: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, fieldVariables(elem.Title, g.variables))
 	}
 	setDOCXImageDescription(img, firstNonBlank(fieldVariables(elem.Title, g.variables), g.docxFigureAlt(docxUnavailableDiagram, elem.DiagramType)))
 
 	if elem.Title != "" {
-		if err := g.renderFigureCaption(doc, elem.Title); err != nil {
+		if err := g.renderFigureCaption(doc, fieldVariables(elem.Title, g.variables)); err != nil {
 			return err
 		}
 	}
@@ -3619,7 +3631,7 @@ func (g *DOCXGenerator) renderMath(doc domain.Document, elem *ast.MathElement) e
 		// Antes la ecuación desaparecía sin dejar marca y el aviso no decía
 		// cuál era. Como mermaid: un marcador en su lugar y la línea.
 		g.logger.Warn("DOCX: equation at %s was not rendered: Chromium is not available. Install Chrome/Chromium/Edge, pass --chromium-path, or use --install-chromium", g.opts.where("line", elem.Position.Line))
-		return g.renderUnavailableCaptioned(doc, docxUnavailableEquation, elem.Caption)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableEquation, fieldVariables(elem.Caption, g.variables))
 	}
 
 	g.logger.Info("DOCX", "Rendering equation...")
@@ -3627,7 +3639,7 @@ func (g *DOCXGenerator) renderMath(doc domain.Document, elem *ast.MathElement) e
 	pngBytes, widthIn, heightIn, err := g.rasterizeMath(elem)
 	if err != nil {
 		g.logger.Warn("DOCX: %s: failed to render equation: %v", g.opts.where("line", elem.Position.Line), err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableEquation, elem.Caption)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableEquation, fieldVariables(elem.Caption, g.variables))
 	}
 
 	pngPath := fmt.Sprintf("%s/math_%s.png", g.tempDir, chromium.GenerateContentHash(elem.Content)[:12])
@@ -3646,7 +3658,7 @@ func (g *DOCXGenerator) renderMath(doc domain.Document, elem *ast.MathElement) e
 	img, err := p.AddImageWithSize(pngPath, imageSizeFromInches(widthIn, heightIn))
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to insert equation image: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableEquation, elem.Caption)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableEquation, fieldVariables(elem.Caption, g.variables))
 	}
 	setDOCXImageDescription(img, g.docxMathAlt(elem))
 	if img == nil {
@@ -3743,7 +3755,7 @@ func (g *DOCXGenerator) renderMathNumberAndCaption(doc domain.Document, elem *as
 		if err != nil {
 			return err
 		}
-		_ = r.SetText(elem.Caption)
+		_ = r.SetText(fieldVariables(elem.Caption, g.variables))
 		if err := r.SetSize(g.parseSize(g.style.FontSizeBase) - 2); err != nil {
 			return fmt.Errorf("invalid font size: %w", err)
 		}
@@ -3771,7 +3783,7 @@ func (g *DOCXGenerator) renderChart(doc domain.Document, elem *ast.ChartElement)
 			// Antes el chart se omitía sin dejar nada en su lugar; ahora
 			// queda el mismo marcador que un mermaid o un mapa sin Chromium.
 			g.logger.Warn("DOCX: chart (%s) at %s was not rendered: Chromium is not available. Install Chrome/Chromium/Edge, pass --chromium-path, or use --install-chromium", elem.ChartType, g.opts.where("line", elem.Position.Line))
-			return g.renderUnavailableCaptioned(doc, docxUnavailableChart, elem.Title)
+			return g.renderUnavailableCaptioned(doc, docxUnavailableChart, fieldVariables(elem.Title, g.variables))
 		}
 
 		g.logger.Info("DOCX", "Rendering Chart.js chart (%s)...", elem.ChartType)
@@ -3784,7 +3796,7 @@ func (g *DOCXGenerator) renderChart(doc domain.Document, elem *ast.ChartElement)
 		chromiumBytes, chromiumErr := g.chromiumRenderer.RenderChartToPNG(g.runCtx(), chartConfig, 2400, 1500)
 		if chromiumErr != nil {
 			g.logger.Warn("DOCX: Failed to render chart: %v", chromiumErr)
-			return g.renderUnavailableCaptioned(doc, docxUnavailableChart, elem.Title)
+			return g.renderUnavailableCaptioned(doc, docxUnavailableChart, fieldVariables(elem.Title, g.variables))
 		}
 		pngBytes = chromiumBytes
 	}
@@ -3811,12 +3823,12 @@ func (g *DOCXGenerator) renderChart(doc domain.Document, elem *ast.ChartElement)
 	imageSize, err := widthOnlyImageSize(pngPath, 6.5)
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to read chart image size: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableChart, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableChart, fieldVariables(elem.Title, g.variables))
 	}
 	img, err := p.AddImageWithSize(pngPath, imageSize)
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to insert chart image: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableChart, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableChart, fieldVariables(elem.Title, g.variables))
 	}
 	setDOCXImageDescription(img, firstNonBlank(fieldVariables(elem.Title, g.variables), chartOptionsTitle(elem), g.docxFigureAlt(docxUnavailableChart, elem.ChartType)))
 
@@ -3843,7 +3855,7 @@ func (g *DOCXGenerator) renderMap(doc domain.Document, elem *ast.MapElement) err
 	// #472).
 	if g.opts.NoNetwork {
 		g.logger.Warn("DOCX: %s: map not rendered: --no-network forbids downloading map tiles", g.opts.where("line", elem.Position.Line))
-		return g.renderUnavailableCaptioned(doc, docxUnavailableMap, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableMap, fieldVariables(elem.Title, g.variables))
 	}
 	mapConfig, err := withTileServer(renderer.BuildMapConfig(elem, nil), g.opts.TileServer, g.opts.TileUserAgent, g.opts.TileAttribution)
 	if err != nil {
@@ -3856,13 +3868,13 @@ func (g *DOCXGenerator) renderMap(doc domain.Document, elem *ast.MapElement) err
 		// que un DOCX con mapas se genere.
 		if g.chromiumRenderer == nil {
 			g.logger.Warn("DOCX: Native map render failed and Chromium is unavailable: %v", err)
-			return g.renderUnavailableCaptioned(doc, docxUnavailableMap, elem.Title)
+			return g.renderUnavailableCaptioned(doc, docxUnavailableMap, fieldVariables(elem.Title, g.variables))
 		}
 		g.logger.Warn("DOCX: Native map render failed; falling back to Chromium: %v", err)
 		pngBytes, err = g.chromiumRenderer.RenderMapToPNG(g.runCtx(), mapConfig, 1200, 800)
 		if err != nil {
 			g.logger.Warn("DOCX: Failed to render map: %v", err)
-			return g.renderUnavailableCaptioned(doc, docxUnavailableMap, elem.Title)
+			return g.renderUnavailableCaptioned(doc, docxUnavailableMap, fieldVariables(elem.Title, g.variables))
 		}
 	}
 
@@ -3891,12 +3903,12 @@ func (g *DOCXGenerator) renderMap(doc domain.Document, elem *ast.MapElement) err
 	imageSize, err := widthOnlyImageSize(pngPath, 6.0)
 	if err != nil {
 		g.logger.Warn("DOCX: %s: map image could not be inserted: %v", g.opts.where("line", elem.Position.Line), err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableMap, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableMap, fieldVariables(elem.Title, g.variables))
 	}
 	img, err := p.AddImageWithSize(pngPath, imageSize)
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to insert map image: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableMap, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableMap, fieldVariables(elem.Title, g.variables))
 	}
 	setDOCXImageDescription(img, g.docxMapAlt(elem))
 
@@ -3910,7 +3922,7 @@ func (g *DOCXGenerator) renderMap(doc domain.Document, elem *ast.MapElement) err
 	// El título no va dentro de la imagen (MapConfig no lo lleva) y antes no
 	// se escribía; el HTML de core sí lo muestra.
 	if elem.Title != "" {
-		return g.renderFigureCaption(doc, elem.Title)
+		return g.renderFigureCaption(doc, fieldVariables(elem.Title, g.variables))
 	}
 	return nil
 }
@@ -4396,7 +4408,7 @@ func (g *DOCXGenerator) renderPlantUML(doc domain.Document, elem *ast.PlantUMLEl
 
 	if g.opts.NoNetwork {
 		g.logger.Warn("DOCX: %s: PlantUML diagram not rendered: --no-network forbids contacting the diagram server", g.opts.where("line", elem.Position.Line))
-		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, fieldVariables(elem.Title, g.variables))
 	}
 	var fetcher renderer.PlantUMLFetcher
 	if g.opts.DiagramBackend == "kroki" {
@@ -4410,7 +4422,7 @@ func (g *DOCXGenerator) renderPlantUML(doc domain.Document, elem *ast.PlantUMLEl
 	assetPath, err := fetcher.FetchDiagramToAssets(g.runCtx(), content)
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to fetch PlantUML diagram: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, fieldVariables(elem.Title, g.variables))
 	}
 
 	// Construir path completo
@@ -4438,7 +4450,7 @@ func (g *DOCXGenerator) renderPlantUML(doc domain.Document, elem *ast.PlantUMLEl
 	}
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to insert PlantUML image: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, fieldVariables(elem.Title, g.variables))
 	}
 	setDOCXImageDescription(img, firstNonBlank(fieldVariables(elem.Title, g.variables), g.docxFigureAlt(docxUnavailableDiagram, "PlantUML "+elem.DiagramType)))
 
@@ -4468,7 +4480,7 @@ func (g *DOCXGenerator) renderPlantUML(doc domain.Document, elem *ast.PlantUMLEl
 		if err != nil {
 			return err
 		}
-		_ = captionRun.SetText(elem.Title)
+		_ = captionRun.SetText(fieldVariables(elem.Title, g.variables))
 		if err := captionRun.SetSize(g.parseSize(g.style.FontSizeBase) - 2); err != nil {
 			return fmt.Errorf("invalid font size: %w", err)
 		}
@@ -4684,7 +4696,7 @@ func (g *DOCXGenerator) renderMedia(doc domain.Document, elem *ast.MediaElement)
 		if err != nil {
 			return err
 		}
-		_ = r.SetText(elem.Caption)
+		_ = r.SetText(fieldVariables(elem.Caption, g.variables))
 		if err := r.SetSize(g.parseSize(g.style.FontSizeBase) - 2); err != nil {
 			return fmt.Errorf("invalid font size: %w", err)
 		}

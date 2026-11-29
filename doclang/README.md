@@ -80,12 +80,11 @@ so today the CLI flag is the only way to control TOC generation per build.
 ² `--title` goes where a frontmatter `title:` goes, and nowhere else: in HTML the `<title>`
 and the page-view header; in PDF the document title and the running header; in DOCX the
 title property and the title paragraph (not repeated when the first `#` says the same); and
-`{{title}}` wherever the format already substitutes it (DOCX does not in body paragraphs,
-with or without the flag). Through `{{title}}` the value is read as a frontmatter `title:`
-is: in the body as Markdown. It wins over a frontmatter `title:`. On a file without
-frontmatter it turns on no TOC, numbering or interactive viewer, and the document is parsed
-and linted as without the flag, so the AST, the normalization and the diagnostic lines don't
-change. The value is one line: line breaks and control characters become spaces and bidi
+`{{title}}` in the body, the header and the footer. Through `{{title}}` the value is read as
+a frontmatter `title:` is: in the body as Markdown. It wins over a frontmatter `title:`. On a
+file without frontmatter it turns on no TOC, numbering or interactive viewer, and the
+document is parsed and linted as without the flag, so the AST, the normalization and the
+diagnostic lines don't change. The value is one line: line breaks and control characters become spaces and bidi
 controls are removed. An empty or invisible-only value, one over 500 characters, and
 `--title` with `--format markdown` (whose output writes the document's own frontmatter) are
 usage errors, also with `--lint-only`. Known limit: heading ids are assigned when the source is
@@ -99,9 +98,8 @@ earlier one keeps the id and the later one takes `-2`. So links can move on both
   `#notas` no longer reaches `## Notas`.
 - A heading whose id matches the flag's value can lose it to the `{{title}}` section: add a
   later `# Otra` to that document and it becomes `#otra-2`, so a link to `#otra` reaches the
-  `{{title}}` section instead (in DOCX that section reads `{{title}}`, since DOCX does not
-  substitute it in the body). A `## Otra`, or a `# Otra` before the `{{title}}` section,
-  keeps `#otra`, and the `{{title}}` section takes `#otra-2`.
+  `{{title}}` section instead, which reads Otra. A `## Otra`, or a `# Otra` before the
+  `{{title}}` section, keeps `#otra`, and the `{{title}}` section takes `#otra-2`.
 
 HTML, PDF and DOCX agree on these ids. They stay unique and every TOC entry reaches its
 heading.

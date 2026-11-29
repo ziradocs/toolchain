@@ -111,7 +111,7 @@ func ValidateTitle(title, format string) error {
 // en el frontmatter sobre las superficies del título: el <title> y el
 // encabezado de page-view del HTML, el /Title y el encabezado corrido del
 // PDF, el dc:title y el párrafo de título del DOCX, y `{{title}}`
-// (ast.FrontMatterNode.BuildVariables) donde ese formato ya lo sustituye.
+// (ast.FrontMatterNode.BuildVariables) en el cuerpo, el encabezado y el pie.
 //
 // No toca el AST de la etapa Prepare: se arma una copia superficial del
 // AST y del frontmatter, así que lo que devuelven get_ast y un --filter, el

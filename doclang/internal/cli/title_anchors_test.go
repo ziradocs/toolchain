@@ -72,9 +72,9 @@ var (
 // secciones (los ids de nivel 2-6 se reservan antes). Con `title: Notas`,
 // `# {{title}}`, `## Notas` y `# Otra`, `--title Otra` da otra a la sección
 // {{title}}, notas-2 a `## Notas` y otra-2 a `# Otra`, así que [c](#otra)
-// llega a la sección {{title}} y no a `# Otra`, igual que en el HTML. El
-// DOCX no sustituye {{title}} en el cuerpo, así que esa sección se ve como
-// {{title}}. Antes de #267 el DOCX derivaba del título crudo (title) y
+// llega a la sección {{title}} y no a `# Otra`, igual que en el HTML. Esa
+// sección se ve como Otra, igual que en el HTML (issue #565; antes el DOCX
+// decía {{title}}). Antes de #267 el DOCX derivaba del título crudo (title) y
 // [c](#otra) iba a `# Otra`.
 func TestTitleFlagDOCXLinksFollowHeadingIDs(t *testing.T) {
 	const src = "---\ntitle: Notas\n---\n\n# {{title}}\n\nVer [a](#notas), [b](#notas-2), [c](#otra).\n\n## Notas\n\nTexto.\n\n# Otra\n\nfin\n"
@@ -107,7 +107,7 @@ func TestTitleFlagDOCXLinksFollowHeadingIDs(t *testing.T) {
 			t.Errorf("[%s] va a %q (%q), want %q (%q); links: %v", text, links[text], heading[links[text]], want, heading[want], links)
 		}
 	}
-	if heading[order[0]] != "{{title}}" || heading[order[1]] != "Notas" || !strings.HasSuffix(heading[order[2]], "Otra") {
+	if heading[order[0]] != "Otra" || heading[order[1]] != "Notas" || !strings.HasSuffix(heading[order[2]], "Otra") {
 		t.Errorf("encabezados = %v", heading)
 	}
 	// [a](#notas): ningún encabezado tiene notas (el límite de
