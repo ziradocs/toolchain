@@ -256,8 +256,9 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	doc := docx.NewDocument()
 	g.contentWidthIn, g.contentHeightIn = docxContentBoxInches(doc)
 
-	// Configurar metadata
-	if metaTitle := docxMetadataTitle(astDoc, opts.Title); metaTitle != "" || astDoc.FrontMatter != nil {
+	// Configurar metadata. El dc:title sigue la misma regla que el <title>
+	// del HTML y el /Title del PDF (ver DocumentTitle).
+	if metaTitle := outputTitle(astDoc, opts.Title); metaTitle != "" || astDoc.FrontMatter != nil {
 		meta := &domain.Metadata{Title: metaTitle}
 		if astDoc.FrontMatter != nil && astDoc.FrontMatter.Author != "" {
 			meta.Creator = astDoc.FrontMatter.Author
@@ -389,35 +390,6 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 
 	g.logger.Info("DOCX", "✅ DOCX document generated successfully")
 	return nil
-}
-
-// docxMetadataTitle es el título de las propiedades del .docx (dc:title): el
-// `title:` del front matter y, sin él, el texto del primer `#`. Sin front
-// matter, el orden es el de DocumentTitle (que también usan el <title> del
-// HTML y el del PDF) y después fallback (opts.Title: el que resolvió el
-// caller, p. ej. el nombre del archivo).
-//
-// El primer `#` de un Markdown simple no llega como block.Title sino como
-// block.Heading de un bloque "title" (ver DocumentTitle). Antes solo se leía
-// block.Title, así que un .md sin front matter salía sin título, y uno con
-// dos `#` tomaba el segundo.
-func docxMetadataTitle(astDoc *ast.AST, fallback string) string {
-	if astDoc.FrontMatter != nil && astDoc.FrontMatter.Title != "" {
-		return astDoc.FrontMatter.Title
-	}
-	for i := range astDoc.ContentBlocks {
-		block := &astDoc.ContentBlocks[i]
-		if block.BlockType == "title" && block.Heading != "" {
-			return block.Heading
-		}
-		if block.Title != "" {
-			return block.Title
-		}
-	}
-	if astDoc.FrontMatter == nil {
-		return fallback
-	}
-	return ""
 }
 
 // docxTOCTitles: título de la tabla de contenidos por idioma (subetiqueta

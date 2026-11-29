@@ -37,11 +37,13 @@ type GeneratorOptions struct {
 	TOCDepth          int               // TOC depth (1-6)
 	Numbering         bool              // Section numbering
 	PageBreaks        bool              // Page breaks between sections
-	// Title es el título de respaldo para los metadatos (<title> del HTML,
-	// título del PDF) de un documento SIN frontmatter — lo resuelve
-	// DocumentTitle (primer `#`, o nombre del archivo). Con frontmatter
-	// DocumentTitle devuelve su `title:`, así que este campo nunca le gana.
-	// Vacío = sin respaldo.
+	// Title es el título de respaldo para los metadatos y los encabezados
+	// corridos (<title> y encabezado y pie de vista de página del HTML,
+	// /Title y encabezado del PDF, dc:title del DOCX) de un documento sin
+	// `title:` ni `#`. El pipeline lo resuelve con DocumentTitle y la ruta
+	// del archivo, así que ahí es el nombre del archivo. Un `title:` no
+	// vacío y el primer `#` le ganan (ver outputTitle). Vacío = sin
+	// respaldo.
 	Title string
 	// Page is the parsed `page:` front matter namespace (size/margins,
 	// author-facing strings verbatim — see core/util/length.go). nil means
@@ -316,7 +318,8 @@ func (g *Generator) RenderHTMLPreview(doc *ast.AST, themeName string) string {
 	}
 
 	// Sin ruta de archivo: una vista previa en memoria solo puede tomar el
-	// título del frontmatter o del primer `#` (ver DocumentTitle).
+	// título del frontmatter o del primer `#` (ver DocumentTitle). Sin
+	// ninguno de los dos, el renderer de core pone "Document".
 	title := DocumentTitle(doc, "")
 	var headerFooterConfig *ast.HeaderFooterConfig
 	var watermarkConfig *ast.WatermarkConfig

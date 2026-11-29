@@ -30,15 +30,9 @@ func NewHTMLGenerator(log util.Logger) *HTMLGenerator {
 func (h *HTMLGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorOptions) error {
 	h.logger.Info("HTML", "Building HTML document...")
 
-	// Extraer título del frontmatter o usar opciones
-	title := ""
-	if doc.FrontMatter != nil && doc.FrontMatter.Title != "" {
-		title = doc.FrontMatter.Title
-	} else if opts.Title != "" {
-		// Documento sin frontmatter: el respaldo que resolvió el caller
-		// (DocumentTitle — primer `#` o nombre del archivo).
-		title = opts.Title
-	}
+	// El <title> y el encabezado y el pie de vista de página (ver
+	// DocumentTitle).
+	title := outputTitle(doc, opts.Title)
 
 	// Determinar outputDir (directorio donde se guarda el HTML)
 	outputDir := filepath.Dir(outputFile)
