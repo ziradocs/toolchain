@@ -304,7 +304,10 @@ func (p *MathParser) parseLiteral(ctx *ParseContext, start int, dollar bool) *Pa
 		// abre el bloque sin contenido y "$$x$$\r" es una fórmula de una línea,
 		// como en LF. Lo que sigue al "$$" es la primera línea de la fórmula:
 		// con texto conserva su "\r", y en blanco ("$$  \r") no lo conserva,
-		// como cualquier línea en blanco.
+		// como cualquier línea en blanco. Las entradas del parser ya leen los
+		// finales de línea como LF (lineend.ToLF), así que desde ellas no
+		// llega ninguno; esto es lo que hace MathParser si se lo llama con
+		// líneas que todavía los tienen.
 		text := strings.TrimSuffix(rest, "\r")
 		if strings.HasSuffix(text, "$$") && len(text) >= 2 {
 			return &ParseResult{Element: ast.NewMathElement(ctx.Position(start), strings.TrimSuffix(text, "$$")), ConsumedLines: 1}

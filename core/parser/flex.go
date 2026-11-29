@@ -10,6 +10,7 @@ import (
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/internal/elements"
+	"go.ziradocs.com/core/v2/internal/lineend"
 	"go.ziradocs.com/core/v2/layouts"
 	"go.ziradocs.com/core/v2/util"
 )
@@ -84,11 +85,13 @@ func (p *FlexParser) parseContext() *elements.ParseContext {
 }
 
 // NewFlexParser crea un nuevo parser flexible. log==nil degrada a un Noop
-// — ver el comentario en NewStrictParser (issue #134/G1c).
+// — ver el comentario en NewStrictParser (issue #134/G1c). Los finales de
+// línea se leen como LF (lineend.ToLF, ver Parser.Parse).
 func NewFlexParser(input string, log util.Logger) *FlexParser {
 	if log == nil {
 		log = util.NewNoop()
 	}
+	input = lineend.ToLF(input)
 	lines := strings.Split(input, "\n")
 	return &FlexParser{
 		input:         input,

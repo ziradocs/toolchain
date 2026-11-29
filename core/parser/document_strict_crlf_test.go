@@ -24,6 +24,12 @@ import (
 // la recortada, así que todo SECTION salía como "must start at column 1" y el
 // cuerpo de cada sección como contenido suelto. Las presentaciones strict y
 // los documentos flex ya leían CRLF.
+//
+// Desde que ParseDocument lee los finales de línea como LF (lineend.ToLF), el
+// documento con CRLF es el de su versión LF, también en lo que se lee tal
+// cual: un CODE, un :::code-group, un <<mermaid>>, un <<column>> sin typed o
+// un <<math>> ya no conservan el "\r" de cada línea. Ver crlf_verbatim_test.go
+// para los otros dialectos.
 
 const crlfStrictDoc = `---
 mode: strict
@@ -118,35 +124,28 @@ func parseDocumentJSON(t *testing.T, src string) (map[string]any, []diagnostics.
 	return out, diags
 }
 
-// stripCR quita los "\r" de todas las cadenas del AST serializado y anota en
-// qué rutas había alguno.
-func stripCR(v any, path string, seen *[]string) any {
+// stringsWithCR devuelve las rutas de las cadenas del AST serializado que
+// tienen un "\r".
+func stringsWithCR(v any, path string) []string {
+	var out []string
 	switch x := v.(type) {
 	case map[string]any:
 		for k, e := range x {
-			x[k] = stripCR(e, path+"."+k, seen)
+			out = append(out, stringsWithCR(e, path+"."+k)...)
 		}
 	case []any:
 		for i, e := range x {
-			x[i] = stripCR(e, path+"["+strconv.Itoa(i)+"]", seen)
+			out = append(out, stringsWithCR(e, path+"["+strconv.Itoa(i)+"]")...)
 		}
 	case string:
 		if strings.Contains(x, "\r") {
-			*seen = append(*seen, path)
-			return strings.ReplaceAll(x, "\r", "")
+			out = append(out, path)
 		}
 	}
-	return v
+	return out
 }
 
-// verbatimPath es una ruta del AST donde un "\r" de la fuente se queda: el
-// contenido literal de un CODE o de un diagrama, que el parser no reescribe
-// (igual que en una presentación strict).
-var (
-	verbatimPath = regexp.MustCompile(`^\.contentBlocks\[\d+\]\.elements\[\d+\]\.(content|contentHTML)$`)
-	elementPath  = regexp.MustCompile(`^\.contentBlocks\[(\d+)\]\.elements\[(\d+)\]`)
-	nonce        = regexp.MustCompile(`nonce-[A-Za-z0-9+/=]+|nonce="[A-Za-z0-9+/=]+"`)
-)
+var nonce = regexp.MustCompile(`nonce-[A-Za-z0-9+/=]+|nonce="[A-Za-z0-9+/=]+"`)
 
 func TestStrictDocument_CRLFParsesLikeLF(t *testing.T) {
 	const withNodeID = "<!-- node-id: SecDetalle -->\nSECTION \"Detalle\""
@@ -172,38 +171,16 @@ func TestStrictDocument_CRLFParsesLikeLF(t *testing.T) {
 			if !reflect.DeepEqual(diagKeys(diags), diagKeys(wantDiags)) {
 				t.Errorf("diagnósticos distintos a los de LF:\n got %v\nwant %v", diagKeys(diags), diagKeys(wantDiags))
 			}
-			var seen []string
-			got = stripCR(got, "", &seen).(map[string]any)
-			for _, p := range seen {
-				if !verbatimPath.MatchString(p) {
-					t.Errorf("un \\r de la fuente llegó a %s; solo debe quedar en el contenido literal de CODE y de los diagramas", p)
-				}
-				if el := elementAt(got, p); el["type"] != "code" && el["type"] != "mermaid" {
-					t.Errorf("%s: \\r en un elemento %v; solo CODE y los diagramas lo conservan", p, el["type"])
-				}
+			for _, p := range stringsWithCR(got, "") {
+				t.Errorf("un \\r de la fuente llegó a %s: es parte del final de línea", p)
 			}
 			if !reflect.DeepEqual(got, want) {
 				gj, _ := json.MarshalIndent(got, "", " ")
 				wj, _ := json.MarshalIndent(want, "", " ")
-				t.Errorf("sin los \\r, el AST con %s difiere del de LF:\n got %s\nwant %s", name, gj, wj)
+				t.Errorf("el AST con %s difiere del de LF:\n got %s\nwant %s", name, gj, wj)
 			}
 		})
 	}
-}
-
-// elementAt devuelve el mapa del elemento dueño de una ruta verbatimPath.
-func elementAt(doc map[string]any, path string) map[string]any {
-	m := elementPath.FindStringSubmatch(path)
-	if m == nil {
-		return nil
-	}
-	b, _ := strconv.Atoi(m[1])
-	e, _ := strconv.Atoi(m[2])
-	blocks, _ := doc["contentBlocks"].([]any)
-	block, _ := blocks[b].(map[string]any)
-	els, _ := block["elements"].([]any)
-	el, _ := els[e].(map[string]any)
-	return el
 }
 
 // La API pública NewDocumentStrictParser lee CRLF igual que ParseDocument.
@@ -276,9 +253,9 @@ func TestStrictDocument_CRLFDiagnosticsMatchLF(t *testing.T) {
 	}
 }
 
-// De punta a punta en core: el HTML del documento y la salida de fmt.
-// fmt escribe LF, igual que slidelang fmt; el contenido literal de CODE y de
-// los diagramas conserva el "\r" de cada línea, también igual que slidelang.
+// De punta a punta en core: el HTML del documento y la salida de fmt son los
+// de LF. fmt escribe LF, igual que slidelang fmt, también en el contenido
+// literal de CODE y de los diagramas.
 func TestStrictDocument_CRLFRendersAndFormatsLikeLF(t *testing.T) {
 	render := func(src string) (string, string) {
 		t.Helper()
@@ -297,21 +274,14 @@ func TestStrictDocument_CRLFRendersAndFormatsLikeLF(t *testing.T) {
 	lfHTML, lfFmt := render(crlfStrictDoc)
 	crlfHTML, crlfFmt := render(toCRLF(crlfStrictDoc))
 
-	if strings.ReplaceAll(crlfHTML, "\r", "") != lfHTML {
-		t.Errorf("sin los \\r, el HTML con CRLF difiere del de LF")
+	if crlfHTML != lfHTML {
+		t.Errorf("el HTML con CRLF difiere del de LF")
 	}
-	if strings.ReplaceAll(crlfFmt, "\r", "") != lfFmt {
-		t.Errorf("sin los \\r, fmt con CRLF difiere de fmt con LF:\n got %q\nwant %q", crlfFmt, lfFmt)
+	if strings.Contains(crlfHTML, "\r") {
+		t.Errorf("el HTML con CRLF tiene un \\r")
 	}
-	var withCR []string
-	for _, line := range strings.Split(crlfFmt, "\n") {
-		if strings.HasSuffix(line, "\r") {
-			withCR = append(withCR, strings.TrimSuffix(line, "\r"))
-		}
-	}
-	// Las líneas del CODE y del <<mermaid>>, nada más.
-	if want := []string{"    x := 1", "    y := 2", "    graph TD", "      A --> B"}; !reflect.DeepEqual(withCR, want) {
-		t.Errorf("fmt: las líneas que conservan el \\r deben ser las del contenido literal\n got %q\nwant %q", withCR, want)
+	if crlfFmt != lfFmt {
+		t.Errorf("fmt con CRLF difiere de fmt con LF:\n got %q\nwant %q", crlfFmt, lfFmt)
 	}
 	_, twice := render(crlfFmt)
 	if twice != crlfFmt {
@@ -346,8 +316,9 @@ func diagKeys(diags []diagnostics.Diagnostic) []diagKey {
 
 // Una línea en blanco dentro de lo que se lee tal cual queda igual que en LF:
 // sin el "\r" en el AST, y fmt la escribe vacía, sin sangría ni "\r". Antes
-// quedaba como "\r" en un :::code-group, un <<column>> sin typed y un
-// <<math>> con math-source-v1, y fmt la escribía como "  \r".
+// de #561 quedaba como "\r" en un :::code-group, un <<column>> sin typed y un
+// <<math>> con math-source-v1, y fmt la escribía como "  \r". Las líneas con
+// texto tampoco lo conservan.
 func TestStrictDocument_CRLFBlankLinesInVerbatimBlocks(t *testing.T) {
 	const doc = `---
 mode: strict
@@ -405,13 +376,11 @@ SECTION "A"
 			if !reflect.DeepEqual(diagKeys(diags), diagKeys(wantDiags)) {
 				t.Fatalf("diagnósticos distintos a los de LF: %v", diagKeys(diags))
 			}
-			blankWithCR(t, got, "")
-			var seen []string
-			if got = stripCR(got, "", &seen).(map[string]any); !reflect.DeepEqual(got, want) {
-				t.Errorf("sin los \\r, el AST con CRLF difiere del de LF")
+			for _, p := range stringsWithCR(got, "") {
+				t.Errorf("un \\r de la fuente llegó a %s", p)
 			}
-			if len(seen) == 0 {
-				t.Errorf("las líneas con texto de lo que se lee tal cual deben conservar su \\r")
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("el AST con CRLF difiere del de LF")
 			}
 
 			format := func(src string) string {
@@ -424,8 +393,8 @@ SECTION "A"
 				return out
 			}
 			lfOut, crlfOut := format(lf), format(toCRLF(lf))
-			if strings.ReplaceAll(crlfOut, "\r", "") != lfOut {
-				t.Errorf("sin los \\r, fmt con CRLF difiere de fmt con LF:\n got %q\nwant %q", crlfOut, lfOut)
+			if crlfOut != lfOut {
+				t.Errorf("fmt con CRLF difiere de fmt con LF:\n got %q\nwant %q", crlfOut, lfOut)
 			}
 			for i, line := range strings.Split(crlfOut, "\n") {
 				if strings.TrimSpace(line) == "" && line != "" {
@@ -433,27 +402,5 @@ SECTION "A"
 				}
 			}
 		})
-	}
-}
-
-// blankWithCR falla si una cadena del AST tiene una línea en blanco con "\r".
-func blankWithCR(t *testing.T, v any, path string) {
-	t.Helper()
-	switch x := v.(type) {
-	case map[string]any:
-		for k, e := range x {
-			blankWithCR(t, e, path+"."+k)
-		}
-	case []any:
-		for i, e := range x {
-			blankWithCR(t, e, path+"["+strconv.Itoa(i)+"]")
-		}
-	case string:
-		for _, line := range strings.Split(x, "\n") {
-			if strings.TrimSpace(line) == "" && strings.Contains(line, "\r") {
-				t.Errorf("%s: una línea en blanco conserva el \\r: %q", path, x)
-				return
-			}
-		}
 	}
 }

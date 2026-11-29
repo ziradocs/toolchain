@@ -10,6 +10,7 @@ import (
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/internal/elements"
+	"go.ziradocs.com/core/v2/internal/lineend"
 	"go.ziradocs.com/core/v2/internal/normalize"
 	"go.ziradocs.com/core/v2/internal/normalize/normalizer"
 	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
@@ -75,8 +76,10 @@ func (p *DocumentFlexParser) parseContext() *elements.ParseContext {
 	}
 }
 
-// NewDocumentFlexParser crea un nuevo parser para documentos
+// NewDocumentFlexParser crea un nuevo parser para documentos. Los finales de
+// línea se leen como LF (lineend.ToLF, ver Parser.ParseDocument).
 func NewDocumentFlexParser(input string, log util.Logger) *DocumentFlexParser {
+	input = lineend.ToLF(input)
 	lines := strings.Split(input, "\n")
 	return &DocumentFlexParser{
 		input:         input,
@@ -119,7 +122,7 @@ func NewDocumentFlexParserWithNormalization(input string, log util.Logger) *Docu
 	// filtra toda regla "frontmatter" (ver factory.go), así que el largo del
 	// frontmatter es el mismo en los dos lados y evita reparsearlo dos veces
 	// (#245).
-	input = normalizeDocumentStart(input) // ver Parser.ParseDocument
+	input = normalizeDocumentStart(lineend.ToLF(input)) // ver Parser.ParseDocument
 	original := input
 	_, bodyOffset := peekDocument(input)
 

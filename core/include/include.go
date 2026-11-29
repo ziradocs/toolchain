@@ -19,9 +19,14 @@
 // Esto tiene una consecuencia deliberada: `fmt` (que solo invoca el parser,
 // nunca Expand) preserva `@include` verbatim en vez de expandirlo — el
 // artefacto auditable sigue declarando SUS includes, no su expansión.
+//
+// Los finales de línea del contenido raíz y de cada archivo incluido se leen
+// como LF (lineend.ToLF, como en el parser): el texto expandido no tiene
+// CRLF, también si el raíz y un archivo incluido usan finales distintos.
 package include
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -33,6 +38,7 @@ import (
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
+	"go.ziradocs.com/core/v2/internal/lineend"
 	"go.ziradocs.com/core/v2/parser"
 	"go.ziradocs.com/core/v2/util"
 )
@@ -135,7 +141,8 @@ type Origin struct {
 //   - Lines[i] es el origen de la línea i+1: con File "" es la línea Line del
 //     contenido raíz; si no, la línea Line del archivo File (ruta absoluta),
 //     contando el frontmatter que ese archivo tenía.
-//   - La línea expandida es exactamente esa línea de su origen. Hay dos
+//   - La línea expandida es exactamente esa línea de su origen, sin los "\r"
+//     de su final de línea (ver lineend.ToLF). Hay dos
 //     excepciones, líneas que no existen en ningún archivo y cuyo origen es la
 //     línea del @include que las trajo: la línea vacía que deja un archivo
 //     incluido que es solo frontmatter, sin salto de línea final, y, con
@@ -301,6 +308,7 @@ func displayPath(docDir, file string) string {
 // archivo que las escribió (SourceMap.MapDiagnostics). El texto expandido y
 // los errores son exactamente los de Expand.
 func ExpandWithSourceMap(content, baseDir string, read ReadFunc) (string, SourceMap, error) {
+	content, read = lineend.ToLF(content), readLF(read)
 	lines, origins, err := expand(content, "", 1, baseDir, read, map[string]bool{}, 0)
 	if err != nil {
 		return "", SourceMap{}, err
@@ -422,6 +430,7 @@ type Expansion struct {
 // archivo solo cuando gate no puede decidir. Los errores salen en el mismo
 // orden que en Expand.
 func ExpandWithOptions(content, baseDir string, read ReadFunc, opts ExpandOptions) (Expansion, error) {
+	content, read = lineend.ToLF(content), readLF(read)
 	if !opts.KeepIncludesInCode {
 		text, sources, err := ExpandWithSourceMap(content, baseDir, read)
 		if err != nil {
@@ -883,6 +892,19 @@ func openInclude(line, incPath, baseDir string, read ReadFunc, visited map[strin
 		visited:         nextVisited,
 		depth:           depth + 1,
 	}, nil
+}
+
+// readLF es read con los finales de línea de lo que lee como LF
+// (lineend.ToLF). ToLF es idempotente, así que envolverla dos veces (de
+// ExpandWithOptions a ExpandWithSourceMap) no cambia nada.
+func readLF(read ReadFunc) ReadFunc {
+	return func(path string) ([]byte, error) {
+		data, err := read(path)
+		if err != nil || !bytes.Contains(data, []byte("\r\n")) && !bytes.HasSuffix(data, []byte("\r")) {
+			return data, err
+		}
+		return []byte(lineend.ToLF(string(data))), nil
+	}
 }
 
 // expand devuelve las líneas expandidas de content y, en paralelo, el
