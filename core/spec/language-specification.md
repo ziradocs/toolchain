@@ -677,29 +677,38 @@ either dialect without a single per-dialect branch.
 **Anchors of a document** (both dialects). This is the complete rule for the `id` of every
 heading and labeled object DocLang draws.
 
-- *Heading anchor.* An anchor is derived from text by replacing each space with `-`,
-  lowercasing, removing `.` `,` `:` `;` `!` `?` `(` `)` `[` `]` `{` `}` `/` `\` `'` `"` and the
-  backtick, transliterating (NFD with the combining marks dropped, plus a map for the letters
-  that do not decompose) and keeping only `[a-z0-9_-]`. Hyphens are neither collapsed nor
-  trimmed: `## A - B` gives `a---b` and `## -x-` gives `-x-`. If nothing is left (another
-  script, only emoji), the base anchor is `seccion`.
+- *Heading anchor.* An anchor is derived from the heading's text, trimmed of surrounding
+  whitespace, by replacing each U+0020 space with `-`, lowercasing, removing `.` `,` `:` `;`
+  `!` `?` `(` `)` `[` `]` `{` `}` `/` `\` `'` `"` and the backtick, transliterating (NFD with
+  the combining marks dropped, then `ß`→`ss`, `æ`→`ae`, `œ`→`oe`, `ø`→`o`, `đ`→`d`, `ł`→`l`,
+  `þ`→`th`, `ð`→`d`, applied after lowercasing, so `Æ` gives `ae`) and keeping only
+  `[a-z0-9_-]`. Any other whitespace is not a space: a no-break space or a tab is removed
+  (`## Eq<NBSP>Euler` gives `eqeuler`). Closing `#` characters are part of the text
+  (`## Notas ##` gives `notas-`). Hyphens are neither collapsed nor trimmed: `## A - B` gives
+  `a---b` and `## -x-` gives `-x-`. If nothing is left (another script, only emoji), the base
+  anchor is `seccion`.
 - *Label anchor.* The anchor of a `label:` (on an image, a table or an equation, the only
   elements the cross-reference pass numbers) trims spaces, lowercases, replaces each run of
   characters outside `[a-z0-9-]` with `-`, collapses repeated `-` and trims `-` at both ends.
   It does not transliterate and turns `_` into `-`: `label: "Ecuación_1"` gives `ecuaci-n-1`,
   while a heading `Ecuación` gives `ecuacion`. A label whose anchor is empty reserves nothing.
 - *Base anchors.* A section (the title of a top-level block; a block without a title draws no
-  heading and does not count) uses its title with the front matter `{{variables}}`
-  substituted, except inside a code span. A level 2-6 heading uses the text of its line as
-  written, without substituting variables and with its inline markup: with `p: Notas`,
-  `# {{p}}` gives `notas` and `## {{p}}` gives `p`. A strict `id:` (levels 2-6 only) is
-  normalized to anchor form as described above for strict sections, and is declared.
+  heading and does not count) uses its title with its inline markup and with the front matter
+  variables substituted, except inside a code span: `title`, `author`, `date` and `theme`, and
+  each key of `variables:` (not `lang`, so `# {{lang}}` gives `lang`). A level 2-6 heading
+  uses the text of its line as written, also with its inline markup, without substituting
+  variables: with `p: Notas`, `# {{p}}` gives `notas` and `## {{p}}` gives `p`, and
+  `# [Eq](http://x.y) Euler` gives `eqhttpxy-euler`. A strict `id:` (levels 2-6 only) goes
+  through the whole heading anchor rule above, transliteration included
+  (`id: Acción Æ` gives `accion-ae`), and is declared.
 - *Which headings count.* Each section title (level 1) and each level 2-6 heading: flex `##`
   to `######`, a strict `SECTION` with `level:` 2 to 6, and flex `###` to `######` inside a
-  `:::` block (a `##` there is text).
+  `:::` block at any depth, including a `:::` block inside a typed grid column or inside
+  another `:::` block. A `##` inside a `:::` block is text, and so is a `###` written directly
+  in a grid column, outside a `:::` block.
 - *Reservation.* First, without renaming any of them, every strict `id:` and the anchor of
   every label in the document are reserved, wherever the label is (in a block, a `:::` block
-  or a grid column).
+  or a typed grid column).
 - *Assignment.* Then, in document order (each block's title, then its headings, depth first),
   each section and each heading without `id:` takes its base anchor if nothing uses it, or
   `base-N` with the smallest free N >= 2, and marks it used. A suffix is checked against every
@@ -715,7 +724,11 @@ heading and labeled object DocLang draws.
   reserving the AST's level 2-6 anchors and the anchors of the labels the cross-reference pass
   numbered, then assigning the sections in order, with their titles at that moment (`--title`
   fixes `{{title}}`, a `\ref` is already resolved). With the same titles and labels this gives
-  the anchors of the parse-time counting. A labeled object is drawn with `id` equal to its
+  the anchors of the parse-time counting. A `\ref` in a section title is the case where they
+  differ: the parse-time counting uses the raw title and the drawing uses the resolved one.
+  With `# Ver \ref{eq:a}`, an equation labeled `eq:a` and `## Ver \ref{eq:a}`, the parser
+  counts the section as `ver-refeqa` and gives the level 2 heading `ver-refeqa-2`, and the
+  section is drawn as `ver-ecuacion-1eq-a`. A labeled object is drawn with `id` equal to its
   label's anchor only when the cross-reference pass numbered it, and `\ref{l}` links to that
   anchor.
 - *Filters.* A `--filter` runs after the cross-reference pass, so a label it adds is not
@@ -727,7 +740,8 @@ heading and labeled object DocLang draws.
   anchors are `eq-euler` and `eq-euler-3`, where without the label they would be `eq-euler`
   and `eq-euler-2`. They stay unique.
 
-The same counting, with the `heading-` prefix, numbers SlideLang heading anchors.
+SlideLang heading anchors use the same suffix counting, with the `heading-` prefix, without
+reserving label anchors.
 
 What makes two headings collide is their base anchor, not their text: `# Hola, Mundo`,
 `## Hola Mundo` and `## Hola-Mundo` all derive `hola-mundo` and become `hola-mundo`,
