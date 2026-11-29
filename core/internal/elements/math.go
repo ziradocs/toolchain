@@ -248,7 +248,7 @@ func (p *MathParser) parseAngleForm(ctx *ParseContext, startIndex int, content *
 		if trimmedLine == "---" {
 			break
 		}
-		if mode == "strict" && IsStrictBlockBoundary(lines[i]) {
+		if mode == "strict" && ctx.IsBlockBoundary(lines[i]) {
 			break
 		}
 		if trimmedLine == "" {
@@ -328,7 +328,7 @@ func (p *MathParser) parseLiteral(ctx *ParseContext, start int, dollar bool) *Pa
 			closed = true
 			break
 		}
-		if trimmed == "---" || ctx.Mode == "strict" && IsStrictBlockBoundary(raw) {
+		if trimmed == "---" || ctx.Mode == "strict" && ctx.IsBlockBoundary(raw) {
 			break
 		}
 		line := raw

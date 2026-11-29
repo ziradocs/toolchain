@@ -119,7 +119,7 @@ func (p *PlantUMLParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 			// "SLIDE" (p. ej. "SLIDE -> API: render") viviría en columna 0 y
 			// dispararía esto por error si corriera en ambos modos — flex ya
 			// tiene su propio límite (IsNewElement, unas líneas más abajo).
-			if ctx.Mode == "strict" && IsStrictBlockBoundary(line) {
+			if ctx.Mode == "strict" && ctx.IsBlockBoundary(line) {
 				break
 			}
 

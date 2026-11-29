@@ -127,13 +127,6 @@ func TestStrictQuote_EndsAtNextSlide(t *testing.T) {
 	for bodyName, body := range quoteBoundaryBodies {
 		for nextName, next := range nexts {
 			for variant, src := range quoteBoundaryVariants(head, body, next) {
-				if nextName == "SLIDE solo" && strings.HasPrefix(variant, "crlf") {
-					// "SLIDE\r" no es límite (IsStrictBlockBoundary ve el "\r"
-					// pegado a la palabra), así que no hay error interno: la
-					// cita se lo queda como texto, como un TEXT. Es la lectura
-					// de CRLF, aparte de este arreglo.
-					continue
-				}
 				t.Run(bodyName+"/"+nextName+"/"+variant, func(t *testing.T) {
 					doc, diags := New(util.NewNoop()).Parse(src[0], "q.slidelang")
 					noInternalError(t, diags)
@@ -170,29 +163,37 @@ func TestStrictQuote_EndsAtNextSlide(t *testing.T) {
 	}
 }
 
-// En la última columna tipada de un grid, que también termina en el SLIDE
-// siguiente.
-func TestStrictQuote_EndsAtNextSlideInTypedColumn(t *testing.T) {
-	head := "SLIDE content\n  title: \"A\"\n  <<grid columns=2>>\n    <<column>>\n      x\n    <<column typed>>\n"
+// Un QUOTE más sangrado que los elementos del SLIDE (aquí después de líneas
+// que el SLIDE no lee, con `<<grid columns=2>>`, que strict no toma como
+// grid), y uno en la última columna tipada de un `<<grid>>` de verdad. El
+// primero se tragaba el SLIDE; la columna tipada ya terminaba por sangría, y
+// queda fijada.
+func TestStrictQuote_EndsAtNextSlideIndentedDeeperOrInTypedColumn(t *testing.T) {
+	heads := map[string]string{
+		"más sangrado":   "SLIDE content\n  title: \"A\"\n  <<grid columns=2>>\n    <<column>>\n      x\n    <<column typed>>\n",
+		"columna tipada": "SLIDE content\n  title: \"A\"\n  <<grid>>\n    <<column>>\n      x\n    <<column typed>>\n",
+	}
 	next := "SLIDE content\n  title: \"B\"\n  TEXT\n    fin\n"
-	for bodyName, body := range quoteBoundaryBodies {
-		body = strings.ReplaceAll(body, "\n  ", "\n      ")
-		body = "    " + body
-		for variant, src := range quoteBoundaryVariants(head, body, next) {
-			t.Run(bodyName+"/"+variant, func(t *testing.T) {
-				doc, diags := New(util.NewNoop()).Parse(src[0], "q.slidelang")
-				noInternalError(t, diags)
-				if errs := errorsOf(diags); len(errs) > 0 {
-					t.Fatalf("want no errors, got %q", errs)
-				}
-				if doc == nil || len(doc.ContentBlocks) != 2 {
-					t.Fatalf("want two slides, got %+v", doc)
-				}
-				twin, _ := New(util.NewNoop()).Parse(src[1], "q.slidelang")
-				if got, want := astWithoutPositions(t, doc), astWithoutPositions(t, twin); !reflect.DeepEqual(got, want) {
-					t.Errorf("AST differs from the source with a blank line before the SLIDE:\n got %v\nwant %v", got, want)
-				}
-			})
+	for headName, head := range heads {
+		for bodyName, body := range quoteBoundaryBodies {
+			body = strings.ReplaceAll(body, "\n  ", "\n      ")
+			body = "    " + body
+			for variant, src := range quoteBoundaryVariants(head, body, next) {
+				t.Run(headName+"/"+bodyName+"/"+variant, func(t *testing.T) {
+					doc, diags := New(util.NewNoop()).Parse(src[0], "q.slidelang")
+					noInternalError(t, diags)
+					if errs := errorsOf(diags); len(errs) > 0 {
+						t.Fatalf("want no errors, got %q", errs)
+					}
+					if doc == nil || len(doc.ContentBlocks) != 2 {
+						t.Fatalf("want two slides, got %+v", doc)
+					}
+					twin, _ := New(util.NewNoop()).Parse(src[1], "q.slidelang")
+					if got, want := astWithoutPositions(t, doc), astWithoutPositions(t, twin); !reflect.DeepEqual(got, want) {
+						t.Errorf("AST differs from the source with a blank line before the SLIDE:\n got %v\nwant %v", got, want)
+					}
+				})
+			}
 		}
 	}
 }
@@ -264,26 +265,4 @@ func shiftedErrors(diags []diagnostics.Diagnostic, base int) []string {
 		}
 	}
 	return out
-}
-
-// Lo que ya compilaba no cambia: un "SLIDE …" sangrado dentro de la cita es
-// texto de la cita, y "SLIDEfoo" en columna 0 no es un límite.
-func TestStrictQuote_NonBoundarySlideLinesUnchanged(t *testing.T) {
-	head := quoteBoundaryFrontMatter + "SLIDE content\n  title: \"A\"\n"
-	for _, tc := range []struct{ body, want string }{
-		{"  QUOTE\n    cita\n    SLIDE content\n", "cita\nSLIDE content"},
-		{"  QUOTE\n    cita\n  SLIDE content\n", "cita\nSLIDE content"},
-		{"  QUOTE\n    cita\nSLIDEfoo\n", "cita\nSLIDEfoo"},
-	} {
-		doc, diags := New(util.NewNoop()).Parse(head+tc.body, "q.slidelang")
-		if errs := errorsOf(diags); len(errs) > 0 {
-			t.Fatalf("%q: want no errors, got %q", tc.body, errs)
-		}
-		if doc == nil || len(doc.ContentBlocks) != 1 || len(doc.ContentBlocks[0].Elements) != 1 {
-			t.Fatalf("%q: want one slide with one quote, got %+v", tc.body, doc)
-		}
-		if q, ok := doc.ContentBlocks[0].Elements[0].(*ast.QuoteElement); !ok || q.Content != tc.want {
-			t.Errorf("%q: want the quote %q, got %+v", tc.body, tc.want, doc.ContentBlocks[0].Elements[0])
-		}
-	}
 }

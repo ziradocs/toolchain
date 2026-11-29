@@ -221,7 +221,7 @@ func (p *GridParser) parseTypedColumnFlex(ctx *ParseContext, startIndex int) *Pa
 
 		if trimmed == ":::" ||
 			isFlexColumnOpen(trimmed) ||
-			IsStrictBlockBoundary(line) {
+			ctx.IsBlockBoundary(line) {
 			break
 		}
 		if trimmed == "" {
@@ -402,11 +402,13 @@ func (p *GridParser) parseStrictGrid(ctx *ParseContext, startIndex int) *ParseRe
 		case trimmedLine == "<<end>>":
 			consumed++
 			return finish()
-		case isSlideBoundary(line):
+		case ctx.IsBlockBoundary(line):
 			// Defensivo: un grid sin <<end>> (input malformado). No consumir
 			// esta línea — dejar que el parser principal la maneje como el
-			// inicio del siguiente slide. SOLO dispara en un marcador de slide
-			// REAL (columna 0, sin sangría): una línea de CONTENIDO indentada
+			// inicio del siguiente slide. SOLO dispara en un límite de bloque
+			// (ctx.IsBlockBoundary: columna 0, o en una presentación lo que el
+			// separador de láminas lee como SLIDE, sangrado menos de dos
+			// espacios): una línea de CONTENIDO indentada
 			// que casualmente empieza con "SLIDE " (p. ej. el texto
 			// "SLIDE overview" dentro de una columna) NO es un límite — el grid
 			// es <<end>>-delimitado, así que se preserva como contenido. Como
@@ -480,17 +482,6 @@ func (p *GridParser) parseStrictGrid(ctx *ParseContext, startIndex int) *ParseRe
 
 	// EOF sin <<end>>: cerrar con lo acumulado.
 	return finish()
-}
-
-// isSlideBoundary reporta si line (SIN trim) es un marcador de bloque strict
-// de nivel superior — "SLIDE " (slidelang) o "SECTION " (doclang) en columna
-// 0, sin sangría. Un bloque real siempre está en la columna 0 (StrictParser y
-// DocumentStrictParser emiten y despachan ahí); una línea indentada que
-// casualmente empieza con esas palabras es contenido de columna, no un
-// límite. Delega en IsStrictBlockBoundary — ver ahí el porqué se chequea la
-// línea cruda.
-func isSlideBoundary(line string) bool {
-	return IsStrictBlockBoundary(line)
 }
 
 // leadingSpaceCount cuenta los espacios (solo ' ') al inicio de line. El

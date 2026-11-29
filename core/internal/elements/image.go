@@ -394,6 +394,12 @@ func (p *ImageParser) parseStrictImage(ctx *ParseContext, startIndex int) (strin
 			continue
 		}
 
+		// El SLIDE o SECTION siguiente (ctx.IsBlockBoundary) termina la
+		// imagen en cualquiera de sus formas, como el de columna 0.
+		if ctx.Mode == "strict" && ctx.IsBlockBoundary(line) {
+			break
+		}
+
 		// Detener el bucle si esta línea abre un nuevo elemento strict (otra
 		// IMAGE, TEXT, POINTS, <<chart>>, ::: bloque, etc.). Sin esto, el
 		// bucle de continuación de caption/label se tragaba silenciosamente

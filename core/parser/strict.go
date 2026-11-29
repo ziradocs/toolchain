@@ -46,6 +46,12 @@ type strictBody struct {
 	// frontmatter que el caller ya separó. 0 cuando lines es el archivo
 	// entero (#245).
 	lineOffset int
+
+	// slideBoundaries dice que este cuerpo es el de un SLIDE de una
+	// presentación: el límite de bloque es también lo que el separador de
+	// láminas lee como SLIDE (elements.OpensStrictBlock). Lo fija solo
+	// newStrictBodyParser; un documento y una columna tipada no.
+	slideBoundaries bool
 }
 
 // position traduce un índice 0-based dentro de p.lines a una posición
@@ -75,7 +81,8 @@ func (p *strictBody) parseContext() *elements.ParseContext {
 		// Solo lo usa HeadingParser, que un bloque `:::x typed` activa al leer
 		// su cuerpo como flex: sus encabezados comparten la misma secuencia de
 		// anchors que los SECTION del deck.
-		HeadingAnchor: p.headingAnchors.Unique,
+		HeadingAnchor:   p.headingAnchors.Unique,
+		SlideBoundaries: p.slideBoundaries,
 	}
 }
 
@@ -164,10 +171,11 @@ func newStrictBodyParser(input string, lineOffset int, log util.Logger) *StrictP
 		log = util.NewNoop()
 	}
 	return &StrictParser{strictBody{
-		lines:         strings.Split(lineend.ToLF(input), "\n"),
-		logger:        log,
-		lineOffset:    lineOffset,
-		slideHeadings: true,
+		lines:           strings.Split(lineend.ToLF(input), "\n"),
+		logger:          log,
+		lineOffset:      lineOffset,
+		slideHeadings:   true,
+		slideBoundaries: true,
 	}}
 }
 
@@ -312,7 +320,9 @@ func (p *StrictParser) parseContentBlock() *ast.ContentBlock {
 	line := strings.TrimSpace(p.lines[p.currentLine])
 	parts := strings.Fields(line)
 
-	if len(parts) < 1 || parts[0] != "SLIDE" {
+	// elements.IsSlideLine es la misma lectura que el límite de bloque
+	// (elements.OpensStrictBlock) le da a la línea dentro de un cuerpo.
+	if !elements.IsSlideLine(line) {
 		// Issue #45 (fuzzing): el caller (Parse(), arriba) solo confirma
 		// strings.HasPrefix(line, "SLIDE") antes de llamar acá — una línea
 		// como "SLIDEtitle" (sin espacio) pasa ese prefix check pero falla
@@ -481,8 +491,10 @@ func (p *strictBody) parseIndentedElements(
 		startLine := p.currentLine
 		line := p.lines[p.currentLine]
 
-		// Si no está indentado, es el fin del slide
-		if !strings.HasPrefix(line, "  ") && strings.TrimSpace(line) != "" {
+		// Si no está indentado, es el fin del slide. Es la mitad del límite
+		// de bloque que mira la sangría (elements.LeavesStrictBlockBody, ver
+		// elements.OpensStrictBlock).
+		if elements.LeavesStrictBlockBody(line) {
 			break
 		}
 
@@ -661,24 +673,52 @@ func (p *strictBody) parseIndentedElements(
 	}
 }
 
+// runElement corre parser sobre la línea actual con ctx. Ningún elemento lee
+// más allá del límite de bloque siguiente (ctx.IsBlockBoundary, el mismo
+// criterio con que el separador abre la lámina o la sección siguiente): si el
+// resultado llega a esa línea, el elemento se vuelve a leer con las líneas
+// cortadas antes de ella, como si el bloque terminara ahí, y se queda con
+// ese resultado y sus diagnósticos. Así un elemento que no corta por su
+// cuenta en una forma del límite (un TEXT o un CODE antes de un "\tSLIDE",
+// un :::note sin cerrar antes de un "SLIDE\u00a0content") termina igual que
+// antes de un "SLIDE" en columna 0, en vez de tragarse la lámina siguiente.
+// Los que ya cortan en el límite no llegan a leerse dos veces.
+func (p *strictBody) runElement(parser elements.ElementParser, ctx *elements.ParseContext) *elements.ParseResult {
+	result := parser.Parse(ctx, p.currentLine)
+	if b := p.boundaryWithin(ctx, result.ConsumedLines); b >= 0 {
+		cut := *ctx
+		cut.Lines = p.lines[:b]
+		result = parser.Parse(&cut, p.currentLine)
+	}
+	return result
+}
+
+// boundaryWithin es el índice de la primera línea de límite de bloque
+// (ctx.IsBlockBoundary) entre la que sigue a la actual y las consumed que un
+// elemento tomó, o -1.
+func (p *strictBody) boundaryWithin(ctx *elements.ParseContext, consumed int) int {
+	end := min(p.currentLine+consumed, len(p.lines))
+	for i := p.currentLine + 1; i < end; i++ {
+		if ctx.IsBlockBoundary(p.lines[i]) {
+			return i
+		}
+	}
+	return -1
+}
+
 // applyElementResult aplica el resultado de un ElementParser (registra su
 // error/diagnostics y avanza p.currentLine) para los parsers de elemento
 // individuales de abajo (parseTextElement, parseChartElement, etc.) —
 // factoriza el patrón que los 14 repetían idéntico.
 //
 // Acota (clamp) ConsumedLines para que ningún elemento pueda avanzar más
-// allá del siguiente límite de bloque strict ("SLIDE "/"SECTION " en
-// columna 0, ver elements.IsStrictBlockBoundary) — defensa en profundidad
-// para la clase de bug de issue #107: un elemento delimitado sin su
-// marcador de cierre (`<<end>>`, `@enduml`) se tragaba todos los slides o
-// secciones siguientes hasta EOF, en silencio. Los guards ya agregados en
-// chart.go/math.go/plantuml.go/grid.go no deberían disparar este clamp
-// nunca; si alguno lo hace, es un ElementParser NUEVO que olvidó agregar el
-// mismo guard. En ese caso recortar en silencio dejaría el AST con un
-// elemento que ya absorbió contenido ajeno (p. ej. un chart.Title tomado de
-// la slide siguiente) pero con el conteo de slides "correcto" — perdiendo
-// la única señal visible que existía hoy. Por eso el clamp siempre emite un
-// error nombrando al elemento, nunca recorta callado.
+// allá del siguiente límite de bloque strict (ctx.IsBlockBoundary) — defensa
+// en profundidad para la clase de bug de issue #107. Con runElement, que
+// vuelve a leer el elemento antes del límite, no debería disparar nunca; si
+// lo hace, es un camino nuevo que no pasó por runElement. Recortar en
+// silencio dejaría el AST con un elemento que ya absorbió contenido ajeno
+// (p. ej. un chart.Title tomado de la slide siguiente), así que el clamp
+// siempre emite un error nombrando al elemento, nunca recorta callado.
 func (p *strictBody) applyElementResult(result *elements.ParseResult, elementName string) ast.Element {
 	if result.Error != nil {
 		// En la línea interna a la que apunta el error, si trae una
@@ -688,22 +728,15 @@ func (p *strictBody) applyElementResult(result *elements.ParseResult, elementNam
 	p.diagnostics = append(p.diagnostics, result.Diagnostics...)
 
 	consumed := result.ConsumedLines
-	end := p.currentLine + consumed
-	if end > len(p.lines) {
-		end = len(p.lines)
-	}
-	for i := p.currentLine + 1; i < end; i++ {
-		if elements.IsStrictBlockBoundary(p.lines[i]) {
-			// El mensaje no lleva número de línea: un @include o un node-id
-			// lo mueven y el texto no se remapea con la posición. La línea
-			// culpable se nombra por su contenido.
-			p.addError(fmt.Sprintf(
-				"internal error: %s element consumed past the next SLIDE/SECTION boundary (%q) — this is a parser bug, please report it with a minimal repro",
-				elementName, elements.ShortLine(strings.TrimSpace(p.lines[i])),
-			))
-			consumed = i - p.currentLine
-			break
-		}
+	if i := p.boundaryWithin(p.parseContext(), consumed); i >= 0 {
+		// El mensaje no lleva número de línea: un @include o un node-id
+		// lo mueven y el texto no se remapea con la posición. La línea
+		// culpable se nombra por su contenido.
+		p.addError(fmt.Sprintf(
+			"internal error: %s element consumed past the next SLIDE/SECTION boundary (%q) — this is a parser bug, please report it with a minimal repro",
+			elementName, elements.ShortLine(strings.TrimSpace(p.lines[i])),
+		))
+		consumed = i - p.currentLine
 	}
 
 	p.currentLine += consumed
@@ -720,7 +753,7 @@ func (p *strictBody) parseTextElement() ast.Element {
 
 	ctx := p.parseContext()
 
-	result := textParser.Parse(ctx, p.currentLine)
+	result := p.runElement(textParser, ctx)
 	return p.applyElementResult(result, "TEXT")
 }
 
@@ -734,7 +767,7 @@ func (p *strictBody) parsePointsElement() ast.Element {
 
 	ctx := p.parseContext()
 
-	result := pointsParser.Parse(ctx, p.currentLine)
+	result := p.runElement(pointsParser, ctx)
 	return p.applyElementResult(result, "POINTS")
 }
 
@@ -748,7 +781,7 @@ func (p *strictBody) parseCodeElement() ast.Element {
 
 	ctx := p.parseContext()
 
-	result := codeParser.Parse(ctx, p.currentLine)
+	result := p.runElement(codeParser, ctx)
 	return p.applyElementResult(result, "CODE")
 }
 
@@ -762,7 +795,7 @@ func (p *strictBody) parseImageElement() ast.Element {
 
 	ctx := p.parseContext()
 
-	result := imageParser.Parse(ctx, p.currentLine)
+	result := p.runElement(imageParser, ctx)
 	return p.applyElementResult(result, "IMAGE")
 }
 
@@ -841,7 +874,7 @@ func (p *strictBody) parseTableElement() ast.Element {
 
 	ctx := p.parseContext()
 
-	result := tableParser.Parse(ctx, p.currentLine)
+	result := p.runElement(tableParser, ctx)
 	return p.applyElementResult(result, "TABLE")
 }
 
@@ -855,7 +888,7 @@ func (p *strictBody) parseQuoteElement() ast.Element {
 
 	ctx := p.parseContext()
 
-	result := quoteParser.Parse(ctx, p.currentLine)
+	result := p.runElement(quoteParser, ctx)
 	return p.applyElementResult(result, "QUOTE")
 }
 
@@ -869,7 +902,7 @@ func (p *strictBody) parseChecklistElement() ast.Element {
 
 	ctx := p.parseContext()
 
-	result := checklistParser.Parse(ctx, p.currentLine)
+	result := p.runElement(checklistParser, ctx)
 	return p.applyElementResult(result, "CHECKLIST")
 }
 
@@ -883,7 +916,7 @@ func (p *strictBody) parseSpecialBlockElement() ast.Element {
 
 	ctx := p.parseContext()
 
-	result := specialBlockParser.Parse(ctx, p.currentLine)
+	result := p.runElement(specialBlockParser, ctx)
 	if result.Element == nil && result.ConsumedLines > 0 {
 		// Un ":::" que no abre ningún bloque (sin tipo, o "::: :::") se
 		// consume sin producir nada. Antes desaparecía en silencio; ahora
@@ -905,7 +938,7 @@ func (p *strictBody) parseCodeGroupElement() ast.Element {
 
 	ctx := p.parseContext()
 
-	result := codeGroupParser.Parse(ctx, p.currentLine)
+	result := p.runElement(codeGroupParser, ctx)
 	return p.applyElementResult(result, ":::code-group")
 }
 
@@ -919,7 +952,7 @@ func (p *strictBody) parseMermaidElement() ast.Element {
 
 	ctx := p.parseContext()
 
-	result := mermaidParser.Parse(ctx, p.currentLine)
+	result := p.runElement(mermaidParser, ctx)
 	return p.applyElementResult(result, "<<mermaid>>")
 }
 
@@ -933,7 +966,7 @@ func (p *strictBody) parseMathElement() ast.Element {
 
 	ctx := p.parseContext()
 
-	result := mathParser.Parse(ctx, p.currentLine)
+	result := p.runElement(mathParser, ctx)
 	return p.applyElementResult(result, "<<math>>")
 }
 
@@ -947,7 +980,7 @@ func (p *strictBody) parsePlantUMLElement() ast.Element {
 
 	ctx := p.parseContext()
 
-	result := plantUMLParser.Parse(ctx, p.currentLine)
+	result := p.runElement(plantUMLParser, ctx)
 	return p.applyElementResult(result, "<<plantuml>>")
 }
 
@@ -961,7 +994,7 @@ func (p *strictBody) parseChartElement() ast.Element {
 
 	ctx := p.parseContext()
 
-	result := chartParser.Parse(ctx, p.currentLine)
+	result := p.runElement(chartParser, ctx)
 	return p.applyElementResult(result, "<<chart>>")
 }
 
@@ -975,7 +1008,7 @@ func (p *strictBody) parseMediaElement() ast.Element {
 
 	ctx := p.parseContext()
 
-	result := mediaParser.Parse(ctx, p.currentLine)
+	result := p.runElement(mediaParser, ctx)
 	return p.applyElementResult(result, "media")
 }
 
@@ -989,7 +1022,7 @@ func (p *strictBody) parseGridElement() ast.Element {
 
 	ctx := p.parseContext()
 
-	result := gridParser.Parse(ctx, p.currentLine)
+	result := p.runElement(gridParser, ctx)
 	return p.applyElementResult(result, "<<grid>>")
 }
 
@@ -1003,7 +1036,7 @@ func (p *strictBody) parseMapElement() ast.Element {
 
 	ctx := p.parseContext()
 
-	result := mapParser.Parse(ctx, p.currentLine)
+	result := p.runElement(mapParser, ctx)
 	return p.applyElementResult(result, "<<map>>")
 }
 
@@ -1036,7 +1069,7 @@ func (p *strictBody) parseEmbeddedElement(parser elements.ElementParser, tag str
 
 	ctx := p.parseContext()
 
-	return p.applyElementResult(parser.Parse(ctx, p.currentLine), tag)
+	return p.applyElementResult(p.runElement(parser, ctx), tag)
 }
 
 // parseMarkdownTableElement parsea tablas en formato markdown
@@ -1235,7 +1268,7 @@ func (p *strictBody) parseDirectiveElement() ast.Element {
 	directiveParser := &elements.DirectiveParser{}
 
 	ctx := p.parseContext()
-	result := directiveParser.Parse(ctx, p.currentLine)
+	result := p.runElement(directiveParser, ctx)
 	return p.applyElementResult(result, "@directive")
 }
 

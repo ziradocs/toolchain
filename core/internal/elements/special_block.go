@@ -318,7 +318,7 @@ func (p *SpecialBlockParser) Parse(ctx *ParseContext, startIndex int) *ParseResu
 		// suelta (TestFlexParser_SubsectionHeadingNotStolenFromCodeOrSpecialBlock)
 		// y SÍ tiene que poder delegar un "<<chart:...>>" anidado en vez de
 		// cortar antes de llegar a tryParseNestedContent.
-		if strings.TrimSpace(ctx.Lines[i]) == "---" || IsStrictBlockBoundary(ctx.Lines[i]) {
+		if strings.TrimSpace(ctx.Lines[i]) == "---" || ctx.IsBlockBoundary(ctx.Lines[i]) {
 			break
 		}
 

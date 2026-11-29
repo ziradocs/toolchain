@@ -71,8 +71,24 @@ func (p *CodeGroupParser) Parse(ctx *ParseContext, startIndex int) *ParseResult 
 		baseIndent = CalculateIndentLevel(ctx.Lines[startIndex])
 	}
 
+	// En strict el grupo termina, sin consumirlo, en el límite de bloque
+	// siguiente (ctx.IsBlockBoundary), también dentro de una fence sin
+	// cerrar: antes se tragaba el SLIDE o SECTION de abajo y el parser lo
+	// cortaba con un error interno. Sin su ":::" ahí, es un error.
+	boundary := -1
+	atBoundary := func(i int) bool {
+		if ctx.Mode == "strict" && ctx.IsBlockBoundary(ctx.Lines[i]) {
+			boundary = i
+			return true
+		}
+		return false
+	}
+
 	// Collect code blocks until :::
 	for i := startIndex + 1; i < len(ctx.Lines); i++ {
+		if atBoundary(i) {
+			break
+		}
 		line := strings.TrimSpace(ctx.Lines[i])
 
 		if line == ":::" {
@@ -104,7 +120,7 @@ func (p *CodeGroupParser) Parse(ctx *ParseContext, startIndex int) *ParseResult 
 			lineCount := 0
 
 			// Collect code content until ```
-			for i < len(ctx.Lines) {
+			for i < len(ctx.Lines) && !atBoundary(i) {
 				line := ctx.Lines[i]
 				if strings.TrimSpace(line) == "```" {
 					// Found code block end
@@ -127,6 +143,9 @@ func (p *CodeGroupParser) Parse(ctx *ParseContext, startIndex int) *ParseResult 
 				Content:  content.String(),
 			}
 			codeGroup.CodeBlocks = append(codeGroup.CodeBlocks, codeBlock)
+			if boundary >= 0 {
+				break
+			}
 		} else {
 			// Una línea fuera de las fences no tiene lugar en el AST del
 			// code-group; antes desaparecía sin diagnóstico.
@@ -144,6 +163,13 @@ func (p *CodeGroupParser) Parse(ctx *ParseContext, startIndex int) *ParseResult 
 			// Skip non-code lines
 			consumed++
 		}
+	}
+
+	if boundary >= 0 {
+		// Va en lugar de cualquier otro error del grupo, en la línea
+		// :::code-group: es el que explica lo demás.
+		groupErr = fmt.Errorf("%q is never closed with \":::\": it ends before the next block (%s). Close it with a \":::\" line at the end of its body",
+			strings.TrimSpace(ctx.Lines[startIndex]), ShortLine(strings.TrimSpace(ctx.Lines[boundary])))
 	}
 
 	return &ParseResult{

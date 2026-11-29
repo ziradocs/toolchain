@@ -153,10 +153,36 @@ special_block     ::= ":::" block_type ("{" attributes "}")? title? NEWLINE bloc
 embedded_element  ::= "<<" element_type (":" element_subtype)? ">>"
                       NEWLINE element_data element_terminator
 element_terminator ::= "<<end>>" | block_boundary | EOF
+block_boundary    ::= ("SLIDE" | "SECTION") (" " | TAB | NEWLINE)   (* at column 0 *)
+                    | slide_line                                    (* presentations *)
 
 identifier ::= LETTER (LETTER | DIGIT | "_")*
 value      ::= STRING | NUMBER | BOOLEAN
 ```
+
+A `block_boundary` is a line that opens the next slide or section: `SLIDE` or
+`SECTION` at column 0 followed by the end of the line, a space or a tab, in
+both dialects. In a presentation a `slide_line` is one too: any line that the
+slide separator reads as a `SLIDE`, that is, one that is not indented two
+spaces or more and whose first word, split at any Unicode space (a no-break
+space, an em space, VT and FF included), is `SLIDE` (` SLIDE content`,
+`<tab>SLIDE content`, `SLIDE<no-break space>content`). An indented `SECTION`
+is not a boundary (a document rejects it with an error), and neither is a
+word that only starts with the keyword (`SLIDEfoo`). No element reads past a
+block boundary, closed or not: the boundary ends the element without being
+consumed, and the next slide or section starts there.
+
+Up to v2.62.0 only the column-0 form did that in every element; a
+`slide_line` started the next slide only when no element took it first. A
+`QUOTE`, an `@notes`, an unclosed `:::` block and an unclosed `<<plantuml>>` or
+`<<math>>` took any form of it; a `TEXT`, `CODE`, `<<mermaid>>`, `<<metric>>`,
+`<<quiz>>` or `<<poll>>` took one indented with a tab; and a `TEXT`, `POINTS`,
+`CHECKLIST`, `IMAGE` or `TABLE` with nothing below it took one indented with
+a space or a tab. The slide below was lost with no diagnostic, and after a
+`TEXT` or `CODE` its `title:` replaced the one of the slide above. Inside a
+closed element (a `<<grid>>`, `<<chart>>` or `<<math>>` with its `<<end>>`, a
+`:::code-group` with its `:::`) a `slide_line` now ends the element, as a
+column-0 `SLIDE` already did.
 
 In a `TABLE` block (strict, and the same block in flex), `rows:` takes its
 rows on the lines below it, one `[…]` array per line, or, on its own line, a
@@ -286,6 +312,14 @@ meaning of its own in strict, and no renderer reads it from there. Before this r
 such a header was an error, because the code-filename contract rejects a filename
 that starts with `{` or `[`. Code groups are unaffected: in strict they are
 `:::code-group` blocks with fenced code and `[label]`.
+
+A strict `:::code-group` that reaches a `block_boundary` without its closing
+`:::` (also from inside a fence with no closing ```` ``` ````) ends there, and
+that is an error on the `:::code-group` line that names the boundary line. Up
+to v2.62.0 the group took the boundary line and everything after it, with or
+without a blank line before it, and the build stopped with `internal error:
+:::code-group element consumed past the next SLIDE/SECTION boundary`. A group
+with no `:::` at the end of the file is read as before, with no diagnostic.
 
 Text after `TEXT` or `QUOTE` on its own line, after a space or a colon
 (`TEXT hola`, `TEXT: hola`, `QUOTE una cita`), is the first line of the
@@ -613,18 +647,20 @@ column, because the strict parser reads a pipe table up to the first line that
 does not start with `|`.
 
 A `QUOTE` body is the lines that follow it, up to a blank line, a `---`, the
-start of another element, or the next `SLIDE` or `SECTION` at column 0 (the
-`block_boundary` above), with no blank line needed before it. Up to v2.62.0 a
-quote took that line into its body when nothing separated them, and the build
+start of another element, or the next `block_boundary` (see the grammar
+above), with no blank line needed before it. Up to v2.62.0 a quote took a
+column-0 boundary into its body when nothing separated them, and the build
 stopped with `internal error: QUOTE element consumed past the next
 SLIDE/SECTION boundary`: before any `SLIDE` in a presentation, and in a
-document before a `SECTION` with no space after it (`SECTION`, `SECTION<tab>"B"`)
-or a `SLIDE` at column 0. Now the next slide or section starts there, and a
-line that is not valid there (`SLIDE` in a document, `SECTION` with no title)
-gets the same error it gets after a `TEXT`. A `SLIDE …` line indented inside
-the quote is still quote text. A blank line does not end the quote when the next
-line with text is indented deeper than the `QUOTE` keyword: it stays inside as
-an empty line, so a quote can have several paragraphs, the way a `CODE` body
+document before a `SECTION` with no space after it (`SECTION`,
+`SECTION<tab>"B"`) or a `SLIDE` at column 0. Now the next slide or section
+starts there. In a document, a boundary that is not valid there (`SLIDE`,
+`SECTION` with no title) gets the same errors, on the same lines, as after a
+`TEXT`. A `SLIDE …` line indented two spaces or more inside the quote is still
+quote text, and so is `SLIDEfoo` at column 0, as before (after a `TEXT` the
+same line is the `expected SLIDE` error). A blank line does not end the quote
+when the next line with text is indented deeper than the `QUOTE` keyword: it
+stays inside as an empty line, so a quote can have several paragraphs, the way a `CODE` body
 keeps its blank lines (every blank line counts, not only the first):
 
 ```
@@ -684,8 +720,9 @@ instead of raw-HTML text; without it they keep the legacy form. See
 
 `element_data` for an `embedded_element` is **not** delimited line-by-line —
 it runs until whichever `element_terminator` comes first: an explicit
-`<<end>>`, the next top-level `block_boundary` (a `SLIDE`/`SECTION` keyword
-at column 0, closing the element without consuming it), or end of file. This
+`<<end>>`, the next top-level `block_boundary` (see above: a `SLIDE`/`SECTION`
+keyword at column 0, or a `slide_line` in a presentation, closing the element
+without consuming it), or end of file. This
 is what lets `<<mermaid>>`, `<<plantuml>>`, `<<chart:type>>`, and `<<map>>`
 omit a closing tag by convention (see "Embedded Elements" below) without an
 unclosed block silently absorbing the rest of the document — each reaches
