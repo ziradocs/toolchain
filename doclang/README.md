@@ -129,19 +129,55 @@ kramdown syntax: those readers take it as the heading's id, so `[x](#notas-2)` r
 second `Notas`. GFM (GitHub, CommonMark) does not read it: it shows `{#id}` as part of the
 heading and derives its own id from that text, so links to it don't resolve there. doclang does
 not read it either: building the Markdown again leaves `{#id}` in the title (`# Notas {#notas-2}`
-becomes a section titled `Notas {#notas-2}`, id `notas-notas-2`). A level 2-6 heading writes
-its `{#id}` always, except one with no Latin letters or digits (id `seccion`, `seccion-N`) that
-no link of the document points to. A section title writes `{#id}` only when its id is not the
-one its title derives and something in the document links to it: a link to that id, or a
-`--toc` entry that the title in lowercase would not reach (a repeated title, a title with
-`{{variables}}`, or an id other than `seccion`/`seccion-N` with a suffix). Otherwise the section
-has no `{#id}` and the TOC links its title in lowercase, as before #267, so `# Введение` with no
-link to `#seccion` keeps `- [Введение](#введение)`, which GFM and Pandoc resolve; `# 🚀` keeps
-`- [🚀](#🚀)`, which resolves in neither, also as before. A document where no two headings get
-the same base id (a heading with no Latin letters counts as `seccion`), no section title has
-`{{variables}}` and no link points to a `seccion` id gives the same Markdown as before. Two
-`# Notas` with `--toc` give `- [Notas](#notas-2)` and `# Notas {#notas-2}`, which resolve in
-Pandoc and not in GFM.
+becomes a section titled `Notas {#notas-2}`, id `notas-notas-2`). A heading writes `{#id}`
+when:
+
+- it is a level 2-6 heading, unless its id is a fallback one (`seccion`, `seccion-N`, given to
+  a heading with no Latin letters or digits; a strict `id:` is never one) and nothing below
+  needs it;
+- it is a section title whose id is not the one its title derives, and a link points to that
+  id, or a `--toc` entry would not reach the section with the title in lowercase: the title
+  repeats an earlier section title or an earlier level 2-6 heading written without `{#id}`
+  (`## Введение` then `# Введение`), has `{{variables}}`, or has an id other than
+  `seccion`/`seccion-N` with a suffix;
+- without it, Pandoc would give it the id that a link or a `--toc` entry points to at a later
+  heading. Pandoc gives a heading with no `{#id}` the id of its text and numbers repeats `-1`,
+  `-2`, … (doclang numbers them `-2`, `-3`, …), and gives a heading with no letters the id
+  `section`. In `# Anexo` (with a link to `#anexo-1`), `# Anexo` and `# Anexo 1`, Pandoc would
+  give `anexo-1` to the second `Anexo`, so it is written `# Anexo {#anexo-2}` and the link
+  reaches `Anexo 1`, as in HTML. With a link to `#section`, `## 🚀` and `## Section`, the first is
+  written `## 🚀 {#seccion}`. A `{#id}` on the heading the link points to would not be enough:
+  Pandoc sends a link to the first heading with that id.
+
+A link counts when a Markdown reader sees it as one in the written file: `[x](#id)`,
+`[x](<#id>)`, a definition `[x]: #id`, or the `href` of raw HTML, with the attribute in any
+case, spaces around `=`, and double, single or no quotes. A target with `%XX` also counts
+decoded, as a browser looks it up, so `[b](#notas%2D2)` reaches `notas-2`. A link inside a
+fenced code block, a code span or an HTML comment does not count (doclang's HTML shows a comment
+as text, with its links; a Markdown reader hides it). A code span counts as code only when it
+closes on the same line, and so does a comment in the middle of a line; a comment that starts a
+line runs to the first `-->`. A backtick or comment that does not close hides nothing.
+
+Otherwise the heading has no `{#id}` and the TOC links its title in lowercase, as before #267,
+so `# Введение` with no link to `#seccion` keeps `- [Введение](#введение)`, which GFM and Pandoc
+resolve; `# 🚀` keeps `- [🚀](#🚀)`, which resolves in neither, also as before. A document gives
+the same Markdown as before when no two headings get the same base id (a heading with no Latin
+letters counts as `seccion`), no section title has `{{variables}}`, no link points to a
+`seccion` id, and Pandoc would not give any heading the id that a link or `--toc` entry points
+to at another one. Two `# Notas` with `--toc` give `- [Notas](#notas-2)` and
+`# Notas {#notas-2}`, which resolve in Pandoc and not in GFM.
+
+Where Pandoc and GFM disagree, the Markdown follows Pandoc, the reader `{#id}` is written for:
+`## 🚀 {#seccion}` shows its braces in GFM. Known limits, all in Pandoc too:
+
+- The front matter `title:` is written as a first `#` heading, which has no id in HTML. Pandoc
+  and GFM give it the id of its text first, so a link or `--toc` entry to a section with the
+  same title reaches the title, and the Markdown declares nothing for it.
+- doclang predicts Pandoc's id from the heading text (letters with their accents, digits, `_`,
+  `-` and `.`, from the first letter). A link whose id Pandoc derives differently, like
+  `#accion` to `# Acción` (Pandoc: `acción`), does not resolve there, as before, and the
+  Markdown does not declare it.
+- A heading written as raw text in a `::: grid` column is not counted.
 
 ### Themes
 
