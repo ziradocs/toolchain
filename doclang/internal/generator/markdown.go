@@ -251,7 +251,7 @@ func (m *MarkdownGenerator) Generate(doc *ast.AST, outputFile string, opts Gener
 	// creado a mano fuera de Generate).
 	m.locate = opts
 	m.headingOffset = 0
-	if doc.FrontMatter != nil && doc.FrontMatter.Title != "" {
+	if declaredTitle(doc.FrontMatter) {
 		m.headingOffset = 1
 	}
 	sectionLevel := 1 + m.headingOffset
@@ -259,7 +259,9 @@ func (m *MarkdownGenerator) Generate(doc *ast.AST, outputFile string, opts Gener
 	// Add frontmatter if present
 	if doc.FrontMatter != nil {
 		md.WriteString("---\n")
-		if doc.FrontMatter.Title != "" {
+		// Un title: de puros espacios no se escribe: no declara título (ver
+		// declaredTitle), y sin comillas se releería vacío.
+		if declaredTitle(doc.FrontMatter) {
 			fmt.Fprintf(&md, "title: %s\n", doc.FrontMatter.Title)
 		}
 		if doc.FrontMatter.Author != "" {
@@ -289,7 +291,7 @@ func (m *MarkdownGenerator) Generate(doc *ast.AST, outputFile string, opts Gener
 	}
 
 	// Add main title
-	if doc.FrontMatter != nil && doc.FrontMatter.Title != "" {
+	if declaredTitle(doc.FrontMatter) {
 		fmt.Fprintf(&md, "# %s\n\n", doc.FrontMatter.Title)
 	}
 
@@ -319,7 +321,7 @@ func (m *MarkdownGenerator) Generate(doc *ast.AST, outputFile string, opts Gener
 	// vínculo, antes de decidir qué encabezados declaran {#id}.
 	linked := map[string]bool{}
 	var headings []markdownHeading
-	if doc.FrontMatter != nil && doc.FrontMatter.Title != "" {
+	if declaredTitle(doc.FrontMatter) {
 		headings = append(headings, markdownHeading{text: doc.FrontMatter.Title, section: -1})
 	}
 	if opts.TOC {

@@ -451,7 +451,7 @@ type docxTitlePlan struct {
 // {{author}}` con title: "Informe {{author}}" también se eleva.
 func planDOCXTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string, variables map[string]interface{}) docxTitlePlan {
 	plan := docxTitlePlan{hoistedBlock: -1}
-	if astDoc.FrontMatter == nil || astDoc.FrontMatter.Title == "" {
+	if !declaredTitle(astDoc.FrontMatter) {
 		return plan
 	}
 	flat := flatVariables(variables)
@@ -525,7 +525,9 @@ func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatt
 		}
 	case plan.omitTitle:
 		// El mismo texto sale más abajo como Heading1 de su sección.
-	case fm.Title != "":
+	case declaredTitle(fm):
+		// Un title: de puros espacios no se pinta: sería un párrafo en
+		// blanco (ver declaredTitle).
 		p, err := doc.AddParagraph()
 		if err != nil {
 			return err
@@ -606,7 +608,7 @@ func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatt
 	}
 
 	// Espacio después del frontmatter
-	if fm.Title != "" || fm.Author != "" || fm.Date != "" {
+	if declaredTitle(fm) || fm.Author != "" || fm.Date != "" {
 		p, err := doc.AddParagraph()
 		if err != nil {
 			return err

@@ -15,14 +15,20 @@ import (
 // vista de página del HTML, el /Title y el encabezado corrido del PDF y el
 // dc:title del DOCX. Es la misma regla con o sin frontmatter (issue #553):
 //
-//  1. El `title:` del frontmatter, si no está vacío. --title llega por acá:
-//     el pipeline lo pone en una copia del frontmatter (ver withTitle).
-//  2. El texto del primer `#` del documento, aunque no esté en la primera
-//     línea: el Heading del bloque "title" que arman los parsers de
-//     documentos (el primer `SECTION` de nivel 1 en strict). Se lee del AST
-//     y no de las líneas crudas, para no confundir un `# comentario` dentro
-//     de un bloque de código con un encabezado. Va tal cual está en la
-//     fuente, sin sustituir {{variables}}, igual que el `title:`.
+//  1. El `title:` del frontmatter, si no está vacío ni es de puros espacios
+//     (uno así cuenta como no declarado). Va tal cual, sin sustituir
+//     {{variables}}, como siempre. --title llega por acá: el pipeline lo
+//     pone en una copia del frontmatter (ver withTitle).
+//  2. El texto del primer `#` del nivel superior del documento: el Heading
+//     del bloque "title" que arman los parsers de documentos, si no queda
+//     vacío. Puede venir después de texto o de un `@include` (el `#` de un
+//     archivo incluido cuenta, porque la expansión corre antes del parser),
+//     pero un `#` dentro de un bloque `:::` o de un bloque de código no es
+//     una sección y no cuenta. En strict es el primer `SECTION` de nivel 1,
+//     o el segundo si el primero es `SECTION ""` seguido de otro de nivel 1
+//     (appendTopLevelSection en core). Se le sustituyen las {{variables}}
+//     del frontmatter como al encabezado en el cuerpo (titleHeadingText),
+//     para que el título diga lo mismo que ese encabezado.
 //  3. El nombre del archivo sin extensión, si se construyó desde un archivo
 //     (sourcePath no vacío).
 //  4. Vacío: una fuente en memoria (la vista previa del MCP) sin `title:` ni
@@ -44,12 +50,15 @@ func DocumentTitle(doc *ast.AST, sourcePath string) string {
 	if doc == nil {
 		return ""
 	}
-	if doc.FrontMatter != nil && doc.FrontMatter.Title != "" {
+	if declaredTitle(doc.FrontMatter) {
 		return doc.FrontMatter.Title
 	}
 	for _, block := range doc.ContentBlocks {
 		if block.BlockType == "title" && block.Heading != "" {
-			return block.Heading
+			if title := titleHeadingText(doc, block.Heading); strings.TrimSpace(title) != "" {
+				return title
+			}
+			break
 		}
 	}
 	if sourcePath != "" {
@@ -57,6 +66,26 @@ func DocumentTitle(doc *ast.AST, sourcePath string) string {
 		return strings.TrimSuffix(base, filepath.Ext(base))
 	}
 	return ""
+}
+
+// declaredTitle dice si el frontmatter declara un título: un `title:` que no
+// está vacío ni es de puros espacios. Uno de puros espacios no se pinta en
+// ninguna superficie, igual que un --title "   ", que es un error de uso.
+func declaredTitle(fm *ast.FrontMatterNode) bool {
+	return fm != nil && strings.TrimSpace(fm.Title) != ""
+}
+
+// titleHeadingText es el texto del primer `#` como lo muestra el cuerpo: con
+// las {{variables}} del frontmatter sustituidas fuera de los code spans, y
+// los saltos de línea de cada valor cambiados por un espacio (el mismo
+// fieldVariables con flatVariables que el DOCX usa para el título de una
+// sección, y lo que el HTML hace con proseLineVariables). Sin frontmatter
+// no hay variables y queda tal cual, como en el cuerpo.
+func titleHeadingText(doc *ast.AST, heading string) string {
+	if !strings.Contains(heading, "{{") {
+		return heading
+	}
+	return fieldVariables(heading, flatVariables(doc.FrontMatter.BuildVariables()))
 }
 
 // outputTitle es el título que usan el HTML, el PDF y el DOCX para sus

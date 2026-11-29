@@ -37,6 +37,9 @@ type fallbackTitleCase struct {
 	// markdown dice si el caso se construye también en Markdown (--title no
 	// aplica ahí).
 	markdown bool
+	// heading es el `#` como lo escribe la salida Markdown, que conserva la
+	// fuente ({{variables}} sin sustituir). Vacío = want.
+	heading string
 }
 
 var fallbackTitleCases = []fallbackTitleCase{
@@ -62,6 +65,46 @@ var fallbackTitleCases = []fallbackTitleCase{
 		name:     "front matter con title vacío, con #",
 		src:      "---\ntitle: \"\"\nauthor: Equipo\n---\n\n# Setup\n\nTexto.\n",
 		want:     "Setup",
+		markdown: true,
+	},
+	{
+		name:     "title de puros espacios, con #",
+		src:      "---\ntitle: \"   \"\nauthor: Equipo\n---\n\n# Setup\n\nTexto.\n",
+		want:     "Setup",
+		markdown: true,
+	},
+	{
+		name:     "title de puros espacios, sin #",
+		src:      "---\ntitle: \"   \"\nauthor: Equipo\n---\n\nTexto.\n\n## Sub\n\nMás.\n",
+		want:     fallbackTitleStem,
+		markdown: true,
+	},
+	{
+		// El título dice lo mismo que el encabezado en el cuerpo.
+		name:     "# con {{variables}}",
+		src:      "---\nauthor: Equipo\nvariables:\n  proyecto: Atlas\n---\n\n# Informe {{proyecto}}\n\nTexto.\n\n## Sub\n",
+		want:     "Informe Atlas",
+		markdown: true,
+		heading:  "Informe {{proyecto}}",
+	},
+	{
+		// Sin front matter no hay variables: queda literal, como en el cuerpo.
+		name:     "# con {{variables}}, sin front matter",
+		src:      "# Informe {{proyecto}}\n\nTexto.\n",
+		want:     "Informe {{proyecto}}",
+		markdown: true,
+	},
+	{
+		// Un # dentro de un bloque ::: no es una sección.
+		name:     "# dentro de un bloque :::",
+		src:      "---\nauthor: Equipo\n---\n\nIntro.\n\n::: note\n# Dentro\n:::\n\n## Sub\n\nMás.\n",
+		want:     fallbackTitleStem,
+		markdown: true,
+	},
+	{
+		name:     "strict: SECTION vacío seguido de otro",
+		src:      "---\nmode: strict\nauthor: x\n---\n\nSECTION \"\"\n\n  TEXT\n    a\n\nSECTION \"Y\"\n\n  TEXT\n    b\n",
+		want:     "Y",
 		markdown: true,
 	},
 	{
@@ -182,7 +225,11 @@ func TestFallbackTitle_DOCX(t *testing.T) {
 			if got := dcTitle(t, data); got != tc.want {
 				t.Errorf("dc:title = %q, want %q", got, tc.want)
 			}
-			body := strings.Join(docxParagraphs(t, data), "|")
+			paragraphs := docxParagraphs(t, data)
+			if strings.HasPrefix(tc.name, "title de puros espacios") && (len(paragraphs) == 0 || paragraphs[0] != "Por: Equipo") {
+				t.Errorf("a title: of only spaces painted a title paragraph: %q", paragraphs)
+			}
+			body := strings.Join(paragraphs, "|")
 			if strings.Contains(body, fallbackTitleStem) {
 				t.Errorf("the file name reached the body: %q", body)
 			}
@@ -217,8 +264,19 @@ func TestFallbackTitle_Markdown(t *testing.T) {
 				t.Errorf("the Markdown declares a title the source does not:\n%s", md)
 			}
 			if tc.want != fallbackTitleStem {
-				if n := strings.Count(md, "# "+tc.want+"\n"); n != 1 {
-					t.Errorf("# %s appears %d times, want 1:\n%s", tc.want, n, md)
+				heading := tc.heading
+				if heading == "" {
+					heading = tc.want
+				}
+				// La línea del encabezado, con o sin su {#id}.
+				n := 0
+				for _, line := range strings.Split(md, "\n") {
+					if line == "# "+heading || strings.HasPrefix(line, "# "+heading+" {#") {
+						n++
+					}
+				}
+				if n != 1 {
+					t.Errorf("# %s appears %d times, want 1:\n%s", heading, n, md)
 				}
 			}
 		})
@@ -233,11 +291,13 @@ func TestFallbackTitle_PDF(t *testing.T) {
 		t.Skipf("Chromium not available: %v", err)
 	}
 	// Cada PDF arranca Chromium: solo los casos que separan la regla nueva de
-	// la de antes (el /Title decía "Document") y uno con --title. El PDF toma
+	// la de antes (el /Title decía "Document" o las llaves literales) y uno
+	// con --title. El PDF toma
 	// el mismo título que el HTML (outputTitle), que cubren todos los casos.
 	pdfCases := map[string]bool{
 		"front matter sin title, con #":             true,
 		"front matter sin title ni #":               true,
+		"# con {{variables}}":                       true,
 		"--title sobre front matter sin title ni #": true,
 	}
 	for _, tc := range fallbackTitleCases {

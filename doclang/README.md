@@ -215,10 +215,16 @@ Known limits, all in Pandoc too:
 
 The title of a build is, in this order:
 
-1. `--title`, or the frontmatter `title:` when it is not empty (`title: ""` and no `title:` are
-   the same);
-2. the text of the first `#` heading, wherever it is in the document (in strict, the first
-   level-1 `SECTION` when its title is not empty), as written in the source;
+1. `--title`, or the frontmatter `title:` when it is not empty or only spaces (`title: ""`,
+   `title: "   "` and no `title:` are the same), as written: `{{variables}}` in a `title:`
+   are not substituted in any of the surfaces below, as before;
+2. the text of the first top-level `#` heading, with the frontmatter `{{variables}}`
+   substituted as the body shows that heading. It can come after other text or from an
+   `@include`d file, but a `#` inside a `:::` block or a code block is not a section and does
+   not count. In strict it is the first level-1 `SECTION`, or the second one when the first is
+   `SECTION ""` followed by another level-1 `SECTION`, and only when its title is not empty:
+   `SECTION ""`, `SECTION "Y"` is titled Y, and `SECTION ""`, `SECTION ""`, `SECTION "X"` has no
+   title from its sections (X is a numbered section) and falls to the file name;
 3. the input file name without its extension;
 4. nothing, for an in-memory source (the MCP `preview` tool), whose `<title>` is then
    `Document`.
@@ -227,11 +233,12 @@ The rule is the same with or without frontmatter, and the same in every format: 
 `<title>` and the page-view header and footer in HTML, the document title (`/Title`) and the
 default running header in PDF, and the title property (`dc:title`) in DOCX. Only a declared title
 (`--title` or `title:`) is painted in the body: the DOCX title paragraph, `{{title}}` and the
-Markdown output's `title:` and `# title`. A title taken from the first `#` is already in the
+Markdown output's `title:` and `# title`. A `title:` of only spaces paints none of them,
+although `{{title}}` still reads it as written. A title taken from the first `#` is already in the
 body as that heading, and the file name only reaches the surfaces listed above (in HTML and PDF
 with the `page-view` theme, that includes the header of every page, and in HTML its footer).
-Neither changes a heading id. To title a temporary copy of a file (`/tmp/document.doclang`) after the real document, pass
-`--title`.
+Neither changes a heading id. To title a temporary copy of a file (`/tmp/document.doclang`)
+after the real document, pass `--title`.
 
 ### Themes
 
