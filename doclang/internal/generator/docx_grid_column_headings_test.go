@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/util"
 )
 
@@ -253,6 +255,27 @@ func TestDOCXGridColumnHeadingLineVariables(t *testing.T) {
 		"::: grid\n::: column\n### A {{v}}\nx {{v}}\n:::\n::: column typed\n### B {{v}}\n\ny {{v}}\n:::\n:::\n"
 	xml, _ := generateDocxFromSource(t, src, GeneratorOptions{})
 	checkColumnSubtitles(t, "variables", xml, []string{"A uno\ndos", "B uno\ndos"}, []string{"x uno\ndos", "y uno\ndos"})
+}
+
+// Un TextElement de una columna tipada cuya primera línea es "### Notas" y
+// que trae más líneas: la primera sale como subtítulo y el resto como
+// párrafo normal. El parser de hoy nunca deja un "\n" en ese texto (une las
+// líneas con espacio), así que esta rama de renderColumnElement solo la usa
+// un AST que llega por un --filter; por eso el elemento se arma a mano.
+func TestDOCXGridColumnSubtitleFirstLineOfFilteredText(t *testing.T) {
+	doc := newTestAST()
+	pos := diagnostics.NewPosition(3, 1)
+	grid := ast.NewGridElement(pos)
+	col := ast.NewColumnElement(pos, "")
+	col.Elements = []ast.Element{ast.NewTextElement(pos, "### Notas\nc2")}
+	grid.Columns = append(grid.Columns, *col)
+	doc.ContentBlocks[0].Elements = append(doc.ContentBlocks[0].Elements, grid)
+
+	output := filepath.Join(t.TempDir(), "filtered.docx")
+	if err := New(newTestLogger()).Generate(doc, output, GeneratorOptions{Format: "docx"}); err != nil {
+		t.Fatal(err)
+	}
+	checkColumnSubtitles(t, "--filter", docxDocumentXML(t, output), []string{"Notas"}, []string{"c2"})
 }
 
 // htmlHeadingIDs son los id de los <hN> del HTML de src, en orden.

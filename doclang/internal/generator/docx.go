@@ -4652,11 +4652,15 @@ func columnTextIsProse(elem ast.Element) (*ast.TextElement, bool) {
 // renderColumnElement es renderElement para un elemento de una columna
 // tipada de grid: un texto sin Level no es un encabezado aunque diga
 // "### x" (columnTextIsProse), y sale con sus {{variables}} sustituidas como
-// prosa. Si su primera línea es un subtítulo ("### x", ver renderColumnLine),
-// esa línea sale como subtítulo de columna y el resto del texto como
-// párrafo. Fuera de
-// una columna, renderElement sigue escribiendo ese texto como encabezado, que
-// es lo que deja un --filter que arma un "### x" sin Level.
+// prosa. Si empieza con un subtítulo ("### x", ver renderColumnLine), sale
+// como subtítulo de columna el texto entero: la línea más lo que el parser
+// le unió (en flex, las líneas que siguen hasta una línea en blanco; en
+// strict, todo el TEXT, aunque tenga líneas en blanco). El parser une esas
+// líneas con espacio, así que el texto nunca trae un salto de línea; solo
+// uno que llega por un --filter puede traerlo, y entonces la primera línea
+// sale como subtítulo y el resto como párrafo. Fuera de una columna,
+// renderElement sigue escribiendo ese texto como encabezado, que es lo que
+// deja un --filter que arma un "### x" sin Level.
 func (g *DOCXGenerator) renderColumnElement(doc domain.Document, elem ast.Element) error {
 	text, ok := columnTextIsProse(elem)
 	if !ok {
