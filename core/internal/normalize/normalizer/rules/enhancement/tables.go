@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"go.ziradocs.com/core/v2/internal/elements"
 	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
 )
 
@@ -14,6 +15,7 @@ import (
 type TablesRule struct {
 	classifier       *base.ContentClassifier
 	documentAnalyzer *base.DocumentAnalyzer
+	mathSource       bool // la fuente declara math-source-v1 (ver SetMathSource)
 }
 
 // NewTablesRule crea una nueva instancia de la regla
@@ -22,6 +24,12 @@ func NewTablesRule() *TablesRule {
 		classifier:       base.NewContentClassifier(),
 		documentAnalyzer: base.NewDocumentAnalyzer(),
 	}
+}
+
+// SetMathSource declara que la fuente usa math-source-v1, para cuando la regla
+// normaliza solo el cuerpo: con el frontmatter delante, lo lee de ahí.
+func (r *TablesRule) SetMathSource(mathSource bool) {
+	r.mathSource = mathSource
 }
 
 func (r *TablesRule) Apply(content string) (string, error) {
@@ -35,7 +43,7 @@ func (r *TablesRule) Apply(content string) (string, error) {
 	// documento (30 000 líneas, 6 s solo en esto). Las líneas no cambian
 	// durante el recorrido: al reemplazar una tabla se sale del ciclo.
 	special := specialBlockLines(lines)
-	math := mathBlockLines(lines, special, startLine)
+	math := mathBlockLines(lines, special, startLine, r.mathSource || declaresMathSource(lines[:startLine]))
 	inTable := tableRowLines(lines, special, math)
 
 	// Buscar patrones de listas que sugieren tablas
@@ -367,7 +375,10 @@ func specialBlockLines(lines []string) []bool {
 //   - Una línea que empieza con "$$" abre una fórmula. Si lo que sigue a ese
 //     "$$" termina en "$$" (y no es solo "$$"), la fórmula es esa línea; si
 //     no, sigue hasta la primera línea que termine en "$$", inclusive, o
-//     hasta un "---", que no es de la fórmula, o hasta el final.
+//     hasta un "---", que no es de la fórmula, o hasta el final. Con
+//     math-source-v1 (literal) el parser no recorta la línea antes de buscar
+//     el "$$" de cierre, y "$$$$" es una fórmula vacía de una línea
+//     (MathParser.parseLiteral); la regla hace lo mismo.
 //   - "~~~math" (tres o más ~) abre una fórmula que cierra el primer fence
 //     de ~, al menos tan largo, inclusive. Sin cierre no es fórmula. El
 //     fence de ``` ya lo salta specialBlockLines.
@@ -384,16 +395,18 @@ func specialBlockLines(lines []string) []bool {
 // lee el parser, la regla también convierte como antes: después de un "# ",
 // un "---" o un "***" pegados a un párrafo (en una presentación siguen el
 // párrafo, en un documento no), en una columna "::: column typed" (que sí lee
-// fórmulas) y después de un ":::" que no cierra su bloque.
+// fórmulas), después de un ":::" que no cierra su bloque y justo después de
+// un "<<end>>" (lo que sigue a una etiqueta hasta la línea vacía es un bloque
+// especial).
 //
-// Tampoco abre en una línea de un bloque especial (special), igual que el
-// parser no la lee dentro de una cerca de código, ni antes de start (el
-// frontmatter). Con math-source-v1, el parser busca el "$$" de cierre sin
-// recortar la línea (parseLiteral), así que una línea con espacios después de
-// su "$$" cierra el bloque para la regla y no para el parser; la regla no ve
-// el frontmatter y usa el cierre de siempre.
-func mathBlockLines(lines []string, special []bool, start int) []bool {
+// Los bloques ":::" se siguen en todas las líneas menos en las de una cerca
+// de código, también en las que siguen a una etiqueta <<...>>: un ":::" pegado
+// al "<<end>>" de un <<chart>> cierra su bloque igual. Una fórmula no abre en
+// una línea de un bloque especial (special) ni antes de start (el
+// frontmatter).
+func mathBlockLines(lines []string, special []bool, start int, literal bool) []bool {
 	out := make([]bool, len(lines))
+	fence := fenceLines(lines)
 	tildeAfter := longestTildeLineAfter(lines)
 	para := false    // la línea anterior es de un párrafo
 	list := false    // la línea anterior es de una lista, que sigue en un renglón sin marca
@@ -401,7 +414,7 @@ func mathBlockLines(lines []string, special []bool, start int) []bool {
 	gridEnd := false // cerró una columna: el grid sigue con otra columna o termina en ":::"
 	for i := max(start, 0); i < len(lines); i++ {
 		line := strings.TrimSpace(lines[i])
-		if special[i] {
+		if fence[i] {
 			para, list = false, false
 			continue
 		}
@@ -429,11 +442,27 @@ func mathBlockLines(lines []string, special []bool, start int) []bool {
 				open = open[:len(open)-1]
 				gridEnd = top == 'c' && len(open) > 0 && open[len(open)-1] == 'g'
 				para, list = false, false
+			case line == "---":
+				// Un ":::note" sin cerrar termina en "---" (SpecialBlockParser);
+				// una columna de grid sigue.
+				for len(open) > 0 && open[len(open)-1] == 'o' {
+					open = open[:len(open)-1]
+				}
+				para, list = false, false
 			case top == 'c' && containerKind(line) == 'c':
 				// Otra columna: la anterior termina aquí, sin su ":::".
 			case opensContainer(line):
 				open = append(open, containerKind(line))
 			}
+			continue
+		}
+		if opensContainer(line) {
+			open = append(open, containerKind(line))
+			para, list = false, false
+			continue
+		}
+		if special[i] {
+			para, list = false, false
 			continue
 		}
 		end := -1
@@ -442,7 +471,7 @@ func mathBlockLines(lines []string, special []bool, start int) []bool {
 			end = closeAngleMath(lines, i)
 		case para:
 		case strings.HasPrefix(line, "$$"):
-			end = closeDollarMath(lines, i)
+			end = closeDollarMath(lines, i, literal)
 		case tildeMathFence(line) != "":
 			if fence := tildeMathFence(line); i+1 < len(lines) && tildeAfter[i+1] >= len(fence) {
 				end = closeTildeMath(lines, i, fence)
@@ -459,9 +488,6 @@ func mathBlockLines(lines []string, special []bool, start int) []bool {
 		switch {
 		case line == "":
 			para, list = false, false
-		case opensContainer(line):
-			open = append(open, containerKind(line))
-			para, list = false, false
 		case para:
 			if interruptsParagraph(line) {
 				para, list = false, startsListItem(line)
@@ -475,6 +501,51 @@ func mathBlockLines(lines []string, special []bool, start int) []bool {
 		}
 	}
 	return out
+}
+
+// fenceLines dice, para cada línea, si está dentro de una cerca de código:
+// el estado de cerca de specialBlockLines, sin las etiquetas <<...>>.
+func fenceLines(lines []string) []bool {
+	out := make([]bool, len(lines))
+	inFence := false
+	for i, raw := range lines {
+		line := strings.TrimSpace(raw)
+		out[i] = inFence
+		if inFence {
+			inFence = line != "```"
+		} else {
+			inFence = strings.HasPrefix(line, "```")
+		}
+	}
+	return out
+}
+
+// declaresMathSource dice si el frontmatter (las líneas antes del cuerpo)
+// declara math-source-v1 en ast_capabilities, en una lista de bloque o entre
+// corchetes. El normalizador le pasa a la regla la fuente con su frontmatter.
+func declaresMathSource(frontmatter []string) bool {
+	inList := false
+	for _, raw := range frontmatter {
+		line := strings.TrimSpace(raw)
+		key, value, isKey := strings.Cut(line, ":")
+		switch {
+		case inList && strings.HasPrefix(line, "-"):
+			if strings.Trim(strings.TrimSpace(line[1:]), `"'`) == "math-source-v1" {
+				return true
+			}
+		case isKey && strings.TrimSpace(key) == "ast_capabilities" && raw == strings.TrimLeft(raw, " \t"):
+			value = strings.TrimSpace(value)
+			inList = value == ""
+			for _, c := range strings.Split(strings.Trim(value, "[]"), ",") {
+				if strings.Trim(strings.TrimSpace(c), `"'`) == "math-source-v1" {
+					return true
+				}
+			}
+		case line != "" && raw == strings.TrimLeft(raw, " \t"):
+			inList = false
+		}
+	}
+	return false
 }
 
 // opensContainer dice si line abre un bloque ":::" que cierra un ":::" a
@@ -505,59 +576,116 @@ func containerKind(line string) byte {
 	return 'o'
 }
 
-// interruptsParagraph dice si line corta un párrafo en los dos dialectos
-// (TextParser.isOtherElementType, isStartOfNumberedList): una etiqueta
-// <<...>>, un encabezado "##", un bloque ":::", una directiva, una viñeta,
-// una lista que empieza en 1, una cerca de código, una imagen sola o una fila
-// de tabla.
+// interruptsParagraph dice si line corta un párrafo en los dos dialectos:
+// TextParser.isOtherElementType (una etiqueta <<...>>, "## ", un bloque
+// ":::", una directiva, una viñeta, una cerca de código, una imagen sola, una
+// fila de tabla), un encabezado de nivel 3 a 6 con texto
+// (flexSubsectionHeadingPrefix) y una lista que empieza en 1
+// (isStartOfNumberedList). Un "# ", un "---" y un "***" cortan el párrafo
+// solo en un documento, y la regla no sabe cuál es: los deja en el párrafo.
 func interruptsParagraph(line string) bool {
 	switch {
 	case strings.HasPrefix(line, "<<") && strings.Contains(line, ">>"),
-		strings.HasPrefix(line, "##"),
+		strings.HasPrefix(line, "## "),
 		strings.HasPrefix(line, ":::"),
 		strings.HasPrefix(line, "@"),
 		strings.HasPrefix(line, "- "), strings.HasPrefix(line, "* "), strings.HasPrefix(line, "+ "),
-		strings.HasPrefix(line, "1. "), strings.HasPrefix(line, "1) "),
 		strings.HasPrefix(line, "```"),
-		isImageLine(line),
-		strings.HasPrefix(line, "|") && strings.Count(line, "|") >= 2:
+		elements.IsMarkdownImageLine(line),
+		strings.HasPrefix(line, "|") && strings.Count(line, "|") >= 2,
+		headingLevel(line) >= 3:
 		return true
 	}
-	return false
+	digits, _, ok := orderedNumber(line)
+	return ok && strings.TrimLeft(digits, "0") == "1"
 }
 
 // startsElement dice si line, después de una línea vacía o de otro elemento,
 // es de un elemento y no el principio de un párrafo: lo que corta un párrafo,
-// un encabezado, una cita, cualquier lista numerada, un "---" o un "***".
+// un encabezado con texto ("# " a "###### "), una cita, una lista (numerada,
+// de hasta dos dígitos, como PointsParser.CanParse), un "---" o un thematic
+// break ("***", "___", "* * *").
 func startsElement(line string) bool {
-	return interruptsParagraph(line) || startsListItem(line) ||
-		strings.HasPrefix(line, "#") || strings.HasPrefix(line, ">") ||
-		line == "---" || strings.HasPrefix(line, "***") || strings.HasPrefix(line, "___")
+	return interruptsParagraph(line) || startsListItem(line) || headingLevel(line) > 0 ||
+		strings.HasPrefix(line, ">") || line == "---" || isThematicBreak(line)
 }
 
-// startsListItem dice si line es una viñeta ("- ", "* ", "+ ") o un renglón
-// de una lista numerada ("2. ", "3) ").
+// startsListItem dice si line abre un renglón de una lista para
+// PointsParser.CanParse: una viñeta ("- ", "* ", "+ ", que no sea un thematic
+// break) o un número de uno o dos dígitos con "." o ")" y un espacio.
 func startsListItem(line string) bool {
+	if isThematicBreak(line) {
+		return false
+	}
 	if strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "* ") || strings.HasPrefix(line, "+ ") {
 		return true
 	}
+	digits, _, ok := orderedNumber(line)
+	return ok && len(digits) <= 2
+}
+
+// headingLevel da el nivel de un encabezado Markdown de uno a seis "#" con
+// espacio o tab y texto después ("#1 en ventas", "##Resumen" y "#etiqueta"
+// son texto), o 0.
+func headingLevel(line string) int {
 	n := 0
-	for n < len(line) && line[n] >= '0' && line[n] <= '9' {
+	for n < len(line) && line[n] == '#' {
 		n++
 	}
-	return n > 0 && n+1 < len(line) && (line[n] == '.' || line[n] == ')') && line[n+1] == ' '
+	if n == 0 || n > 6 || n >= len(line) || (line[n] != ' ' && line[n] != '\t') || strings.TrimSpace(line[n:]) == "" {
+		return 0
+	}
+	return n
 }
 
-// isImageLine dice si line es una imagen Markdown sola, "![alt](src)".
-func isImageLine(line string) bool {
-	return strings.HasPrefix(line, "![") && strings.HasSuffix(line, ")") && strings.Count(line, "![") == 1
+// orderedNumber es la función del mismo nombre de core/internal/elements
+// (points.go): los dígitos y la marca de un renglón "12. x" o "12) x".
+func orderedNumber(line string) (string, string, bool) {
+	i := 0
+	for i < len(line) && line[i] >= '0' && line[i] <= '9' {
+		i++
+	}
+	if i == 0 || i+1 >= len(line) || (line[i] != '.' && line[i] != ')') || line[i+1] != ' ' {
+		return "", "", false
+	}
+	return line[:i], line[i : i+1], true
 }
 
-// closeDollarMath da la última línea del bloque $$ que abre lines[start]
-// (MathParser.parseDollarForm).
-func closeDollarMath(lines []string, start int) int {
-	rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(lines[start]), "$$"))
-	if strings.HasSuffix(rest, "$$") && rest != "$$" {
+// isThematicBreak es la función del mismo nombre de core/internal/elements
+// (text.go): tres o más "*" o "_" iguales, con espacios o tabs entre ellos.
+func isThematicBreak(line string) bool {
+	if len(line) < 3 {
+		return false
+	}
+	var marker rune
+	count := 0
+	for _, r := range line {
+		switch r {
+		case ' ', '\t':
+			continue
+		case '*', '_':
+			if marker == 0 {
+				marker = r
+			} else if r != marker {
+				return false
+			}
+			count++
+		default:
+			return false
+		}
+	}
+	return count >= 3
+}
+
+// closeDollarMath da la última línea del bloque $$ que abre lines[start]:
+// MathParser.parseDollarForm o, con math-source-v1, parseLiteral.
+func closeDollarMath(lines []string, start int, literal bool) int {
+	if literal {
+		rest := strings.TrimPrefix(strings.TrimLeft(lines[start], " \t"), "$$")
+		if strings.HasSuffix(rest, "$$") && len(rest) >= 2 {
+			return start
+		}
+	} else if rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(lines[start]), "$$")); strings.HasSuffix(rest, "$$") && rest != "$$" {
 		return start
 	}
 	end := start
@@ -567,7 +695,7 @@ func closeDollarMath(lines []string, start int) int {
 			break
 		}
 		end = j
-		if strings.HasSuffix(line, "$$") {
+		if literal && (line == "$$" || strings.HasSuffix(lines[j], "$$")) || !literal && strings.HasSuffix(line, "$$") {
 			break
 		}
 	}

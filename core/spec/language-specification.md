@@ -485,8 +485,8 @@ happened in a `$$ … $$` block, a `~~~math` fence and a `<<math>>` block with
 a blank line in it. With legacy math, `fmt` then failed with `legacy math
 cannot preserve whitespace`, and when the rewritten line was the one that
 closes the `$$` block, the formula ran on to the next `---` or the end of the
-file. The normalizer now leaves a formula as written wherever the parser
-reads one, that is, where the formula starts an element:
+file. The normalizer now leaves a formula as written where the parser reads
+one, that is, where the formula starts an element:
 
 ```
 # Notas
@@ -498,16 +498,32 @@ $$
 $$
 ```
 
-A `$$` or `~~~math` line right below a paragraph line is text of that
-paragraph, and a `$$` in the body of a `:::` block is not a formula (only a
-`::: column typed` reads formulas there); in both places the lines below it
-are converted as before. Where the formula is the first candidate, the run
-still ends there, so a list further down stays as written. Rows of a table
-run that go on, with no blank line, into a one-line formula (`$$ |a| = 1 $$`)
-now end before it, and with fewer than three rows above it there is no table.
-With `math-source-v1` the parser looks for the closing `$$` without trimming
-the line, so a closing line with spaces after its `$$` closes the block for
-the normalizer but not for the parser.
+Two places where the parser reads a formula still get the old conversion:
+a `::: column typed`, and, in a document, a `$$` right below a `# ` heading,
+a `---` or a `***` that follows a paragraph line with no blank line in
+between (in a presentation those lines go on with the paragraph, and the
+`$$` is not a formula there; the normalizer does not know the dialect).
+
+Where the parser does not read a formula, the normalizer converts the lines
+as before: a `$$` or `~~~math` line right below a paragraph line (a line of
+text, a `key: value` line, `#1 en ventas`, `##Resumen`, `***Nota:***`) is
+text of that paragraph, and a `$$` in the body of a `:::` block, a grid
+column included, is not a formula. The normalizer follows the parser's
+headings and breaks to the letter: a heading needs a space after its `#`
+characters and text after it, a thematic break is three or more `*` or `_`
+and nothing else, and only `## `, `### ` to `###### `, a list that starts at
+1 and the lines that open another element cut a paragraph in both dialects.
+A `:::` block ends where the parser ends it, also when its `:::` comes right
+after the `<<end>>` of a `<<chart>>`, `<<mermaid>>` or `<<math>>` in it, and an
+unclosed `:::note` ends at `---`.
+
+Where a formula is the first candidate, the run still ends there, so a list
+further down stays as written. A run of rows that goes on, with no blank line,
+into a formula now ends before the first line of the formula, and with fewer
+than three rows above it there is no table. With `math-source-v1` the
+normalizer closes a `$$` block as the parser does, on the line as written: a
+line with spaces after `x $$` does not close it, a line with spaces after a
+bare `$$` does, and `$$$$` is an empty one-line formula.
 
 **This is a behavior change.** A formula with these lines now reaches the
 AST, every output and `fmt` as written. Where the rewrite hid a problem,

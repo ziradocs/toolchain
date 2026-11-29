@@ -117,6 +117,72 @@ func TestFullNormalizerFormulaAfterEachKindOfLine(t *testing.T) {
 	}
 }
 
+// Con el normalizador completo, las fórmulas son las que el parser lee sin
+// normalizar: después de un ":::" cuyo bloque termina en un "<<end>>" pegado a
+// su ":::" de cierre, también en una lámina o sección posterior, y con
+// math-source-v1 donde el cierre literal y el de siempre difieren (#566).
+func TestFullNormalizerFormulasAsTheParserReadsThem(t *testing.T) {
+	const formula = "$$\nf: A \\to B\ng: B \\to C\nh: C \\to D\n$$\n\nDespués.\n"
+	const literal = "---\nast_capabilities:\n  - math-source-v1\n---\n# Action Items\n"
+	for _, tc := range []struct{ name, body string }{
+		{"grid with a chart", "::: grid\n::: column\nTexto.\n:::\n::: column\n<<chart>>\ntype: bar\ndata:\n  labels: [a, b]\n  values: [1, 2]\n<<end>>\n:::\n:::\n\n## Dos\n\n" + formula},
+		{"grid with a mermaid", "::: grid\n::: column\n<<mermaid>>\ngraph TD\n  A --> B\n<<end>>\n:::\n:::\n\n## Dos\n\n" + formula},
+		{"note with a mermaid", ":::note\n<<mermaid>>\ngraph TD\n  A --> B\n<<end>>\n:::\n\n## Dos\n\n" + formula},
+		{"note with a formula", ":::note\n<<math>>\nx\n<<end>>\n:::\n\n" + formula},
+		{"grid, then a later block", "::: grid\n::: column\n<<chart>>\ntype: bar\ndata:\n  labels: [a, b]\n  values: [1, 2]\n<<end>>\n:::\n:::\n\n# Dos\n\n" + formula},
+	} {
+		for _, ctx := range []struct{ name, prefix, file string }{
+			{"slides auto", "---\ntitle: T\n---\n\n# S\n\n", "s.slidelang"},
+			{"document without frontmatter", "# S\n\n", "d.md"},
+		} {
+			t.Run(tc.name+"/"+ctx.name, func(t *testing.T) {
+				assertFormulasAsParsed(t, ctx.prefix+tc.body, ctx.file)
+			})
+		}
+	}
+	for name, src := range map[string]string{
+		"literal one-line formula with trailing spaces":  literal + "$$ x $$  \nk0: 1\nk1: 2\nk2: 3\n$$\n",
+		"literal closing line with trailing spaces":      literal + "$$\nk0: 1\nk1: 2\nk2: 3 $$  \n\nTexto.\n$$\ny\n$$\n",
+		"literal bare closing line with trailing spaces": literal + "$$\nk0: 1\nk1: 2\nk2: 3\n$$   \n\nTexto.\n",
+		"literal $$$$": literal + "$$$$\nk0: 1\nk1: 2\nk2: 3\n\n$$\ny\n$$\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			assertFormulasAsParsed(t, src, "d.doclang")
+		})
+	}
+	// En una presentación en modo auto, el cuerpo se normaliza sin el
+	// frontmatter que declara math-source-v1: el parser se lo pasa a la regla.
+	t.Run("literal one-line formula with trailing spaces in slides", func(t *testing.T) {
+		assertFormulasAsParsed(t, "---\ntitle: T\nast_capabilities:\n  - math-source-v1\n---\n\n# S\n\n$$ x $$  \nk0: 1\nk1: 2\nk2: 3\n$$\n", "s.slidelang")
+	})
+}
+
+func assertFormulasAsParsed(t *testing.T, src, file string) {
+	t.Helper()
+	parse := func(normalize bool) []string {
+		p := New(util.NewNoop())
+		p.SetNormalization(normalize)
+		var doc *ast.AST
+		if strings.HasSuffix(file, ".slidelang") {
+			doc, _ = p.Parse(src, file)
+		} else {
+			doc, _ = p.ParseDocument(src, file)
+		}
+		if doc == nil {
+			t.Fatalf("parse failed:\n%s", src)
+		}
+		formulas, _ := formulasAndTables(doc)
+		return formulas
+	}
+	raw, normalized := parse(false), parse(true)
+	if len(raw) == 0 {
+		t.Fatalf("without normalizing, the parser reads no formula:\n%s", src)
+	}
+	if strings.Join(normalized, "\x00") != strings.Join(raw, "\x00") {
+		t.Errorf("with the full normalizer the formulas are %q, want %q as the parser reads them", normalized, raw)
+	}
+}
+
 func formulasAndTables(doc *ast.AST) ([]string, int) {
 	var formulas []string
 	tables := 0
