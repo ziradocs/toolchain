@@ -805,8 +805,9 @@ heading and labeled object DocLang draws.
   linter (`doclang build`, also with `--lint-only` and in `--report json` / `sarif`) gives a
   warning on the second of the two elements, naming the first (by its label or its heading
   text), which is the one a link reaches. After any `--filter` the AST has gone through JSON,
-  which does not carry a heading's source text, so a level 2-6 heading named that way is "a
-  heading". It compares the anchors as they are drawn: the level 2-6 heading anchors in the
+  which does not carry the source text of a legacy level 2-6 heading, so that heading is named
+  "a heading". A typed heading (`ast_capabilities: [typed-headings-v1]`) keeps its `text` in the
+  JSON and is still named by it. It compares the anchors as they are drawn: the level 2-6 heading anchors in the
   AST and the anchors of the labels the cross-reference pass numbered (section titles always
   avoid both, so they never repeat). `ANCHOR001`: a heading and a label share an anchor (a
   strict `id: eq-euler` and an equation labeled `eq:euler`); `\ref{eq:euler}` reaches the

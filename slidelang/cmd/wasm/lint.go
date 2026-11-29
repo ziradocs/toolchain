@@ -10,7 +10,6 @@ import (
 
 	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/linter"
-	"go.ziradocs.com/core/v2/xref"
 )
 
 // lintOutput mirrors slidelang/internal/mcp/lint.go's lintOutput shape —
@@ -37,21 +36,13 @@ func slidelangLint(_ js.Value, args []js.Value) any {
 		return mustJSON(lintOutput{Diagnostics: parseDiags, Valid: false, Error: err.Error()})
 	}
 
-	// La etapa built-in de xref (numeración y \ref) corre antes del lint,
-	// como en `slidelang build --lint-only` y en el `lint` del MCP: sin ella
-	// el linter ve las etiquetas sin número y sin \ref resuelto, y una regla
-	// como ANCHOR001 nunca sale. Con errores del parser se lintea lo que hay,
-	// como antes. Un \ref sin resolver es un error, como en el CLI.
-	if astNode != nil && !hasErrorDiagnostic(parseDiags) {
-		// xref.Transform directo, no transform.RunBuiltins: el paquete
-		// transform arranca filtros externos y no compila para js/wasm.
-		transformed, err := xref.Transform(astNode)
-		if err != nil {
-			return mustJSON(lintOutput{Diagnostics: parseDiags, SlideCount: len(astNode.ContentBlocks), Valid: false, Error: err.Error()})
-		}
-		astNode = transformed
-	}
-
+	// Unlike `slidelang build --lint-only` and the MCP `lint` tool, this does
+	// not run xref.Transform before linting, so labels stay unnumbered and
+	// ANCHOR001 (a label whose id is a heading's) never fires here. That is
+	// deliberate: with xref, an unresolved \ref or a repeated label would turn
+	// the response into an error with valid=false and drop every other
+	// diagnostic, and the playground and editors lint a deck while it is
+	// being typed, when a pending \ref is normal.
 	allDiags := parseDiags
 	slideCount := 0
 	if astNode != nil {
