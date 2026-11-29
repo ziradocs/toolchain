@@ -11,7 +11,11 @@ import (
 
 // MermaidFormatterRule formatea correctamente los bloques <<mermaid>> para que sean compatibles con el parser flex
 // Esta regla se encarga de agregar la indentación requerida al contenido de los diagramas Mermaid
-type MermaidFormatterRule struct{}
+//
+// Las líneas de una fórmula en bloque se quedan como se escribieron (#571).
+type MermaidFormatterRule struct {
+	base.MathSource
+}
 
 // NewMermaidFormatterRule crea una nueva instancia de la regla
 func NewMermaidFormatterRule() *MermaidFormatterRule {
@@ -21,6 +25,7 @@ func NewMermaidFormatterRule() *MermaidFormatterRule {
 func (r *MermaidFormatterRule) Apply(content string) (string, error) {
 	// Enfoque más simple: dividir el contenido por líneas y procesar bloque por bloque
 	lines := strings.Split(content, "\n")
+	math := r.FormulaMarks(lines)
 	result := make([]string, 0, len(lines))
 
 	i := 0
@@ -57,6 +62,7 @@ func (r *MermaidFormatterRule) Apply(content string) (string, error) {
 		if strings.TrimSpace(line) == "<<mermaid>>" {
 			result = append(result, line)
 			i++ // Capturar contenido del bloque mermaid
+			start := i
 			var mermaidContent []string
 			for i < len(lines) {
 				currentLine := lines[i]
@@ -73,6 +79,11 @@ func (r *MermaidFormatterRule) Apply(content string) (string, error) {
 
 			// Formatear el contenido capturado
 			formattedLines := r.formatMermaidLines(mermaidContent)
+			for k := range formattedLines {
+				if math[start+k] {
+					formattedLines[k] = mermaidContent[k]
+				}
+			}
 			result = append(result, formattedLines...)
 		} else {
 			result = append(result, line)

@@ -10,34 +10,32 @@ import (
 )
 
 // SeparatorsRule normaliza separadores Markdown y maneja estructura de slides
-type SeparatorsRule struct{}
+type SeparatorsRule struct {
+	base.MathSource
+}
 
 func (r *SeparatorsRule) Apply(content string) (string, error) {
-	lines := strings.Split(content, "\n")
-	modified := false
-	processedLines := make([]string, len(lines))
+	// Solo hacer normalización básica de separadores Markdown estándar. Un
+	// "***" de una fórmula es de la fórmula: como "---" la terminaba (#571).
+	processedLines, modified := r.RewriteSeparatorsOutsideFormulas(strings.Split(content, "\n"), func(lines []string, math func(int) bool) bool {
+		modified := false
+		for i, originalLine := range lines {
+			trimmedLine := strings.TrimSpace(originalLine)
 
-	// Solo hacer normalización básica de separadores Markdown estándar
-	for i := 0; i < len(lines); i++ {
-		originalLine := lines[i]
-		trimmedLine := strings.TrimSpace(originalLine)
+			// Si ya es el separador correcto, preservar la línea original
+			if trimmedLine == "---" || math(i) {
+				continue
+			}
 
-		// Si ya es el separador correcto, preservar la línea original
-		if trimmedLine == "---" {
-			processedLines[i] = originalLine
-			continue
+			// Detectar separadores horizontales de Markdown
+			if r.isMarkdownSeparator(trimmedLine) {
+				// Convertir a separador slidelang estándar
+				lines[i] = "---"
+				modified = true
+			}
 		}
-
-		// Detectar separadores horizontales de Markdown
-		if r.isMarkdownSeparator(trimmedLine) {
-			// Convertir a separador slidelang estándar
-			processedLines[i] = "---"
-			modified = true
-		} else {
-			// Preservar la línea original sin cambios
-			processedLines[i] = originalLine
-		}
-	}
+		return modified
+	})
 
 	if modified {
 		return strings.Join(processedLines, "\n"), nil

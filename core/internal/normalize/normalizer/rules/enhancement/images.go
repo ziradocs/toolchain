@@ -11,6 +11,7 @@ import (
 
 // ImagesRule normaliza rutas de imágenes placeholder
 type ImagesRule struct {
+	base.MathSource
 	pathNormalizer *base.PathNormalizer
 }
 
@@ -22,10 +23,22 @@ func NewImagesRule() *ImagesRule {
 }
 
 func (r *ImagesRule) Apply(content string) (string, error) {
-	lines := strings.Split(content, "\n")
+	lines, modified := r.RewriteOutsideFormulas(strings.Split(content, "\n"), r.rewrite)
+	if modified {
+		return strings.Join(lines, "\n"), nil
+	}
+	return content, nil
+}
+
+// rewrite normaliza las rutas de las imágenes de lines que no son de una
+// fórmula (math), que se queda como se escribió (#571).
+func (r *ImagesRule) rewrite(lines []string, math func(int) bool) bool {
 	modified := false
 
 	for i, line := range lines {
+		if math(i) {
+			continue
+		}
 		// La línea se arma en una sola pasada con las posiciones de cada
 		// imagen. Antes cada imagen hacía un strings.Replace sobre la línea
 		// entera, y "![a](b.png)" repetido era cuadrático.
@@ -50,11 +63,7 @@ func (r *ImagesRule) Apply(content string) (string, error) {
 			modified = true
 		}
 	}
-
-	if modified {
-		return strings.Join(lines, "\n"), nil
-	}
-	return content, nil
+	return modified
 }
 
 // imageMatch es una imagen ![alt](ruta) de una línea: [start, end) el tag

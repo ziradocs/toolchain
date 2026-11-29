@@ -15,7 +15,11 @@ import (
 var chartTagPattern = regexp.MustCompile(`<<chart:(\w+)`)
 
 // ChartFormatterRule formatea bloques de datos de gráficos sin indentación adecuada
-type ChartFormatterRule struct{}
+//
+// Las líneas de una fórmula en bloque se quedan como se escribieron (#571).
+type ChartFormatterRule struct {
+	base.MathSource
+}
 
 // NewChartFormatterRule crea una nueva instancia de ChartFormatterRule
 func NewChartFormatterRule() *ChartFormatterRule {
@@ -24,6 +28,7 @@ func NewChartFormatterRule() *ChartFormatterRule {
 
 func (r *ChartFormatterRule) Apply(content string) (string, error) {
 	lines := strings.Split(content, "\n")
+	math := r.FormulaMarks(lines)
 	var result []string
 	inChartBlock := false
 	blockStart := -1
@@ -33,6 +38,9 @@ func (r *ChartFormatterRule) Apply(content string) (string, error) {
 
 		// Detectar inicio de bloque de gráfico
 		if strings.HasPrefix(trimmed, "<<chart:") {
+			// Un bloque sin terminar se pierde al abrir otro, salvo sus
+			// líneas de una fórmula.
+			result = appendMarked(result, lines, math, blockStart+1, i, inChartBlock)
 			inChartBlock = true
 			blockStart = i
 			result = append(result, line)
@@ -48,7 +56,7 @@ func (r *ChartFormatterRule) Apply(content string) (string, error) {
 				chartLines := lines[blockStart+1 : i]
 				// Solo formatear si no está ya formateado
 				if r.needsFormatting(chartLines) {
-					formattedLines := r.formatChartData(chartLines)
+					formattedLines := r.formatOutsideFormulas(chartLines, math, blockStart)
 					result = append(result, formattedLines...)
 				} else {
 					// Mantener el formato original
@@ -69,7 +77,7 @@ func (r *ChartFormatterRule) Apply(content string) (string, error) {
 	if inChartBlock && blockStart != -1 {
 		chartLines := lines[blockStart+1:]
 		if r.needsFormatting(chartLines) {
-			formattedLines := r.formatChartData(chartLines)
+			formattedLines := r.formatOutsideFormulas(chartLines, math, blockStart)
 			result = append(result, formattedLines...)
 		} else {
 			result = append(result, chartLines...)
@@ -77,6 +85,23 @@ func (r *ChartFormatterRule) Apply(content string) (string, error) {
 	}
 
 	return strings.Join(result, "\n"), nil
+}
+
+// formatOutsideFormulas formatea chartLines, las líneas del bloque de gráfico que
+// abre lines[blockStart], hasta la primera línea de una fórmula (math): desde
+// ahí, y todo el bloque si lo abre una línea de una fórmula, quedan como se
+// escribieron (#571).
+func (r *ChartFormatterRule) formatOutsideFormulas(chartLines []string, math []bool, blockStart int) []string {
+	cut := base.FirstMarked(math, blockStart, blockStart+1+len(chartLines))
+	if cut < 0 {
+		return r.formatChartData(chartLines)
+	}
+	if cut <= blockStart+1 {
+		return chartLines
+	}
+	k := cut - blockStart - 1
+	out := append([]string(nil), r.formatChartData(chartLines[:k])...)
+	return append(out, chartLines[k:]...)
 }
 
 // needsFormatting determina si un bloque de gráfico necesita formateo

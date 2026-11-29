@@ -10,7 +10,11 @@ import (
 )
 
 // BackticksCleanupRule elimina backticks de markdown que envuelven incorrectamente el frontmatter
-type BackticksCleanupRule struct{}
+//
+// Un "```" de una fórmula en bloque es de la fórmula y no se quita (#571).
+type BackticksCleanupRule struct {
+	base.MathSource
+}
 
 // Apply aplica la regla de limpieza de backticks
 func (r *BackticksCleanupRule) Apply(content string) (string, error) {
@@ -86,6 +90,7 @@ func (r *BackticksCleanupRule) removeMarkdownWrapper(lines []string) ([]string, 
 func (r *BackticksCleanupRule) removeYamlFrontmatterBackticks(lines []string) ([]string, bool) {
 	result := make([]string, 0, len(lines))
 	modified := false
+	math := r.FormulaMarks(lines)
 
 	// Buscar patrón: ```yaml seguido de frontmatter y terminado con ```
 	i := 0
@@ -93,7 +98,7 @@ func (r *BackticksCleanupRule) removeYamlFrontmatterBackticks(lines []string) ([
 		line := strings.TrimSpace(lines[i])
 
 		// Detectar inicio de bloque markdown yaml que precede a frontmatter
-		if (line == "```yaml" || line == "```yml" || line == "```") && i+1 < len(lines) {
+		if (line == "```yaml" || line == "```yml" || line == "```") && i+1 < len(lines) && !math[i] {
 			nextLine := strings.TrimSpace(lines[i+1])
 
 			// Si la siguiente línea es el inicio de frontmatter

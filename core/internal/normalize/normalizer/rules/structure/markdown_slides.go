@@ -13,6 +13,7 @@ import (
 // Patrón problemático: Un solo título principal (#) seguido de múltiples subtítulos (##)
 // que deberían ser slides independientes
 type MarkdownSlideStructureRule struct {
+	base.MathSource
 	analyzer *base.DocumentAnalyzer
 }
 
@@ -45,6 +46,7 @@ func (r *MarkdownSlideStructureRule) Apply(content string) (string, error) {
 
 	startLine := r.analyzer.SkipFrontmatter(lines)
 	h2Indices := []int{}
+	math := r.FormulaMarks(lines)
 
 	// Buscar todas las secciones ##
 	for i := startLine; i < len(lines); i++ {
@@ -71,7 +73,13 @@ func (r *MarkdownSlideStructureRule) Apply(content string) (string, error) {
 			// Para el primer ##, solo agregar separador si no hay # antes
 			if i == 0 && !firstH2NeedsSeparator {
 				continue
-			} // Agregar contenido hasta este ##
+			}
+			// Un "## " de una fórmula cuenta como antes, pero un separador
+			// antes de él partía la fórmula en dos (#571).
+			if math[h2Index] {
+				continue
+			}
+			// Agregar contenido hasta este ##
 			contentLines := lines[lastIndex:h2Index]
 			newLines = append(newLines, contentLines...)
 

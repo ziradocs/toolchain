@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
 )
 
 // TestTablesRule_Apply_DoesNotRewriteJSONInsideCodeFence cubre issue #204:
@@ -156,7 +158,7 @@ func TestTablesRule_Apply_ContainerFenceClosingIsNotARow(t *testing.T) {
 	}
 }
 
-// specialBlockLines da, en una pasada, lo mismo que isInSpecialBlock línea por
+// base.SpecialBlockLines da, en una pasada, lo mismo que isInSpecialBlock línea por
 // línea (que era cuadrático): cercas, cierres que no son ``` exacto,
 // etiquetas <<...>>, líneas vacías y separadores "---", al azar.
 func TestSpecialBlockLinesMatchesIsInSpecialBlock(t *testing.T) {
@@ -172,10 +174,10 @@ func TestSpecialBlockLinesMatchesIsInSpecialBlock(t *testing.T) {
 		for i := range lines {
 			lines[i] = tokens[next()%len(tokens)]
 		}
-		got := specialBlockLines(lines)
+		got := base.SpecialBlockLines(lines)
 		for i := range lines {
 			if want := r.isInSpecialBlock(lines, i); got[i] != want {
-				t.Fatalf("line %d of %q: specialBlockLines %v, isInSpecialBlock %v", i, lines, got[i], want)
+				t.Fatalf("line %d of %q: SpecialBlockLines %v, isInSpecialBlock %v", i, lines, got[i], want)
 			}
 		}
 	}

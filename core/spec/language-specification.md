@@ -621,6 +621,83 @@ normalizer closes a `$$` block as the parser does, on the line as written: a
 line with spaces after `x $$` does not close it, a line with spaces after a
 bare `$$` does, and `$$$$` is an empty one-line formula.
 
+Up to v2.62.0 other rules of the normalizer also rewrote the lines of a
+block formula that look like their syntax. Where the parser reads a formula,
+by the same marking as the table rule above, they now leave it as written:
+
+- a `***`, `___`, `* * *` or `- - -` line became `---`, which ended the
+  formula, so the closing `$$` opened another, empty one, and in a formula
+  with no close the line was lost;
+- in a presentation, a `## ` line became `**bold**` when the slide already
+  had a `## ` title, and a `---` was inserted before it when a `#` and
+  several `##` were split into slides, which cut the formula in two;
+- inline HTML (`a<sub>2</sub>`), `Graph:`, `Chart:` or `TABLE:` placeholders,
+  image paths (in a presentation) and `::::code-group` were rewritten;
+- a ` ```mermaid ` fence, a `<<chart:>>` with comments in its JSON, or a
+  `<<mermaid>>`, `<<chart:>>` or `<<map>>` line was taken for that block, and
+  the lines after it were converted, reindented (visible with
+  `math-source-v1`) or, for a mermaid `gantt`, given full dates;
+- a ` ``` ` line at the end of a formula was removed when a `---`, some
+  lines, another `---` and a ` ``` ` came next, as if it wrapped a front
+  matter.
+
+The rules still read those lines as before when they decide what to do
+elsewhere: a `## ` in a formula still counts as content of the slide and
+toward splitting a presentation into slides. When a formula line opens a
+block, a ` ```mermaid ` fence, a `<<chart:>>` with JSON, a `<<chart:>>` or a
+`<<map>>` keeps all its lines as written; a `<<mermaid>>` block and a
+`::::code-group` keep only the lines of the formula, and the rule rewrites
+the lines after the formula as before (a `::::code-group` there still opens
+the group). A chart or map block that runs on into a formula is formatted
+only up to it. When a rule rewrites a line right
+above a formula so that the parser no longer reads one there (a `## ` glued
+to a `$$` that becomes bold text), that rule rewrites the lines below as
+before, but a rule that ran earlier has already left them as written: a
+`***` there stays `***`, as if that rule were off.
+
+`InlineHTMLTags`, `CodeGroupFormatter` and `MermaidFormatter` also run on
+sources the normalizer does not score, so there too a formula now keeps
+these lines. In a presentation in auto mode, the default, when those three
+changed nothing but lines of a formula, the body is now normalized in full,
+as in a source without those lines: before, their change counted as the
+normalization of the whole file.
+
+The marking itself, which the table rule also uses, now follows the parser
+in three more places. A ` ``` ` line or a `<<...>>` tag inside a formula is
+part of the formula: for the marking, it no longer opens a code fence or a
+tag region for the lines below it, which hid the next formulas or, worse,
+took the closing `$$` of one for the opening of another. The rules that keep
+their own count of code fences still see one open there and skip the lines
+below it, as before: the table rule, the inline HTML rule and the two rules
+for `<<mermaid>>` blocks. A `<!-- ... -->` line right below a list
+item ends the list, as in the parser, so a `$$` glued to it is text. And where
+the normalizer cannot tell whether the parser reads a formula (right below a
+tag, or below a `# `, `---` or `***` that follows a paragraph line), it still
+leaves the lines unmarked, and the rules rewrite them as before. For the
+marking, that possible formula runs to its close in the text the rule leaves,
+so the closing line is not taken for the opening of another. A rewrite there
+can end it earlier: a `***` that becomes `---` ends it, and in the output the
+`$$` that closed it in the source opens another formula. `SeparatorsRule`
+also leaves unmarked a formula of its output that opens on a line of a
+possible formula of the source, like that one, and converts in it as before:
+the first separator it converts ends it. A moved `~~~math`, which a `---`
+does not end, is marked. Any other formula of the text a rule leaves is
+marked, also one that a rewrite above moves (a `## B` that becomes `**B**`,
+so that a later `$$` opens one, or a `***` that becomes `---` and ends a
+`:::note`), and the rule leaves it as written.
+
+The front matter can move too: a `***` on the first line becomes `---` and
+opens a front matter the source does not have, and a `***` inside one closes
+it earlier. When the front matter of a rule's output (or its
+`math-source-v1`) is not that of the source, the rule rewrites the source
+again with the marks read after the front matter of its output.
+
+**This is a behavior change.** A formula with these lines now reaches the
+AST, every output and `fmt` as written. Where a `***` used to end a formula
+early, the formula now runs to its own close or, with no close, to the next
+`---` or the end of the file, as the parser reads the source without the
+normalizer.
+
 **Line endings.** The normalizer now recognizes the front matter of a
 source with CRLF line endings (`---\r`) as the parser does, so a CRLF source
 with front matter is normalized like its LF version. Up to v2.62.0 it did

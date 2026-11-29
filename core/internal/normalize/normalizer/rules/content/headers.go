@@ -19,6 +19,7 @@ import (
 // desaparecía de la jerarquía y del TOC en `doclang build`, sin diagnóstico.
 // De ahí AppliesTo, más abajo.
 type HeadersRule struct {
+	base.MathSource
 	analyzer *base.DocumentAnalyzer
 }
 
@@ -30,7 +31,18 @@ func NewHeadersRule() *HeadersRule {
 }
 
 func (r *HeadersRule) Apply(content string) (string, error) {
-	lines := strings.Split(content, "\n")
+	lines, modified := r.RewriteOutsideFormulas(strings.Split(content, "\n"), r.rewrite)
+	if modified {
+		return strings.Join(lines, "\n"), nil
+	}
+	return content, nil
+}
+
+// rewrite convierte los "##" de contenido de lines que no son de una fórmula
+// (math). Una línea de una fórmula cuenta como contenido del slide, igual que
+// antes, pero no se reescribe: un "## B" dentro de un $$ es de la fórmula
+// (#571).
+func (r *HeadersRule) rewrite(lines []string, math func(int) bool) bool {
 	modified := false
 
 	inSlideContent := false
@@ -55,7 +67,7 @@ func (r *HeadersRule) Apply(content string) (string, error) {
 		}
 
 		// Si estamos en contenido del slide y encontramos otro ##
-		if inSlideContent && strings.HasPrefix(line, "## ") {
+		if inSlideContent && strings.HasPrefix(line, "## ") && !math(i) {
 			// Convertir a texto plano
 			lines[i] = "**" + strings.TrimSpace(line[3:]) + "**"
 			modified = true
@@ -66,11 +78,7 @@ func (r *HeadersRule) Apply(content string) (string, error) {
 			inSlideContent = true
 		}
 	}
-
-	if modified {
-		return strings.Join(lines, "\n"), nil
-	}
-	return content, nil
+	return modified
 }
 
 func (r *HeadersRule) Description() string {

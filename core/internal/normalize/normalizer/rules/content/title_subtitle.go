@@ -11,6 +11,7 @@ import (
 
 // TitleSubtitleRule corrige la estructura problemática de título-subtítulo
 type TitleSubtitleRule struct {
+	base.MathSource
 	analyzer *base.DocumentAnalyzer
 }
 
@@ -23,13 +24,24 @@ func NewTitleSubtitleRule() *TitleSubtitleRule {
 
 func (r *TitleSubtitleRule) Apply(content string) (string, error) {
 	lines := strings.Split(content, "\n")
-	modified := false
 
 	// NO aplicar si es DocLang (archivos con frontmatter + estructura #/##)
 	// En DocLang, # → ## es la estructura jerárquica correcta, NO un problema
 	if r.isDocLangDocument(lines) {
 		return content, nil
 	}
+
+	lines, modified := r.RewriteOutsideFormulas(lines, r.rewrite)
+	if modified {
+		return strings.Join(lines, "\n"), nil
+	}
+	return content, nil
+}
+
+// rewrite corrige el título y el subtítulo de lines sin tocar las líneas de
+// una fórmula (math), que se leen igual que antes (#571).
+func (r *TitleSubtitleRule) rewrite(lines []string, math func(int) bool) bool {
+	modified := false
 
 	// Buscar el PRIMER título # en todo el documento (excluyendo frontmatter)
 	firstTitleFound := false
@@ -44,7 +56,7 @@ func (r *TitleSubtitleRule) Apply(content string) (string, error) {
 
 			// Verificar si la siguiente línea no vacía es un ## (problema común)
 			nextContentLine := r.analyzer.FindNextNonEmptyLine(lines, i)
-			if nextContentLine != -1 && strings.HasPrefix(strings.TrimSpace(lines[nextContentLine]), "## ") {
+			if nextContentLine != -1 && strings.HasPrefix(strings.TrimSpace(lines[nextContentLine]), "## ") && !math(nextContentLine) {
 				// Problema detectado: # seguido inmediatamente por ##
 				// Convertir el ## en contenido normal o mantener solo el #
 				lines[nextContentLine] = strings.TrimSpace(lines[nextContentLine][3:]) // Quitar "## "
@@ -56,18 +68,14 @@ func (r *TitleSubtitleRule) Apply(content string) (string, error) {
 		if strings.HasPrefix(currentLine, "### ") && firstTitleFound {
 			// Solo convertir ### a ## si está inmediatamente después del primer título #
 			prevContentLine := r.analyzer.FindPrevNonEmptyLine(lines, i)
-			if prevContentLine != -1 && strings.HasPrefix(strings.TrimSpace(lines[prevContentLine]), "# ") {
+			if prevContentLine != -1 && strings.HasPrefix(strings.TrimSpace(lines[prevContentLine]), "# ") && !math(i) {
 				lines[i] = "## " + strings.TrimSpace(currentLine[4:])
 				modified = true
 			}
 			// Si no está después de un #, dejarlo como ### (header H3 legítimo)
 		}
 	}
-
-	if modified {
-		return strings.Join(lines, "\n"), nil
-	}
-	return content, nil
+	return modified
 }
 
 func (r *TitleSubtitleRule) Description() string {

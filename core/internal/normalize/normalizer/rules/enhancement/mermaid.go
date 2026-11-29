@@ -5,6 +5,7 @@ package enhancement
 
 import (
 	"regexp"
+	"sort"
 	"strings"
 
 	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
@@ -15,7 +16,12 @@ import (
 var mermaidCodeBlockPattern = regexp.MustCompile(`(?s)` + "`" + `{3}mermaid\s*\n(.*?)\n` + "`" + `{3}`)
 
 // MermaidRule convierte bloques de código Mermaid de formato markdown (```mermaid) al formato SlideLang (<<mermaid>>)
-type MermaidRule struct{}
+//
+// Un bloque que empieza o sigue en una fórmula en bloque se queda como se
+// escribió (#571): en un $$, un "```mermaid" es de la fórmula.
+type MermaidRule struct {
+	base.MathSource
+}
 
 // NewMermaidRule crea una nueva instancia de la regla
 func NewMermaidRule() *MermaidRule {
@@ -28,6 +34,9 @@ func (r *MermaidRule) Apply(content string) (string, error) {
 	matches := mermaidCodeBlockPattern.FindAllStringSubmatch(content, -1)
 	if len(matches) == 0 {
 		return content, nil
+	}
+	if spans := r.blocksInFormulas(content); spans != nil {
+		return r.applyOutsideFormulas(content, spans), nil
 	}
 
 	result := content
@@ -54,6 +63,56 @@ func (r *MermaidRule) Apply(content string) (string, error) {
 	}
 
 	return result, nil
+}
+
+// blocksInFormulas da, para cada bloque ```mermaid de content, si alguna de
+// sus líneas es de una fórmula, o nil si ninguno lo es.
+func (r *MermaidRule) blocksInFormulas(content string) []bool {
+	lines := strings.Split(content, "\n")
+	math := r.FormulaMarks(lines)
+	if !base.AnyMarked(math) {
+		return nil
+	}
+	starts := make([]int, len(lines)) // el byte donde empieza cada línea
+	for i, off := 1, 0; i < len(lines); i++ {
+		off += len(lines[i-1]) + 1
+		starts[i] = off
+	}
+	lineAt := func(off int) int {
+		return sort.Search(len(starts), func(i int) bool { return starts[i] > off }) - 1
+	}
+	var out []bool
+	inFormula := false
+	for _, m := range mermaidCodeBlockPattern.FindAllStringIndex(content, -1) {
+		marked := base.FirstMarked(math, lineAt(m[0]), lineAt(m[1]-1)+1) >= 0
+		inFormula = inFormula || marked
+		out = append(out, marked)
+	}
+	if !inFormula {
+		return nil
+	}
+	return out
+}
+
+// applyOutsideFormulas es Apply cuando algún bloque es de una fórmula: los
+// demás se convierten igual, en su lugar.
+func (r *MermaidRule) applyOutsideFormulas(content string, inFormula []bool) string {
+	var b strings.Builder
+	last := 0
+	for k, m := range mermaidCodeBlockPattern.FindAllStringSubmatchIndex(content, -1) {
+		if inFormula[k] {
+			continue
+		}
+		slideLangBlock := "<<mermaid>>"
+		if cleanContent := r.cleanMermaidContent(content[m[2]:m[3]]); strings.TrimSpace(cleanContent) != "" {
+			slideLangBlock += "\n" + cleanContent
+		}
+		b.WriteString(content[last:m[0]])
+		b.WriteString(slideLangBlock)
+		last = m[1]
+	}
+	b.WriteString(content[last:])
+	return b.String()
 }
 
 // cleanMermaidContent limpia y formatea correctamente el contenido mermaid
