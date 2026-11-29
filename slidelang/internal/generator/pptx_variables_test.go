@@ -388,7 +388,7 @@ Texto {{v}} fin {{esc}} {{ctl}}
 	got := joined(multi)
 	for _, want := range []string{
 		"Lámina uno - dos ## tres",
-		"### Sub uno - dos ## tres",
+		"Sub uno - dos ## tres",
 		"Texto uno\n- dos\n## tres fin <b>&\"'</b> &amp; a",
 		"item uno\n- dos\n## tres",
 		"a uno\n- dos\n## tres",

@@ -364,7 +364,7 @@ func pptxAddHeaderLineInline(s *pptx.Slide, text string, y int, size float64) {
 		return
 	}
 	tb := s.AddTextBox(pptxMarginEMU, y, pptxContentWidthEMU, pptxLineHeightEMU)
-	pptxApplyInlineBase(tb.AddParagraph(), text, false, size)
+	pptxApplyInlineBase(tb.AddParagraph(), text, pptxInlineSegment{fontSizePt: size})
 }
 
 // pptxAddWatermark dibuja rw como una única marca centrada, rotada,
@@ -446,34 +446,6 @@ var pptxInlineHTMLToMarkdown = []struct {
 // red de seguridad, no la ruta normal.
 var pptxTagRe = regexp.MustCompile(`<[^>]*>`)
 
-// pptxTextContent devuelve el texto que va a la diapositiva por un
-// TextElement.
-//
-// Un encabezado de subsección llega como HTML crudo en Content, así que hay
-// que des-renderizarlo: si se mandara tal cual, la diapositiva mostraría
-// `<h3 id="foo">Foo</h3>` literal. Y no alcanza con borrar las tags:
-// `pptxAddText` resuelve el formato inline con `pptxSplitInline`, que lee
-// MARKDOWN. Borrar `<strong>` dejaría "Important" como un run plano, cuando
-// antes de #194 —con la línea todavía como texto literal `### **Important**`—
-// sí salía en negrita. Por eso se reconstruye el Markdown de origen y no el
-// texto pelado: el PPTX de cualquier deck sale igual que antes.
-//
-// Cubre los seis formatos que un encabezado puede traer: negrita, cursiva,
-// código, tachado, resaltado y enlaces, más el `<span lang>` de
-// accesibilidad, que tiene su propia inversa en core
-// (renderer.LangSpanHTMLToSource) y se aplica primero por la misma razón
-// que en el formatter. Los dos primeros y el lang son los que
-// `pptxSplitInline` convierte en runs; el resto vuelve a su marcador
-// Markdown, que es exactamente lo que la diapositiva mostraba antes.
-//
-// El des-escapado va AL FINAL, y ese orden importa: un encabezado que
-// contenga `&lt;strong&gt;` —una tag que el autor tecleó y que el
-// procesador neutralizó— se convertiría en una tag real si se des-escapara
-// primero, y las inversas de arriba la tomarían por Markdown.
-//
-// core/formatter tiene su propia versión de esto (formatSubsectionHeading),
-// que hoy borra el énfasis en vez de invertirlo. Las dos convergen en el
-// issue #260.
 // pptxImageOpen es la apertura de una imagen inline ![alt](.
 var pptxImageOpen = regexp.MustCompile(`^!\[([^\]]*)\]\(`)
 
@@ -524,19 +496,48 @@ func pptxImageOnlyParagraph(e *ast.TextElement) []*ast.ImageElement {
 	return images
 }
 
-func pptxTextContent(e *ast.TextElement) string {
+// pptxTextContent devuelve el texto que va a la diapositiva por un
+// TextElement, y si es un encabezado de subsección.
+//
+// Un encabezado de subsección llega como HTML crudo en Content, así que hay
+// que des-renderizarlo: si se mandara tal cual, la diapositiva mostraría
+// `<h3 id="foo">Foo</h3>` literal. Y no alcanza con borrar las tags:
+// `pptxAddText` resuelve el formato inline con `pptxSplitInline`, que lee
+// MARKDOWN. Borrar `<strong>` dejaría "Important" como un run plano, cuando
+// el <h3> del HTML lo pone en negrita. Por eso se reconstruye el Markdown de
+// origen y no el texto pelado.
+//
+// El texto va sin los `#` del nivel, que el HTML no escribe (issue #583);
+// pptxAddTextElement le da al encabezado su formato.
+//
+// Cubre los seis formatos que un encabezado puede traer: negrita, cursiva,
+// código, tachado, resaltado y enlaces, más el `<span lang>` de
+// accesibilidad, que tiene su propia inversa en core
+// (renderer.LangSpanHTMLToSource) y se aplica primero por la misma razón
+// que en el formatter. Los dos primeros y el lang son los que
+// `pptxSplitInline` convierte en runs; el resto vuelve a su marcador
+// Markdown, como en un párrafo del PPTX.
+//
+// El des-escapado va AL FINAL, y ese orden importa: un encabezado que
+// contenga `&lt;strong&gt;` —una tag que el autor tecleó y que el
+// procesador neutralizó— se convertiría en una tag real si se des-escapara
+// primero, y las inversas de arriba la tomarían por Markdown.
+//
+// core/formatter tiene su propia versión de esto (formatSubsectionHeading),
+// que hoy borra el énfasis en vez de invertirlo. Las dos convergen en el
+// issue #260.
+func pptxTextContent(e *ast.TextElement) (text string, heading bool) {
 	if !e.IsRawHTML {
-		return e.Content
+		return e.Content, false
 	}
 	m := pptxHeadingRe.FindStringSubmatch(e.Content)
 	if m == nil {
 		// TextElement RawHTML que no es un encabezado. Hoy no existe
 		// ninguno (buildHeadingElement es el único productor), pero si
 		// apareciera, mostrar el texto sin tags es mejor que el markup.
-		return pptxInlineHTMLToText(e.Content)
+		return pptxInlineHTMLToText(e.Content), false
 	}
-	level := int(m[1][0] - '0')
-	return strings.Repeat("#", level) + " " + pptxInlineHTMLToText(m[2])
+	return pptxInlineHTMLToText(m[2]), true
 }
 
 // pptxInlineHTMLToText convierte el HTML inline de un encabezado de vuelta a
@@ -600,7 +601,7 @@ func (g *Generator) pptxAddElement(s *pptx.Slide, elem ast.Element, cursorY int,
 	case *ast.HeadingElement:
 		// GenerateWithOptions ya baja los encabezados tipados; esto cubre a un
 		// caller que llegue con el AST sin bajar.
-		return g.pptxAddText(s, pptxTextContent(renderer.LegacyHeadingElement(e)), cursorY)
+		return g.pptxAddTextElement(s, renderer.LegacyHeadingElement(e), cursorY)
 	case *ast.TextElement:
 		if images := pptxImageOnlyParagraph(e); images != nil {
 			for _, img := range images {
@@ -608,7 +609,7 @@ func (g *Generator) pptxAddElement(s *pptx.Slide, elem ast.Element, cursorY int,
 			}
 			return cursorY
 		}
-		return g.pptxAddText(s, pptxTextContent(e), cursorY)
+		return g.pptxAddTextElement(s, e, cursorY)
 	case *ast.PointsElement:
 		return g.pptxAddPoints(s, e, cursorY)
 	case *ast.TableElement:
@@ -1168,24 +1169,31 @@ func pptxSplitInline(content string) []pptxInlineSegment {
 // pptxSplitInline, y un `*italic*` dentro de un bullet se veía literal en el
 // .pptx generado en vez de en cursiva).
 func pptxApplyInline(para *pptx.Paragraph, content string) {
-	pptxApplyInlineBase(para, content, false, 0)
+	pptxApplyInlineBase(para, content, pptxInlineSegment{})
 }
 
 // pptxApplyInlineBase es pptxApplyInline con un estilo base que se aplica a
-// TODOS los segmentos, no solo a los que el markdown marcó. baseItalic existe
-// para QuoteElement: una cita debe verse en cursiva completa, y no basta con
-// llamar para.Italic() después de pptxApplyInline porque Paragraph.Text()
-// reinicia curRuns en cada llamada — el Italic() final solo alcanzaría al
-// último segmento. El estilo tiene que entrar por segmento, acá. baseSize,
-// si no es 0, es el tamaño de cada segmento que no traiga uno propio (el
-// kicker y el subtítulo de un slide de contenido), por la misma razón.
-func pptxApplyInlineBase(para *pptx.Paragraph, content string, baseItalic bool, baseSize float64) {
-	for _, seg := range pptxSplitInline(content) {
+// TODOS los segmentos, no solo a los que el markdown marcó. Del estilo base
+// se leen bold, italic y fontSizePt. La cursiva existe para QuoteElement:
+// una cita debe verse en cursiva completa, y no basta con llamar
+// para.Italic() después de pptxApplyInline porque Paragraph.Text() reinicia
+// curRuns en cada llamada — el Italic() final solo alcanzaría al último
+// segmento. El estilo tiene que entrar por segmento, acá. La negrita es la
+// de un encabezado `###` y la de una celda de encabezado de tabla, por la
+// misma razón. fontSizePt, si no es 0, es el tamaño de cada segmento que no
+// traiga uno propio (el kicker y el subtítulo de un slide de contenido).
+func pptxApplyInlineBase(para *pptx.Paragraph, content string, base pptxInlineSegment) {
+	pptxApplySegments(para, pptxSplitInline(content), base)
+}
+
+// pptxApplySegments es pptxApplyInlineBase con content ya partido.
+func pptxApplySegments(para *pptx.Paragraph, segments []pptxInlineSegment, base pptxInlineSegment) {
+	for _, seg := range segments {
 		para.Text(seg.text)
-		if seg.bold {
+		if seg.bold || base.bold {
 			para.Bold()
 		}
-		if seg.italic || baseItalic {
+		if seg.italic || base.italic {
 			para.Italic()
 		}
 		if seg.code {
@@ -1199,8 +1207,8 @@ func pptxApplyInlineBase(para *pptx.Paragraph, content string, baseItalic bool, 
 		}
 		if seg.fontSizePt != 0 {
 			para.FontSize(seg.fontSizePt)
-		} else if baseSize != 0 {
-			para.FontSize(baseSize)
+		} else if base.fontSizePt != 0 {
+			para.FontSize(base.fontSizePt)
 		}
 		// seg.lang ya viene validado por a11y.IsValidLangTag en
 		// pptxSplitInline (un tag inválido nunca llega a set near text con
@@ -1216,15 +1224,33 @@ func pptxApplyInlineBase(para *pptx.Paragraph, content string, baseItalic bool, 
 // con el formato inline resuelto por pptxApplyInline, y devuelve el cursorY
 // actualizado.
 func (g *Generator) pptxAddText(s *pptx.Slide, content string, cursorY int) int {
+	return g.pptxAddTextBase(s, content, cursorY, pptxInlineSegment{})
+}
+
+// pptxAddTextBase es pptxAddText con el estilo base de pptxApplyInlineBase.
+func (g *Generator) pptxAddTextBase(s *pptx.Slide, content string, cursorY int, base pptxInlineSegment) int {
 	if strings.TrimSpace(content) == "" {
 		return cursorY
 	}
 
 	height := pptxEstimateLines(content) * pptxLineHeightEMU
 	tb := s.AddTextBox(pptxMarginEMU, cursorY, pptxContentWidthEMU, height)
-	pptxApplyInline(tb.AddParagraph(), content)
+	pptxApplyInlineBase(tb.AddParagraph(), content, base)
 
 	return cursorY + height + pptxParaGapEMU
+}
+
+// pptxAddTextElement agrega un párrafo o un encabezado de subsección
+// (`###` a `######`, que el parser deja como `<hN>` crudo). El encabezado va
+// sin sus `#`, como en el HTML, y en negrita: el HTML lo escribe con
+// font-weight 600 y el PPTX no tiene otro formato de encabezado dentro del
+// cuerpo de la lámina. Lleva el formato inline de la prosa, como el <hN>.
+func (g *Generator) pptxAddTextElement(s *pptx.Slide, e *ast.TextElement, cursorY int) int {
+	text, heading := pptxTextContent(e)
+	if heading {
+		return g.pptxAddTextBase(s, text, cursorY, pptxInlineSegment{bold: true})
+	}
+	return g.pptxAddText(s, text, cursorY)
 }
 
 // pptxAddQuote agrega e como un bloque citado: la prosa en cursiva completa
@@ -1258,7 +1284,7 @@ func (g *Generator) pptxAddQuote(s *pptx.Slide, e *ast.QuoteElement, cursorY int
 		for i := range lines {
 			lines[i] = strings.TrimSpace(lines[i])
 		}
-		pptxApplyInlineBase(tb.AddParagraph(), strings.Join(lines, "\n"), true, 0)
+		pptxApplyInlineBase(tb.AddParagraph(), strings.Join(lines, "\n"), pptxInlineSegment{italic: true})
 	}
 	if attribution != "" {
 		tb.AddParagraph().Text(attribution)
@@ -2174,10 +2200,7 @@ func (g *Generator) pptxAddTableCells(s *pptx.Slide, e *ast.TableElement, cursor
 			if toRow > r || toCol > gridCol {
 				tbl.MergeCells(r, gridCol, toRow, toCol)
 			}
-			tblCell := tbl.Cell(r, gridCol).Text(pptxUnescapeDelimiters(cell.Content))
-			if cell.IsHeader {
-				tblCell.Bold()
-			}
+			pptxAddCellText(tbl.Cell(r, gridCol), cell.Content, cell.IsHeader)
 
 			for rr := r; rr <= toRow; rr++ {
 				for cc := gridCol; cc <= toCol; cc++ {
@@ -2189,6 +2212,41 @@ func (g *Generator) pptxAddTableCells(s *pptx.Slide, e *ast.TableElement, cursor
 	}
 
 	return cursorY + height + pptxParaGapEMU
+}
+
+// pptxAddCellText escribe content en una celda con el formato inline de la
+// prosa del PPTX (pptxApplyInlineBase), como el HTML pasa cada celda por el
+// Markdown inline (ProcessTextWithVariablesAndMarkdown): un `42` sale en
+// código y no con sus backticks, y lo mismo la negrita, la cursiva, los
+// tokens de clase y los spans de idioma (issue #294). Una celda de
+// encabezado va en negrita entera, por segmento: un Bold() al final solo
+// alcanzaría al último.
+//
+// Una celda sin ningún formato sale en un solo run, como antes, aunque
+// pptxSplitInline la parta en tramos (un token desconocido o un span de
+// idioma inválido salen literales, en su propio segmento): así el PPTX de
+// una tabla sin Markdown no cambia. Una celda vacía conserva su run vacío.
+func pptxAddCellText(cell *pptx.TableCell, content string, header bool) {
+	segments := pptxSplitInline(content)
+	plain := true
+	for _, seg := range segments {
+		if seg != (pptxInlineSegment{text: seg.text}) {
+			plain = false
+			break
+		}
+	}
+	if plain {
+		var text strings.Builder
+		for _, seg := range segments {
+			text.WriteString(seg.text)
+		}
+		para := cell.Text(text.String())
+		if header {
+			para.Bold()
+		}
+		return
+	}
+	pptxApplySegments(cell.AddParagraph(), segments, pptxInlineSegment{bold: header})
 }
 
 // pptxAddTable agrega e como una tabla nativa OOXML y devuelve el cursorY
@@ -2216,14 +2274,14 @@ func (g *Generator) pptxAddTable(s *pptx.Slide, e *ast.TableElement, cursorY int
 
 	tbl := s.AddTable(rows, cols, pptxMarginEMU, cursorY, pptxContentWidthEMU, height)
 	for c, header := range e.Headers {
-		tbl.Cell(0, c).Text(pptxUnescapeDelimiters(header)).Bold()
+		pptxAddCellText(tbl.Cell(0, c), header, true)
 	}
 	for r, row := range e.Rows {
 		for c, cell := range row {
 			if c >= cols {
 				break // fila con más columnas que headers: se descartan las de más, mismo criterio defensivo que el resto del pipeline con datos malformados
 			}
-			tbl.Cell(r+1, c).Text(pptxUnescapeDelimiters(cell))
+			pptxAddCellText(tbl.Cell(r+1, c), cell, false)
 		}
 	}
 

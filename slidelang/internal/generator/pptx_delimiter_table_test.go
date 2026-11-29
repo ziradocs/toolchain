@@ -149,10 +149,10 @@ func TestPPTXTextContent_MatchesCoreDelimiterTable(t *testing.T) {
 		if !ok {
 			continue
 		}
-		want = mergeRuns(append([]delimiterRun{{text: "### "}}, want...))
 		el := ast.NewRawHTMLTextElement(diagnostics.NewPosition(1, 1), `<h3 id="x">`+tc.HTML+`</h3>`)
+		text, _ := pptxTextContent(el)
 		var got []delimiterRun
-		for _, seg := range pptxSplitInline(pptxTextContent(el)) {
+		for _, seg := range pptxSplitInline(text) {
 			got = append(got, delimiterRun{text: seg.text, bold: seg.bold, italic: seg.italic, code: seg.code})
 		}
 		got = mergeRuns(got)
