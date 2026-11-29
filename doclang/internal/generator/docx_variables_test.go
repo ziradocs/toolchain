@@ -430,7 +430,8 @@ func TestDOCXVariablesHeadingNewlineInsideTag(t *testing.T) {
 // Un TextElement sin Level con "## x" (como lo deja un --filter) es un
 // encabezado, con sus variables: lo decide la forma de la fuente
 // (docxTextIsHeading). Una línea "## x" de una columna cruda de grid, en
-// cambio, es un párrafo con sus variables, como en el HTML (issue #562).
+// cambio, es un subtítulo de columna (un párrafo en negritas, sin los "#"),
+// con sus variables (issue #562).
 func TestDOCXVariablesLevellessHeadings(t *testing.T) {
 	src := "---\ntitle: T\nvariables:\n  v: ZZ\n---\n\n# Uno\n\n::: grid\n::: column\nCol {{v}}\n## ColH {{v}}\n:::\n::: column\nB\n:::\n:::\n"
 	doc := parseDocLang(t, src)
@@ -441,7 +442,7 @@ func TestDOCXVariablesLevellessHeadings(t *testing.T) {
 		t.Fatal(err)
 	}
 	paras := docxStyledTexts(docxDocumentXML(t, output))
-	for _, want := range []string{"## ColH ZZ", "Heading3: Hecho ZZ", "Col ZZ"} {
+	for _, want := range []string{"ColH ZZ", "Heading3: Hecho ZZ", "Col ZZ"} {
 		if !hasParagraph(paras, want) {
 			t.Errorf("missing %q in %q", want, paras)
 		}

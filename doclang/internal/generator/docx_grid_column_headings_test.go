@@ -14,38 +14,55 @@ import (
 )
 
 // gridColumnHeadingCases son documentos con líneas "## x"/"### x" dentro de
-// columnas de grid (issue #562). text son párrafos que el DOCX tiene que
-// escribir sin estilo de encabezado, como el HTML; heads, los encabezados de
-// Word del cuerpo, en orden; toc, los títulos del TOC estático.
+// columnas de grid (issue #562). subs son los subtítulos de columna que el
+// DOCX tiene que escribir (párrafo en negritas, sin los "#", sin estilo de
+// encabezado, sin marcador y sin nivel de esquema); text, párrafos normales
+// con su texto tal cual; heads, los encabezados de Word del cuerpo, en orden;
+// toc, los títulos del TOC estático.
 var gridColumnHeadingCases = map[string]struct {
-	src              string
-	text, heads, toc []string
+	src                    string
+	subs, text, heads, toc []string
 }{
 	"flex raw column": {
 		src: "# Uno\n\n[a](#notas) [b](#notas-2) [c](#notas-3)\n\n" +
 			"::: grid\n::: column\n### Notas\n\nc1\n:::\n::: column\n### Notas\n\nc2\n:::\n:::\n\n## Notas\n\nfuera\n",
-		text:  []string{"### Notas", "c1", "c2"},
+		subs:  []string{"Notas", "Notas"},
+		text:  []string{"c1", "c2"},
 		heads: []string{"Heading1: Uno", "Heading2: Notas"},
 		toc:   []string{"Uno", "Notas"},
 	},
+	// "### Notas" seguida de "c2" sin línea en blanco es un solo TextElement,
+	// "### Notas c2" (el parser junta las líneas y el HTML escribe
+	// <p>### Notas c2</p>), así que el subtítulo es "Notas c2".
 	"flex typed column": {
 		src: "# Uno\n\n[a](#notas) [b](#notas-2) [c](#notas-3)\n\n" +
-			"::: grid\n::: column typed\n### Notas\n\nc1\n:::\n::: column typed\n### Notas\n\nc2\n:::\n:::\n\n## Notas\n\nfuera\n",
-		text:  []string{"### Notas", "c1", "c2"},
+			"::: grid\n::: column typed\n### Notas\n\nc1\n:::\n::: column typed\n### Notas\nc2\n:::\n:::\n\n## Notas\n\nfuera\n",
+		subs:  []string{"Notas", "Notas c2"},
+		text:  []string{"c1"},
 		heads: []string{"Heading1: Uno", "Heading2: Notas"},
 		toc:   []string{"Uno", "Notas"},
 	},
-	"other levels and raw html": {
+	// <h3> crudo es texto (el HTML lo escapa), igual que una línea indentada
+	// o con cinco "#": ninguna era encabezado en el DOCX antes.
+	"other levels, raw html and literal lines": {
 		src: "# Uno\n\n[a](#dos) [b](#cuatro) [c](#crudo)\n\n" +
-			"::: grid\n::: column\n## Dos\n#### Cuatro\n<h3>Crudo</h3>\n:::\n::: column typed\n## Dos\n\n#### Cuatro\n\n<h3>Crudo</h3>\n:::\n:::\n\n## Dos\n",
-		text:  []string{"## Dos", "#### Cuatro", "<h3>Crudo</h3>"},
+			"::: grid\n::: column\n## Dos\n#### Cuatro\n<h3>Crudo</h3>\n  ### Sangrada\n##### Cinco\n:::\n" +
+			"::: column typed\n## Dos\n\n#### Cuatro\n\n<h3>Crudo</h3>\n:::\n:::\n\n## Dos\n",
+		subs:  []string{"Dos", "Cuatro", "Dos", "Cuatro"},
+		text:  []string{"<h3>Crudo</h3>", "  ### Sangrada", "##### Cinco"},
 		heads: []string{"Heading1: Uno", "Heading2: Dos"},
 		toc:   []string{"Uno", "Dos"},
+	},
+	"inline markdown": {
+		src:   "# Uno\n\n::: grid\n::: column\n### Ver **esto** y `x`\n:::\n::: column typed\n### Ver *aquello*\n:::\n:::\n",
+		subs:  []string{"Ver esto y x", "Ver aquello"},
+		heads: []string{"Heading1: Uno"},
+		toc:   []string{"Uno"},
 	},
 	"grid inside a note": {
 		src: "# Uno\n\n[a](#notas) [b](#notas-2)\n\n" +
 			":::note\n::: grid\n::: column\n### Notas\n:::\n::: column typed\n### Notas\n:::\n:::\n:::\n\n## Notas\n",
-		text:  []string{"### Notas"},
+		subs:  []string{"Notas", "Notas"},
 		heads: []string{"Heading1: Uno", "Heading2: Notas"},
 		toc:   []string{"Uno", "Notas"},
 	},
@@ -62,10 +79,86 @@ var gridColumnHeadingCases = map[string]struct {
 		src: "---\nmode: strict\n---\nSECTION \"Uno\"\n  TEXT\n    [a](#notas) [b](#notas-2)\n\n" +
 			"  <<grid>>\n  <<column>>\n  ### Notas\n  c1\n  <<column typed>>\n    TEXT\n      ### Notas\n  <<end>>\n\n" +
 			"SECTION \"Notas\"\n  level: 2\n",
-		text:  []string{"### Notas", "c1"},
+		subs:  []string{"Notas", "Notas"},
+		text:  []string{"c1"},
 		heads: []string{"Heading1: Uno", "Heading2: Notas"},
 		toc:   []string{"Uno", "Notas"},
 	},
+}
+
+// docxColumnParagraph es lo que las pruebas del issue #562 leen de un w:p.
+type docxColumnParagraph struct {
+	text, style                          string
+	bold, keepNext, bookmark, outlineLvl bool
+}
+
+var (
+	docxColumnParagraphXMLPattern = regexp.MustCompile(`(?s)<w:p[ >].*?</w:p>`)
+	docxColumnRunXMLPattern       = regexp.MustCompile(`(?s)<w:r>.*?</w:r>`)
+)
+
+// docxColumnParagraphs son los párrafos con texto de document.xml; bold es que
+// todas sus runs con texto lleven <w:b>.
+func docxColumnParagraphs(xml string) []docxColumnParagraph {
+	var out []docxColumnParagraph
+	for _, p := range docxColumnParagraphXMLPattern.FindAllString(xml, -1) {
+		texts := docxStyledTexts(p)
+		if len(texts) == 0 {
+			continue
+		}
+		para := docxColumnParagraph{
+			text:       texts[0],
+			keepNext:   strings.Contains(p, "<w:keepNext"),
+			bookmark:   strings.Contains(p, "<w:bookmarkStart"),
+			outlineLvl: strings.Contains(p, "<w:outlineLvl"),
+			bold:       true,
+		}
+		if m := regexp.MustCompile(`<w:pStyle w:val="([^"]+)"`).FindStringSubmatch(p); m != nil {
+			para.style = m[1]
+			para.text = strings.TrimPrefix(para.text, m[1]+": ")
+		}
+		for _, r := range docxColumnRunXMLPattern.FindAllString(p, -1) {
+			if strings.Contains(r, "<w:t") && !strings.Contains(r, "<w:b ") && !strings.Contains(r, "<w:b>") && !strings.Contains(r, "<w:b/>") {
+				para.bold = false
+			}
+		}
+		out = append(out, para)
+	}
+	return out
+}
+
+// checkColumnSubtitles comprueba que cada texto de subs sea, en orden, un
+// subtítulo de columna, que cada uno de text sea un párrafo normal y que
+// ningún párrafo empiece con "## ", "### " o "#### ".
+func checkColumnSubtitles(t *testing.T, label, xml string, subs, text []string) {
+	t.Helper()
+	paras := docxColumnParagraphs(xml)
+	var got []string
+	for _, p := range paras {
+		if p.style == "" && p.bold && p.keepNext {
+			got = append(got, p.text)
+			if p.bookmark || p.outlineLvl {
+				t.Errorf("%s: el subtítulo %q lleva marcador o nivel de esquema", label, p.text)
+			}
+		}
+		if regexp.MustCompile(`^#{2,4} `).MatchString(p.text) {
+			t.Errorf("%s: el párrafo %q conserva los #", label, p.text)
+		}
+	}
+	if strings.Join(got, "|") != strings.Join(subs, "|") {
+		t.Errorf("%s: subtítulos de columna = %q, want %q", label, got, subs)
+	}
+	for _, want := range text {
+		found := false
+		for _, p := range paras {
+			if p.text == want && p.style == "" && !p.bold {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s: falta el párrafo normal %q en %+v", label, want, paras)
+		}
+	}
 }
 
 var (
@@ -77,7 +170,8 @@ var (
 // HTML (no tiene id ni entra a la cuenta de ids únicos) y era un Heading3 con
 // marcador en el DOCX, así que [a](#notas) llevaba a la columna en el Word y
 // al encabezado de afuera en el HTML. Ahora el DOCX escribe esas líneas como
-// párrafos: tiene un marcador por cada id del HTML, en el mismo orden, y cada
+// subtítulos de columna (negritas, sin marcador ni nivel de esquema): tiene
+// un marcador por cada id del HTML, en el mismo orden, y cada
 // vínculo interno llega al mismo encabezado en los dos (o, si el HTML no
 // tiene ese id, no es un vínculo interno en el DOCX). Vale en columnas
 // crudas y tipadas, en flex y strict, con ## y ###, con un grid dentro de un
@@ -136,11 +230,7 @@ func TestDOCXGridColumnHeadingLinesAreText(t *testing.T) {
 						t.Errorf("%s: encabezados del DOCX = %q, want %q", optsName, heads, tc.heads)
 					}
 				}
-				for _, want := range tc.text {
-					if !hasParagraph(paras, want) {
-						t.Errorf("%s: falta el párrafo %q en %q", optsName, want, paras)
-					}
-				}
+				checkColumnSubtitles(t, optsName, xml, tc.subs, tc.text)
 			}
 
 			var toc []string
@@ -154,7 +244,7 @@ func TestDOCXGridColumnHeadingLinesAreText(t *testing.T) {
 	}
 }
 
-// Una línea "### {{v}}" de una columna, ya como párrafo, sustituye su
+// Una línea "### {{v}}" de una columna, ya como subtítulo, sustituye su
 // variable como la prosa de al lado: un valor de dos líneas queda en dos
 // líneas del párrafo, como en el HTML (<br>), no aplanado en una línea como
 // en un encabezado.
@@ -162,17 +252,7 @@ func TestDOCXGridColumnHeadingLineVariables(t *testing.T) {
 	src := "---\ntitle: T\nvariables:\n  v: |\n    uno\n    dos\n---\n\n# Uno\n\n" +
 		"::: grid\n::: column\n### A {{v}}\nx {{v}}\n:::\n::: column typed\n### B {{v}}\n\ny {{v}}\n:::\n:::\n"
 	xml, _ := generateDocxFromSource(t, src, GeneratorOptions{})
-	paras := docxStyledTexts(xml)
-	for _, want := range []string{"### A uno\ndos", "x uno\ndos", "### B uno\ndos", "y uno\ndos"} {
-		if !hasParagraph(paras, want) {
-			t.Errorf("falta el párrafo %q en %q", want, paras)
-		}
-	}
-	for _, p := range paras {
-		if strings.HasPrefix(p, "Heading3") {
-			t.Errorf("línea de columna como encabezado: %q", p)
-		}
-	}
+	checkColumnSubtitles(t, "variables", xml, []string{"A uno\ndos", "B uno\ndos"}, []string{"x uno\ndos", "y uno\ndos"})
 }
 
 // htmlHeadingIDs son los id de los <hN> del HTML de src, en orden.

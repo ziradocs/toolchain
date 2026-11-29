@@ -1176,8 +1176,9 @@ func (g *DOCXGenerator) headingEntriesOf(elem ast.Element) []TOCEntry {
 	case *ast.GridElement:
 		// Solo un encabezado de verdad de una columna tipada entra al TOC
 		// estático: renderGrid escribe cada línea de una columna cruda y
-		// cada texto sin Level de una tipada como párrafo aunque diga
-		// "### x" (issue #562, columnTextIsProse), y el TOC no puede
+		// cada texto sin Level de una tipada como párrafo (un "### x", como
+		// subtítulo de columna sin nivel de esquema: issue #562,
+		// columnTextIsProse, renderColumnLine), y el TOC no puede
 		// listar lo que el cuerpo no escribe como encabezado (issue #88).
 		// Lo que queda es un TextElement con Level o con HTML crudo, como
 		// el que arma un --filter, que renderColumnElement sigue
@@ -4557,14 +4558,15 @@ func (g *DOCXGenerator) renderGrid(doc domain.Document, elem *ast.GridElement) e
 
 		// Renderizar el contenido de la columna con indentación. Una columna
 		// cruda (<<column>>/::: column, parseColumn en core/elements/grid.go)
-		// solo puebla column.Content, y cada línea no vacía es un párrafo.
-		// Una línea "## x" o "### x" (o un <h3> escrito en la fuente) es
-		// texto, como en el HTML, que escribe la columna como prosa, y como
-		// en el AST, donde no es un encabezado ni lleva id (issue #562).
-		// Antes el DOCX la volvía un encabezado de Word con su marcador, y
-		// ese marcador tomaba el id derivado del texto sin pasar por la
-		// cuenta de ids únicos: un vínculo #notas llegaba a la columna en el
-		// Word y al encabezado de afuera en el HTML.
+		// solo puebla column.Content, y cada línea no vacía es un párrafo
+		// (renderColumnLine). Una línea "## x" o "### x" no es un
+		// encabezado: el HTML escribe la columna como prosa y en el AST no
+		// lleva id (issue #562). Sale como subtítulo de columna, en negritas
+		// y sin nivel de esquema ni marcador. Antes el DOCX la volvía un
+		// encabezado de Word con su marcador, y ese marcador tomaba el id
+		// derivado del texto sin pasar por la cuenta de ids únicos: un
+		// vínculo #notas llegaba a la columna en el Word y al encabezado de
+		// afuera en el HTML.
 		originalSpacing := g.style.TextSpaceAfter
 		g.style.TextSpaceAfter = fmt.Sprintf("%dpt", g.parseSize(g.style.TextSpaceAfter)/2)
 
@@ -4575,7 +4577,7 @@ func (g *DOCXGenerator) renderGrid(doc domain.Document, elem *ast.GridElement) e
 			if strings.TrimSpace(line) == "" {
 				continue
 			}
-			if err := g.renderParagraph(doc, prose[i]); err != nil {
+			if err := g.renderColumnLine(doc, line, prose[i]); err != nil {
 				g.style.TextSpaceAfter = originalSpacing
 				return err
 			}
@@ -4589,7 +4591,7 @@ func (g *DOCXGenerator) renderGrid(doc domain.Document, elem *ast.GridElement) e
 		// sección (g.renderElement), para que una tabla/imagen/chart dentro
 		// de una columna salga igual que fuera de ella — algo que una
 		// columna cruda, por ser texto sin parsear, nunca pudo representar.
-		// Un TextElement sin Level es un párrafo aunque diga "### x"
+		// Un TextElement sin Level no es un encabezado aunque diga "### x"
 		// (renderColumnElement).
 		for _, nested := range column.Elements {
 			if err := g.renderColumnElement(doc, nested); err != nil {
@@ -4648,10 +4650,13 @@ func columnTextIsProse(elem ast.Element) (*ast.TextElement, bool) {
 }
 
 // renderColumnElement es renderElement para un elemento de una columna
-// tipada de grid: un texto sin Level es un párrafo aunque diga "### x"
-// (columnTextIsProse), con sus {{variables}} sustituidas como prosa. Fuera
-// de una columna, renderElement sigue escribiendo ese texto como encabezado,
-// que es lo que deja un --filter que arma un "### x" sin Level.
+// tipada de grid: un texto sin Level no es un encabezado aunque diga
+// "### x" (columnTextIsProse), y sale con sus {{variables}} sustituidas como
+// prosa. Si su primera línea es un subtítulo ("### x", ver renderColumnLine),
+// esa línea sale como subtítulo de columna y el resto del texto como
+// párrafo. Fuera de
+// una columna, renderElement sigue escribiendo ese texto como encabezado, que
+// es lo que deja un --filter que arma un "### x" sin Level.
 func (g *DOCXGenerator) renderColumnElement(doc domain.Document, elem ast.Element) error {
 	text, ok := columnTextIsProse(elem)
 	if !ok {
@@ -4660,11 +4665,60 @@ func (g *DOCXGenerator) renderColumnElement(doc domain.Document, elem ast.Elemen
 	prevLine := g.renderLine
 	g.renderLine = text.GetPosition().Line
 	defer func() { g.renderLine = prevLine }()
-	content := text.Content
+	source := text.Content
+	if first, _, _ := strings.Cut(source, "\n"); columnSubtitlePattern.MatchString(first) {
+		lines := docxProseLines(source, g.variables, docxLayoutLines)
+		if err := g.renderColumnLine(doc, first, lines[0]); err != nil {
+			return err
+		}
+		if rest := strings.Join(lines[1:], "\n"); strings.TrimSpace(rest) != "" {
+			return g.renderParagraph(doc, rest)
+		}
+		return nil
+	}
+	content := source
 	if len(g.variables) > 0 && strings.Contains(content, "{{") {
 		content = docxProseVariables(content, g.variables, docxLayoutLines)
 	}
 	return g.renderParagraph(doc, content)
+}
+
+// columnSubtitlePattern es una línea "## x", "### x" o "#### x" de una
+// columna de grid: las mismas formas que el DOCX escribía antes como
+// encabezado de Word (docxLevelessHeadingPatterns, sin las de HTML). El grupo
+// 1 es el texto del subtítulo.
+var columnSubtitlePattern = regexp.MustCompile(`^#{2,4} (.+)`)
+
+// renderColumnLine escribe una línea de una columna de grid. source es la
+// línea de la fuente, que decide qué es, y text la misma línea con sus
+// {{variables}} sustituidas, que es lo que se escribe. Una línea "### x"
+// (columnSubtitlePattern) es un subtítulo de columna: un párrafo con el texto
+// sin los "#", todo en negritas y pegado al párrafo que sigue (keepNext),
+// pero sin estilo de encabezado, sin nivel de esquema y sin marcador (issue
+// #562). Así no entra al campo TOC (que lleva \u y toma los párrafos con
+// nivel de esquema), ni al panel de navegación de Word, ni a la cuenta de
+// ids: en el HTML la línea no es un encabezado ni tiene id, y un vínculo
+// interno tiene que llegar al mismo lugar en los dos. Cualquier otra línea,
+// también un <h3>x</h3> escrito en la fuente (que el HTML escapa), es un
+// párrafo con su texto tal cual.
+func (g *DOCXGenerator) renderColumnLine(doc domain.Document, source, text string) error {
+	m := columnSubtitlePattern.FindStringSubmatchIndex(source)
+	if m == nil || !strings.HasPrefix(text, source[:m[2]]) {
+		return g.renderParagraph(doc, text)
+	}
+	p, err := doc.AddParagraph()
+	if err != nil {
+		return err
+	}
+	if err := p.SetSpacingAfter(g.parseTwips(g.style.TextSpaceAfter)); err != nil {
+		return fmt.Errorf("invalid spacing after: %w", err)
+	}
+	if err := p.SetKeepNext(true); err != nil {
+		return fmt.Errorf("invalid keepNext: %w", err)
+	}
+	return g.walkDocxInlinePatterns(p, text[m[2]:], g.docxInlinePatterns(), func(r domain.Run) error {
+		return r.SetBold(true)
+	})
 }
 
 // renderPlaceholder renderiza un placeholder de texto para elementos que fallaron

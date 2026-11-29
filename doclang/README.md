@@ -111,9 +111,13 @@ and a link to `#anchor` is an internal hyperlink to the bookmark of the heading 
 `anchor` (the id derived from its title, with `-2`, `-3`… when that derived id repeats, or a
 strict `SECTION`'s `id:`). A relative link, or an
 `#anchor` with no such heading, stays link-styled text. A `## `, `### ` or `#### ` line
-inside a grid column (raw or typed) is a paragraph in DOCX, as it is text in HTML; v2.62 and
-earlier wrote it as a Word heading with its own bookmark, so `[x](#notas)` could reach a
-`### Notas` in a column in Word and the `## Notas` outside it in HTML. **Markdown** is partial —
+inside a grid column (raw or typed) is a column subtitle in DOCX: Word shows its text in bold,
+without the `#`, kept with the next paragraph, and it is not a heading (no heading style, no
+outline level, no bookmark), so it is not in the table of contents or Word's navigation pane
+and no `#anchor` link reaches it. HTML and PDF still show the line as written (`### Notas`),
+because there it is text with no id. v2.62 and earlier wrote it as a Word heading with its own
+bookmark, so `[x](#notas)` could reach a `### Notas` in a column in Word and the `## Notas`
+outside it in HTML. **Markdown** is partial —
 it skips PlantUML, maps and code groups, and emits charts as a placeholder fence.
 
 A heading with no Latin letters or digits gets the base id `seccion` (v2.61 gave it `id=""`)

@@ -16,8 +16,9 @@ import (
 // issue #88 and its reversal in issue #562. The static TOC lists exactly the
 // grid-column headings that renderGrid writes as Word headings (Word's live
 // TOC field picks those up on refresh, F9). Since #562 a "### " line of a raw
-// column, or a TextElement without Level in a typed column, is a paragraph,
-// as in the HTML, so it is not a TOC entry either. A real heading in a typed
+// column, or a TextElement without Level in a typed column, is a bold column
+// subtitle with no heading style and no outline level (the HTML has no
+// heading there), so it is not a TOC entry either. A real heading in a typed
 // column (Level > 0, as a --filter can build) still is one.
 func TestDOCXGenerator_CollectHeadings_GridColumnLinesAreNotHeadings(t *testing.T) {
 	logger := newTestLogger()
@@ -38,7 +39,7 @@ func TestDOCXGenerator_CollectHeadings_GridColumnLinesAreNotHeadings(t *testing.
 	for i := range entries {
 		switch entries[i].Title {
 		case "Column Heading", "Typed Line":
-			t.Errorf("collectHeadings() lists the grid-column line %q, which renderGrid writes as a paragraph; entries = %+v", entries[i].Title, entries)
+			t.Errorf("collectHeadings() lists the grid-column line %q, which renderGrid writes as a column subtitle, not a heading; entries = %+v", entries[i].Title, entries)
 		case "Real Heading":
 			found = &entries[i]
 		}
