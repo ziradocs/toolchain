@@ -12,38 +12,43 @@ import (
 	"go.ziradocs.com/core/v2/diagnostics"
 )
 
-// TestDOCXGenerator_CollectHeadings_IncludesGridColumnHeadings covers issue
-// #88: collectHeadings only walked block.Elements looking for
-// *ast.TextElement, never recursing into GridElement.Columns[].Content.
-// Meanwhile renderGrid (issue #56) does render "## "/"### "/"#### "
-// prefixed lines inside a grid column as real Word Heading2/3/4 styled
-// paragraphs via renderText — which Word's live TOC field (o:1-3)
-// autodetects on refresh (F9). That made the static placeholder TOC
-// (built from collectHeadings) diverge from what Word's own TOC field
-// shows. The fix makes collectHeadings walk grid columns the same way.
-func TestDOCXGenerator_CollectHeadings_IncludesGridColumnHeadings(t *testing.T) {
+// TestDOCXGenerator_CollectHeadings_GridColumnLinesAreNotHeadings covers
+// issue #88 and its reversal in issue #562. The static TOC lists exactly the
+// grid-column headings that renderGrid writes as Word headings (Word's live
+// TOC field picks those up on refresh, F9). Since #562 a "### " line of a raw
+// column, or a TextElement without Level in a typed column, is a bold column
+// subtitle with no heading style and no outline level (the HTML has no
+// heading there), so it is not a TOC entry either. A real heading in a typed
+// column (Level > 0, as a --filter can build) still is one.
+func TestDOCXGenerator_CollectHeadings_GridColumnLinesAreNotHeadings(t *testing.T) {
 	logger := newTestLogger()
 	gen := NewDOCXGenerator(logger, "")
 	doc := astWithGrid() // "### Column Heading\nContenido columna A" in column A
+
+	pos := diagnostics.NewPosition(3, 1)
+	heading := ast.NewRawHTMLTextElement(pos, `<h3 id="real">Real Heading</h3>`)
+	heading.Level = 3
+	typed := ast.NewColumnElement(pos, "")
+	typed.Elements = []ast.Element{ast.NewTextElement(pos, "## Typed Line"), heading}
+	grid := doc.ContentBlocks[0].Elements[len(doc.ContentBlocks[0].Elements)-1].(*ast.GridElement)
+	grid.Columns = append(grid.Columns, *typed)
 
 	entries := gen.collectHeadings(doc, false)
 
 	var found *TOCEntry
 	for i := range entries {
-		if entries[i].Title == "Column Heading" {
+		switch entries[i].Title {
+		case "Column Heading", "Typed Line":
+			t.Errorf("collectHeadings() lists the grid-column line %q, which renderGrid writes as a column subtitle, not a heading; entries = %+v", entries[i].Title, entries)
+		case "Real Heading":
 			found = &entries[i]
-			break
 		}
 	}
-
 	if found == nil {
-		t.Fatalf("collectHeadings() did not find heading %q from inside a grid column; entries = %+v", "Column Heading", entries)
+		t.Fatalf("collectHeadings() did not find the real heading %q of a typed column; entries = %+v", "Real Heading", entries)
 	}
-	if found.Level != 3 {
-		t.Errorf("collectHeadings() grid column heading level = %d, want %d (### is H3)", found.Level, 3)
-	}
-	if found.BookmarkID == "" {
-		t.Errorf("collectHeadings() grid column heading has empty BookmarkID")
+	if found.Level != 3 || found.BookmarkID == "" {
+		t.Errorf("collectHeadings() typed-column heading = %+v, want level 3 with a BookmarkID", *found)
 	}
 }
 
