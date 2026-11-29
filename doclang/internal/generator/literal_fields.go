@@ -5,8 +5,6 @@ package generator
 
 import (
 	"strings"
-
-	"go.ziradocs.com/core/v2/renderer"
 )
 
 // fieldVariables sustituye `{{nombre}}` en un campo de texto de una línea
@@ -21,15 +19,15 @@ import (
 // spans.
 func fieldVariables(text string, variables map[string]interface{}) string {
 	if !strings.Contains(text, "{{") || !strings.Contains(text, "`") {
-		return renderer.ProcessVariables(text, variables)
+		return docxSubstitute(text, variables)
 	}
 	var b strings.Builder
 	last := 0
 	for _, sp := range markdownCodeSpans(text) {
-		b.WriteString(renderer.ProcessVariables(text[last:sp[0]], variables))
+		b.WriteString(docxSubstitute(text[last:sp[0]], variables))
 		b.WriteString(text[sp[0]:sp[1]])
 		last = sp[1]
 	}
-	b.WriteString(renderer.ProcessVariables(text[last:], variables))
+	b.WriteString(docxSubstitute(text[last:], variables))
 	return b.String()
 }

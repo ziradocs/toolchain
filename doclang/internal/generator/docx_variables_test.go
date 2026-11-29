@@ -5,8 +5,10 @@ package generator
 
 import (
 	"fmt"
+	"html"
 	"math/rand"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -184,5 +186,166 @@ func TestDOCXVariablesLeaveHeadingsWithoutThemAlone(t *testing.T) {
 	filtered.Level = 3
 	if got := g.textWithVariables(filtered).Content; got != `<h3 id="y">De T y <code>{{title}}</code> &lt;T&gt;</h3>` {
 		t.Errorf("filtered heading = %q", got)
+	}
+}
+
+// docxStyledTexts es el texto de cada párrafo de document.xml, con "\n" por
+// cada w:br, y su estilo.
+func docxStyledTexts(xml string) []string {
+	var out []string
+	for _, p := range regexp.MustCompile(`(?s)<w:p[ >].*?</w:p>`).FindAllString(xml, -1) {
+		var b strings.Builder
+		for _, m := range regexp.MustCompile(`<w:t[^>]*>([^<]*)</w:t>|<w:br>`).FindAllStringSubmatch(p, -1) {
+			if m[0] == "<w:br>" {
+				b.WriteString("\n")
+			} else {
+				b.WriteString(html.UnescapeString(m[1]))
+			}
+		}
+		style := ""
+		if m := regexp.MustCompile(`<w:pStyle w:val="([^"]+)"`).FindStringSubmatch(p); m != nil {
+			style = m[1] + ": "
+		}
+		if strings.TrimSpace(b.String()) != "" {
+			out = append(out, style+b.String())
+		}
+	}
+	return out
+}
+
+func hasParagraph(paras []string, want string) bool {
+	for _, p := range paras {
+		if p == want {
+			return true
+		}
+	}
+	return false
+}
+
+// Un valor de bloque de YAML (`|` o `>`) trae un salto de línea, también al
+// final. En un encabezado de nivel 2 a 6 el HTML lo escribe como <br>; el
+// DOCX lo escribe como un salto de línea de Word, y en el TOC estático, donde
+// cada entrada es una línea, como un espacio. Antes del arreglo de la
+// revisión el encabezado salía con su HTML crudo (`<h2 id=…>Sub Calle 1
+// fin</h2>`), en el cuerpo y en el TOC, también con typed-headings-v1.
+func TestDOCXVariablesBlockScalarInHeadings(t *testing.T) {
+	const fm = "---\ntitle: T\nvariables:\n  v: |\n    Calle 1\n  w: >\n    Plegado\n  a: ZZ\n"
+	const body = "---\n\n# Uno\n\n## Sub {{v}} fin\n\n### Otro {{w}}\n\nVer [s](#sub-v-fin).\n"
+	for name, src := range map[string]string{
+		"legacy": fm + body,
+		"typed":  fm + "ast_capabilities: [typed-headings-v1]\n" + body,
+	} {
+		t.Run(name, func(t *testing.T) {
+			xml, _ := generateDocxFromSource(t, src, GeneratorOptions{TOC: true})
+			paras := docxStyledTexts(xml)
+			if strings.Contains(strings.Join(paras, "|"), "<h") {
+				t.Fatalf("raw heading HTML in the DOCX: %q", paras)
+			}
+			for _, want := range []string{"Heading2: Sub Calle 1\n fin", "Heading3: Otro Plegado\n"} {
+				if !hasParagraph(paras, want) {
+					t.Errorf("missing %q in %q", want, paras)
+				}
+			}
+			if toc := paras[2]; !strings.Contains(toc, "Sub Calle 1  fin") || !strings.Contains(toc, "Otro Plegado ") {
+				t.Errorf("TOC entries = %q", toc)
+			}
+			if links := docxLinks(xml); len(links) != 1 {
+				t.Errorf("the link to the heading is gone: %v", links)
+			}
+		})
+	}
+}
+
+// Un valor con saltos de línea no parte la prosa de una cita, un callout,
+// un item ni una columna de grid: queda en su párrafo con un salto de línea
+// de Word, como el <br> del HTML, y un "- dos" o un "# tres" del valor no
+// abre una lista ni un encabezado. Un valor "- x" al principio de una línea
+// de una cita sí abre una lista, como en el HTML, que parte la prosa sobre el
+// texto ya sustituido.
+func TestDOCXVariablesValueDoesNotSplitProse(t *testing.T) {
+	src := "---\ntitle: T\nvariables:\n  v: \"uno\\n- dos\\n# tres\"\n  w: >\n    Plegado\n  b: \"- lista\"\n---\n\n# Uno\n\n" +
+		"> Cita {{v}}\n> sigue\n\n::: info X\nCuerpo {{w}} sigue\n:::\n\n- item {{v}}\n- otro\n\n" +
+		"::: grid\n::: column\nCol {{v}}\n:::\n::: column\nB\n:::\n:::\n\n> {{b}}\n"
+	xml, _ := generateDocxFromSource(t, src, GeneratorOptions{})
+	paras := docxStyledTexts(xml)
+	for _, want := range []string{
+		"Cita uno\n- dos\n# tres\nsigue",
+		"Cuerpo Plegado\n sigue",
+		"item uno\n- dos\n# tres",
+		"Col uno\n- dos\n# tres",
+		"lista",
+	} {
+		if !hasParagraph(paras, want) {
+			t.Errorf("missing paragraph %q in %q", want, paras)
+		}
+	}
+	for _, p := range paras {
+		if strings.HasPrefix(p, "Heading") && !strings.HasPrefix(p, "Heading1: Uno") {
+			t.Errorf("a value opened a heading: %q", p)
+		}
+	}
+}
+
+// Un valor "## x" en un párrafo no lo vuelve encabezado: qué es un
+// encabezado lo dice la fuente, como en el HTML (que escribe `<p>## x</p>`).
+func TestDOCXVariablesValueDoesNotMakeAHeading(t *testing.T) {
+	xml, _ := generateDocxFromSource(t, "---\ntitle: T\nvariables:\n  a: \"## Hache\"\n---\n\n# Uno\n\n{{a}}\n", GeneratorOptions{TOC: true})
+	paras := docxStyledTexts(xml)
+	if !hasParagraph(paras, "## Hache") || strings.Count(xml, "Heading2") != 0 {
+		t.Errorf("paragraphs = %q", paras)
+	}
+}
+
+// El título elevado compara el título del front matter y el primer
+// encabezado con sus {{variables}} sustituidas de los dos lados: `# {{title}}`
+// con title: Informe y `# Informe {{author}}` con title: "Informe {{author}}"
+// salen una sola vez, como Heading1 en el lugar del título.
+func TestDOCXVariablesHoistedTitle(t *testing.T) {
+	for name, c := range map[string]struct{ src, heading string }{
+		"variable in the heading":    {"---\ntitle: Informe\n---\n\n# {{title}}\n\nTexto.\n", "Heading1: Informe"},
+		"variable in both":           {"---\ntitle: \"Informe {{author}}\"\nauthor: Ana\n---\n\n# Informe {{author}}\n\nTexto.\n", "Heading1: Informe Ana"},
+		"variable only in the title": {"---\ntitle: \"Informe {{author}}\"\nauthor: Ana\n---\n\n# Informe Ana\n\nTexto.\n", "Heading1: Informe Ana"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			xml, _ := generateDocxFromSource(t, c.src, GeneratorOptions{})
+			paras := docxStyledTexts(xml)
+			if len(paras) < 1 || paras[0] != c.heading || strings.Count(xml, "Heading1") != 1 {
+				t.Errorf("paragraphs = %q, want %q first and only once", paras, c.heading)
+			}
+		})
+	}
+}
+
+// Oráculo de docxHTMLVariables (un encabezado que llega sin fuente, por un
+// --filter): el resultado es, byte a byte, el de core con código literal
+// (HeadingContentHTML, que usa ProcessVariablesEscapeValues), en HTML armado
+// al azar con semilla fija con runas que cambian de largo al pasar a
+// minúsculas (Ⱥ, İ, K), etiquetas <code> en mayúsculas y con atributos, y un
+// "<code>" dentro de un atributo. Antes de la revisión, las posiciones se
+// calculaban sobre el texto en minúsculas y con Ⱥ el DOCX entraba en pánico.
+func TestDocxHTMLVariablesMatchesCore(t *testing.T) {
+	vars := map[string]interface{}{"v": "A & <b>", "w": 42}
+	pieces := []string{"Ⱥ", "İ", "K", "ß", "x", " ", "{{v}}", "{{w}}", "{{nope}}", "<code>", "</code>", "<CODE class=\"k\">", "</CODE>",
+		"<a href=\"#a\" title=\"<code>{{v}}\">", "</a>", "<strong>", "</strong>", "&amp;", "<codex>", "<span lang=\"es\">", "</span>"}
+	ctx := renderer.NewDefaultRenderContext()
+	ctx.LiteralCode = true
+	rng := rand.New(rand.NewSource(395))
+	check := func(inner string) {
+		content := `<h2 id="sub">` + inner + `</h2>`
+		el := ast.NewRawHTMLTextElement(diagnostics.NewPosition(1, 1), content)
+		el.Level = 2
+		want := renderer.RenderElementToHTML(el, vars, ctx)
+		if got := docxHTMLVariables(content, vars); got != want {
+			t.Fatalf("%q:\nDOCX %q\ncore %q", content, got, want)
+		}
+	}
+	check(strings.Repeat("Ⱥ", 30) + " <code>c</code>{{v}}")
+	check("Ⱥ <code>K{{v}}</code> {{v}}")
+	for n := 0; n < 3000; n++ {
+		var b strings.Builder
+		for k := rng.Intn(12) + 1; k > 0; k-- {
+			b.WriteString(pieces[rng.Intn(len(pieces))])
+		}
+		check(b.String())
 	}
 }
