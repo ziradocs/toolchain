@@ -17,6 +17,7 @@ import (
 	"go.ziradocs.com/core/v2/parser"
 	"go.ziradocs.com/core/v2/renderer"
 	"go.ziradocs.com/core/v2/util"
+	"go.ziradocs.com/core/v2/xref"
 )
 
 // documentAnchors devuelve, en orden de documento, el id de cada sección y
@@ -44,9 +45,16 @@ func parseForFormat(t *testing.T, src string) *ast.AST {
 	return doc
 }
 
+// headingAnchorsOf parsea src y lo numera (xref.Transform), como hace
+// doclang antes de dibujar: el id de cada sección cuenta solo las etiquetas
+// numeradas (issue #554).
 func headingAnchorsOf(t *testing.T, src string) []string {
 	t.Helper()
-	return documentAnchors(parseForFormat(t, src))
+	doc, err := xref.Transform(parseForFormat(t, src))
+	if err != nil {
+		t.Fatalf("xref: %v\n%s", err, src)
+	}
+	return documentAnchors(doc)
 }
 
 var strictIDLine = regexp.MustCompile(`(?m)^\s*id: (\S+)$`)
@@ -266,8 +274,9 @@ func TestFormatDocumentStrictRefusesFlexBlockHeading(t *testing.T) {
 }
 
 // Ida y vuelta por fmt de documentos flex generados: preámbulo, secciones y
-// encabezados de nivel 2-3, bloques ::: con un ### adentro y textos que
-// chocan entre sí y con sus sufijos. fmt no debe fallar, no debe cambiar
+// encabezados de nivel 2-3, bloques ::: con un ### adentro, textos que
+// chocan entre sí y con sus sufijos, y ecuaciones etiquetadas cuyo id a veces
+// choca con un encabezado (issue #554). fmt no debe fallar, no debe cambiar
 // ningún id y una segunda vuelta no debe cambiar nada.
 func TestFormatDocumentRoundTripGenerated(t *testing.T) {
 	texts := []string{"A", "A 2", "A-2", "Notas", "Notas 2", "x", "概要"}
@@ -277,7 +286,9 @@ func TestFormatDocumentRoundTripGenerated(t *testing.T) {
 		return int(seed>>16) % n
 	}
 	failures := 0
+	labels := docLabels{seed: 554}
 	for round := 0; round < 1500; round++ {
+		labels.reset()
 		var b strings.Builder
 		typed := next(4) == 0
 		if typed {
@@ -303,6 +314,7 @@ func TestFormatDocumentRoundTripGenerated(t *testing.T) {
 			default:
 				b.WriteString("Texto.\n\n")
 			}
+			labels.maybe(&b, "")
 		}
 		src := b.String()
 		ok := t.Run(fmt.Sprintf("doc %d", round), func(t *testing.T) {
@@ -321,7 +333,8 @@ func TestFormatDocumentRoundTripGenerated(t *testing.T) {
 }
 
 // Lo mismo en strict: secciones, encabezados con y sin `id:` del autor
-// (repetidos, derivables y no) y bloques ::: cuyo cuerpo trae un `###`.
+// (repetidos, derivables y no, también iguales a una etiqueta), bloques :::
+// cuyo cuerpo trae un `###` y ecuaciones etiquetadas.
 func TestFormatDocumentStrictRoundTripGenerated(t *testing.T) {
 	texts := []string{"A", "A 2", "Notas", "Notas 2", "x", "概要"}
 	ids := []string{"a", "a-2", "notas", "notas-2", "otro"}
@@ -331,7 +344,9 @@ func TestFormatDocumentStrictRoundTripGenerated(t *testing.T) {
 		return int(seed>>16) % n
 	}
 	failures := 0
+	labels := docLabels{seed: 554}
 	for round := 0; round < 500; round++ {
+		labels.reset()
 		var b strings.Builder
 		b.WriteString("---\nmode: strict\n")
 		if next(4) == 0 {
@@ -351,6 +366,7 @@ func TestFormatDocumentStrictRoundTripGenerated(t *testing.T) {
 					fmt.Fprintf(&b, "  id: %s\n", ids[next(len(ids))])
 				}
 			}
+			labels.maybe(&b, "  ")
 			if next(3) == 0 {
 				fmt.Fprintf(&b, "\n  :::note\n  ### %s\n\n  cuerpo\n  :::\n", texts[next(len(texts))])
 			}
@@ -366,5 +382,173 @@ func TestFormatDocumentStrictRoundTripGenerated(t *testing.T) {
 				t.Fatalf("demasiadas fallas")
 			}
 		}
+	}
+}
+
+// Issue #554: un encabezado cuyo id chocaría con el de una etiqueta de
+// referencia cruzada toma el sufijo al parsear (eq-euler-2), y el formatter
+// repite esa cuenta: flex no lo rechaza por no poder declararlo, strict no
+// escribe un `id:` que el autor no escribió, el documento reparseado tiene
+// los mismos ids y una segunda vuelta no cambia nada. Un `id:` del autor
+// igual a una etiqueta se conserva.
+func TestFormatDocumentXrefLabelCollisionsRoundTrip(t *testing.T) {
+	math := func(label string) string {
+		return "<<math>>\nx = 1\nlabel: \"" + label + "\"\n<<end>>\n\n"
+	}
+	flex := "# Introducción\n\nVer \\ref{eq:euler}.\n\n## Eq Euler\n\n" + math("eq:euler") +
+		"# Notas\n\n" + math("notas") + "## Notas\n\ny\n\n:::note\n### Eq Euler\n\ncuerpo\n:::\n"
+	wantFlex := []string{"introduccion", "eq-euler-2", "notas-2", "notas-3", "eq-euler-3"}
+	if got := headingAnchorsOf(t, flex); !reflect.DeepEqual(got, wantFlex) {
+		t.Fatalf("ids del original = %v, want %v", got, wantFlex)
+	}
+	formatTwice(t, flex, formatter.FormatDocument)
+
+	noBlock := strings.Split(flex, ":::note")[0]
+	out := formatTwice(t, noBlock, formatter.FormatDocumentStrict)
+	if ids := declaredIDs(out); len(ids) > 0 {
+		t.Errorf("strict escribió id: derivables %v:\n%s", ids, out)
+	}
+
+	const strict = "---\nmode: strict\n---\n\nSECTION \"Doc\"\n\n  <<math>>\n    x = 1\n    label: \"notas\"\n  <<end>>\n\n" +
+		"SECTION \"Otra\"\n  level: 2\n  id: notas\n\nSECTION \"Notas\"\n  level: 2\n\nSECTION \"Eq X\"\n  level: 3\n\n" +
+		"  IMAGE \"a.png\" \"alt\"\n    label: \"eq:x\"\n"
+	if got, want := headingAnchorsOf(t, strict), []string{"doc", "notas", "notas-2", "eq-x-2"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("ids del strict = %v, want %v", got, want)
+	}
+	out = formatTwice(t, strict, formatter.FormatDocumentStrict)
+	if got := declaredIDs(out); !reflect.DeepEqual(got, []string{"notas"}) {
+		t.Errorf("id: escritos = %v, want [notas]\n%s", got, out)
+	}
+}
+
+// Un AST llegado por JSON trae el encabezado con el id de la etiqueta (uno
+// de antes de #554). fmt no lo declara: como con el id repetido de un AST de
+// antes de #267, el reparseo le da su sufijo.
+func TestFormatDocumentDecodedPre554AST(t *testing.T) {
+	old := parseForFormat(t, "# Doc\n\n## Eq Euler\n\n<<math>>\nx = 1\nlabel: \"eq:euler\"\n<<end>>\n")
+	h := old.ContentBlocks[0].Elements[0].(*ast.TextElement)
+	h.Content = strings.Replace(h.Content, `id="`+h.HeadingAnchor+`"`, `id="eq-euler"`, 1)
+	raw, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := ast.DecodeAST(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, format := range map[string]func(*ast.AST) (string, error){
+		"strict": formatter.FormatDocumentStrict,
+		"flex":   formatter.FormatDocument,
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := format(decoded)
+			if err != nil {
+				t.Fatalf("formatear: %v", err)
+			}
+			if ids := declaredIDs(out); len(ids) > 0 {
+				t.Errorf("id: escritos = %v\n%s", ids, out)
+			}
+			if got, want := headingAnchorsOf(t, out), []string{"doc", "eq-euler-2"}; !reflect.DeepEqual(got, want) {
+				t.Errorf("ids tras formatear = %v, want %v\n%s", got, want, out)
+			}
+		})
+	}
+}
+
+// docLabels agrega a un documento generado, a veces, una ecuación con una
+// etiqueta de referencia cruzada que el documento no usó todavía, cuyo id
+// choca o no con un encabezado (issue #554). Sale de su propia secuencia, así
+// que los encabezados de cada documento generado son los de antes de #554.
+type docLabels struct {
+	seed uint32
+	used map[string]bool
+}
+
+var docLabelNames = []string{"a", "a-2", "notas", "notas-2", "otro", "eq:x", "seccion"}
+
+func (l *docLabels) next(n int) int {
+	l.seed = l.seed*1664525 + 1013904223
+	return int(l.seed>>16) % n
+}
+
+// reset empieza un documento nuevo.
+func (l *docLabels) reset() { l.used = map[string]bool{} }
+
+// maybe escribe en b, con sangría indent (strict) o sin ella (flex), una
+// ecuación etiquetada una de cada tres veces.
+func (l *docLabels) maybe(b *strings.Builder, indent string) {
+	if l.next(3) != 0 {
+		return
+	}
+	name := docLabelNames[l.next(len(docLabelNames))]
+	if l.used[name] {
+		return
+	}
+	l.used[name] = true
+	fmt.Fprintf(b, "\n%[1]s<<math>>\n%[1]sx = 1\n%[1]slabel: %[2]q\n%[1]s<<end>>\n\n", indent, name)
+}
+
+// Un `id:` del autor que la cuenta deriva solo porque una etiqueta ocupa un
+// lugar anterior de su familia se conserva: con una etiqueta eq-euler, el
+// `id: eq-euler-2` de `Eq Euler` es el que la cuenta le daría, pero sin la
+// etiqueta no lo sería, y antes de #554 fmt lo escribía. Un `id:` que se
+// deriva sin pasar por una etiqueta se sigue omitiendo.
+func TestFormatDocumentStrictKeepsAuthorIDDerivedPastLabel(t *testing.T) {
+	const fm = "---\nmode: strict\n---\n\n"
+	const math = "  <<math>>\n    x = 1\n    label: \"eq:euler\"\n  <<end>>\n\n"
+	for _, tc := range []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{"después de la etiqueta",
+			fm + "SECTION \"Doc\"\n\n" + math + "SECTION \"Eq Euler\"\n  level: 2\n  id: eq-euler-2\n",
+			[]string{"eq-euler-2"}},
+		{"con una etiqueta con sufijo",
+			fm + "SECTION \"Doc\"\n\n  <<math>>\n    x = 1\n    label: \"notas-2\"\n  <<end>>\n\n" +
+				"SECTION \"Notas\"\n  level: 2\n\nSECTION \"Notas\"\n  level: 2\n  id: notas-3\n",
+			[]string{"notas-3"}},
+		{"derivable sin la etiqueta",
+			fm + "SECTION \"Doc\"\n\n" + math + "SECTION \"Notas\"\n  level: 2\n\nSECTION \"Notas\"\n  level: 2\n  id: notas-2\n",
+			nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := formatTwice(t, tc.src, formatter.FormatDocumentStrict)
+			if got := declaredIDs(out); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("id: escritos = %v, want %v\n%s", got, tc.want, out)
+			}
+		})
+	}
+}
+
+// Límite conocido (revisión de #554): por JSON no llega la marca de un `id:`
+// del autor (HeadingAnchorDeclared es `json:"-"`), así que un `id:` igual al
+// id de una etiqueta no se distingue del id repetido de un AST de antes de
+// #554. fmt no lo escribe y el reparseo le da sufijo, aunque el AST sea de
+// después de este cambio. Formateando la fuente, el `id:` se conserva.
+func TestFormatDocumentStrictDecodedAuthorIDEqualToLabel(t *testing.T) {
+	const src = "---\nmode: strict\n---\n\nSECTION \"Doc\"\n\n  TABLE\n    headers: [\"A\"]\n    rows: [\n      [\"1\"]\n    ]\n    label: notas\n\n" +
+		"SECTION \"Notas\"\n  level: 2\n  id: notas\n"
+	direct := formatTwice(t, src, formatter.FormatDocumentStrict)
+	if got := declaredIDs(direct); !reflect.DeepEqual(got, []string{"notas"}) {
+		t.Fatalf("id: escritos desde la fuente = %v, want [notas]", got)
+	}
+	raw, err := json.Marshal(parseForFormat(t, src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := ast.DecodeAST(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := formatter.FormatDocumentStrict(decoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := declaredIDs(out); len(got) > 0 {
+		t.Errorf("id: escritos por JSON = %v, want ninguno (el límite cambió: actualiza la spec)", got)
+	}
+	if got, want := headingAnchorsOf(t, out), []string{"doc", "notas-2"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("ids tras formatear por JSON = %v, want %v", got, want)
 	}
 }

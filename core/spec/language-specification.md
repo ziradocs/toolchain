@@ -757,30 +757,116 @@ the same positional rule the flex dialect uses. Levels 2-6 are **not** blocks: t
 document renderer, the TOC generator and the transform stages (`xref`, numbering) consume
 either dialect without a single per-dialect branch.
 
-**Heading anchors are unique in a document** (both dialects). Every heading DocLang draws
-counts, in document order: each section title (level 1) and each level 2-6 heading, including
-headings inside a `:::` block. The first heading with a given base anchor
-keeps it; later ones take `-2`, `-3`, … (`# Setup` then `## Setup` give `setup` and
-`setup-2`). A suffix is checked against every anchor already used, base anchors included, so
-`Notas`, `Notas`, `Notas 2` give `notas`, `notas-2`, `notas-2-2`. A heading whose text leaves
-no anchor characters (another script, only emoji) gets the base anchor `seccion`. An `id:`
-declared in strict mode is never renamed and is reserved before any derived anchor is
-assigned, so no derived heading, before or after it, takes it; two equal `id:` values are left
-as written. Level 2-6 anchors live in the AST (`<hN id>` / `anchor`); a section title has no
-id field, and every output (HTML body, TOC, sidebar, PDF, DOCX bookmarks and links, Markdown)
-computes it the same way, reserving the level 2-6 anchors first. A section's base anchor
-comes from its title with `{{variables}}` substituted, as it always did in the HTML; a level
-2-6 heading's base anchor comes from its text as written. The same counting, with the
-`heading-` prefix, numbers SlideLang heading anchors.
+**Anchors of a document** (both dialects). This is the complete rule for the `id` of every
+heading and labeled object DocLang draws.
+
+- *Heading anchor.* An anchor is derived from the heading's text, trimmed of surrounding
+  whitespace, by replacing each U+0020 space with `-`, lowercasing, removing `.` `,` `:` `;`
+  `!` `?` `(` `)` `[` `]` `{` `}` `/` `\` `'` `"` and the backtick, transliterating (NFD with
+  the combining marks dropped, then `ß`→`ss`, `æ`→`ae`, `œ`→`oe`, `ø`→`o`, `đ`→`d`, `ł`→`l`,
+  `þ`→`th`, `ð`→`d`, applied after lowercasing, so `Æ` gives `ae`) and keeping only
+  `[a-z0-9_-]`. Any other whitespace is not a space: a no-break space or a tab is removed
+  (`## Eq<NBSP>Euler` gives `eqeuler`). Closing `#` characters are part of the text
+  (`## Notas ##` gives `notas-`). Hyphens are neither collapsed nor trimmed: `## A - B` gives
+  `a---b` and `## -x-` gives `-x-`. If nothing is left (another script, only emoji), the base
+  anchor is `seccion`.
+- *Label anchor.* The anchor of a `label:` (on an image, a table or an equation, the only
+  elements the cross-reference pass numbers) trims spaces, lowercases, replaces each run of
+  characters outside `[a-z0-9-]` with `-`, collapses repeated `-` and trims `-` at both ends.
+  It does not transliterate and turns `_` into `-`: `label: "Ecuación_1"` gives `ecuaci-n-1`,
+  while a heading `Ecuación` gives `ecuacion`. A label whose anchor is empty reserves nothing.
+- *Base anchors.* A section (the title of a top-level block; a block without a title draws no
+  heading and does not count) uses its title with its inline markup and with the front matter
+  variables substituted, except inside a code span: `title`, `author`, `date` and `theme`, and
+  each key of `variables:` (not `lang`, so `# {{lang}}` gives `lang`). A level 2-6 heading
+  uses the text of its line as written, also with its inline markup, without substituting
+  variables: with `p: Notas`, `# {{p}}` gives `notas` and `## {{p}}` gives `p`, and
+  `# [Eq](http://x.y) Euler` gives `eqhttpxy-euler`. A strict `id:` (levels 2-6 only) goes
+  through the whole heading anchor rule above, transliteration included
+  (`id: Acción Æ` gives `accion-ae`), and is declared.
+- *Which headings count.* Each section title (level 1) and each level 2-6 heading: flex `##`
+  to `######`, a strict `SECTION` with `level:` 2 to 6, and flex `###` to `######` inside a
+  `:::` block at any depth, including a `:::` block inside a typed grid column or inside
+  another `:::` block. A `##` inside a `:::` block is text, and so is a `###` written directly
+  in a grid column, outside a `:::` block.
+- *Reservation.* First, without renaming any of them, every strict `id:` and the anchor of
+  every label in the document are reserved, wherever the label is (in a block, a `:::` block
+  or a typed grid column).
+- *Assignment.* Then, in document order (each block's title, then its headings, depth first),
+  each section and each heading without `id:` takes its base anchor if nothing uses it, or
+  `base-N` with the smallest free N >= 2, and marks it used. A suffix is checked against every
+  anchor already used, base anchors and reserved ones included, by exact string comparison:
+  `# Setup` then `## Setup` give `setup` and `setup-2`, and `Notas`, `Notas`, `Notas 2` give
+  `notas`, `notas-2`, `notas-2-2`.
+- *Declared anchors do not move.* A strict `id:` and a label keep their anchor, so a strict
+  `id:` equal to a label's anchor, two equal `id:` values, and two labels with the same anchor
+  (`fig:a` and `Fig: A!`) are left repeated.
+- *Where each one lives.* Level 2-6 anchors are stored in the AST (`<hN id>` / `anchor`),
+  assigned when the source is parsed. A section title has no id field: every output (HTML
+  body, TOC, sidebar, PDF, DOCX bookmarks and links, Markdown) computes it when it draws, by
+  reserving the AST's level 2-6 anchors and the anchors of the labels the cross-reference pass
+  numbered, then assigning the sections in order, with their titles at that moment (`--title`
+  fixes `{{title}}`, a `\ref` is already resolved). With the same titles and labels this gives
+  the anchors of the parse-time counting. A `\ref` in a section title is the case where they
+  differ: the parse-time counting uses the raw title and the drawing uses the resolved one.
+  With `# Ver \ref{eq:a}`, an equation labeled `eq:a` and `## Ver \ref{eq:a}`, the parser
+  counts the section as `ver-refeqa` and gives the level 2 heading `ver-refeqa-2`, and the
+  section is drawn as `ver-ecuacion-1eq-a`. A labeled object is drawn with `id` equal to its
+  label's anchor only when the cross-reference pass numbered it, and `\ref{l}` links to that
+  anchor.
+- *Filters.* A `--filter` runs after the cross-reference pass, so a label it adds is not
+  numbered, is drawn without `id` and changes no anchor. If the filter also gives it a number,
+  the object is drawn with its `id` and the sections avoid it, but the level 2-6 headings,
+  already in the AST, do not, and one of them can repeat it. A label a filter removes is no
+  longer reserved for the sections, but stays reserved for the level 2-6 headings: with
+  `# Eq Euler`, `## Eq Euler` and an equation labeled `eq:euler` that a filter unlabels, the
+  anchors are `eq-euler` and `eq-euler-3`, where without the label they would be `eq-euler`
+  and `eq-euler-2`. They stay unique.
+
+SlideLang heading anchors use the same suffix counting, with the `heading-` prefix, without
+reserving label anchors.
 
 What makes two headings collide is their base anchor, not their text: `# Hola, Mundo`,
 `## Hola Mundo` and `## Hola-Mundo` all derive `hola-mundo` and become `hola-mundo`,
-`hola-mundo-2`, `hola-mundo-3`. This rule (introduced in issue #267) changes where two kinds
-of existing links land. With `## Notas`, `## Notas`, `## Notas 2`, a link to `#notas-2` used to
-reach "Notas 2" and now reaches the second "Notas" ("Notas 2" is `#notas-2-2`). In strict, a
-level-2 `id: notas` and a section titled "Notas" used to share `notas`, so `#notas` reached the
-section; now the `id:` keeps `notas` and the section is `notas-2`. `doclang fmt` writes back an
-`id:` where the author wrote it, unless the counting derives the same anchor without it.
+`hola-mundo-2`, `hola-mundo-3`. The uniqueness rule (introduced in issue #267) changed where two
+kinds of existing links land. With `## Notas`, `## Notas`, `## Notas 2`, a link to `#notas-2`
+used to reach "Notas 2" and now reaches the second "Notas" ("Notas 2" is `#notas-2-2`). In
+strict, a level-2 `id: notas` and a section titled "Notas" used to share `notas`, so `#notas`
+reached the section; now the `id:` keeps `notas` and the section is `notas-2`. `doclang fmt`
+writes back an `id:` where the author wrote it, unless the counting derives the same anchor
+without it.
+
+Reserving the label anchors (issue #554) is what keeps a `\ref` on its object. Before, a
+heading and a label could share an anchor: with `## Eq Euler` and an equation labeled
+`eq:euler`, both were `eq-euler`, and `\ref{eq:euler}` and a link to `#eq-euler` written by
+hand reached whichever came first in the document, the heading when it came first. Now the
+heading is `eq-euler-2`, and in the HTML and the PDF both links reach the equation, wherever
+each one is. The heading is the one that moves because the label's anchor is the only one that
+does not depend on the rest of the document: readers of the AST derive it from the label,
+which has no anchor field. A heading's anchor changes only in a document where a label's
+anchor equals the anchor that heading had before, its base anchor or a suffixed one (with a
+label `notas-2` and two `## Notas`, the second `Notas` becomes `notas-3`). Later headings can
+move with it, as when a repeated heading is added before them: with `## Eq Euler`,
+`## Eq Euler 2` and that equation, the second heading becomes `eq-euler-2-2`, because the first
+one now takes `eq-euler-2`. A document where no label's anchor is the anchor of a heading keeps
+every anchor. Where a strict `id:` equals a label's anchor, the HTML repeats that id and a
+`\ref` to the label reaches whichever of the two comes first.
+
+`doclang fmt` keeps an `id:` that the counting derives only because a label holds an earlier
+anchor of its family (an `id: eq-euler-2` on `Eq Euler` with that equation), as it did before
+issue #554, so the heading's anchor does not come to depend on the label. The Go formatter API
+can also format an AST decoded from JSON, which does not carry which anchors an `id:` declared:
+there, an `id:` equal to a label's anchor is not told apart from a repeated anchor and is
+dropped, so the reformatted source gives that heading a suffix, and an `id:` the counting
+derives only past a label is dropped as derivable, so the heading keeps its anchor but it now
+depends on the label. `doclang fmt` always formats the source and is not affected.
+
+In DOCX a labeled object has no bookmark, so a link to a label's anchor, a `\ref` or one
+written by hand, stays link-styled text with a warning: before, when a heading shared that
+anchor, it was a hyperlink to the heading. In Markdown, where a labeled object has no anchor
+either, a level 2-6 heading writes its new `{#id}`, and so does a section with `--toc`; a
+section without `--toc` writes no `{#id}`, so a Markdown reader still gives that section the
+label's anchor and takes a `\ref` there, as before.
 
 A section is kept whether or not it has elements, in both dialects and in any position: a
 declared `SECTION`, or a flex `#` with heading text, opens a block even when the next line is

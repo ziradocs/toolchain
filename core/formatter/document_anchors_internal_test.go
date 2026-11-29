@@ -37,6 +37,12 @@ func referenceAnchorPlan(doc *ast.AST) documentAnchorPlan {
 		headings = append(headings, ph)
 	})
 	sectionBases := renderer.DocumentSectionAnchorBases(doc, true)
+	// Los ids de las etiquetas de referencia cruzada se reservan como un
+	// `id:` del autor que nada quita (issue #554).
+	labels := map[string]bool{}
+	for _, id := range anchors.DocumentLabelAnchors(doc, false) {
+		labels[id] = true
+	}
 
 	declare := make([]bool, len(headings))
 	for i, h := range headings {
@@ -55,6 +61,9 @@ func referenceAnchorPlan(doc *ast.AST) documentAnchorPlan {
 				set.Reserve(h.id)
 			}
 		}
+		for _, id := range anchors.DocumentLabelAnchors(doc, false) {
+			set.Reserve(id)
+		}
 		got = make([]string, len(headings))
 		taken = make([]bool, len(headings))
 		earlier := map[string]bool{}
@@ -72,7 +81,7 @@ func referenceAnchorPlan(doc *ast.AST) documentAnchorPlan {
 				} else {
 					got[i] = set.Unique(headings[i].base)
 				}
-				taken[i] = earlier[headings[i].id]
+				taken[i] = earlier[headings[i].id] || labels[headings[i].id]
 				earlier[got[i]] = true
 			})
 		return got, taken
@@ -101,7 +110,9 @@ func referenceAnchorPlan(doc *ast.AST) documentAnchorPlan {
 		changed = false
 		want, _ := simulate(declare)
 		for i, h := range headings {
-			if !declare[i] || !h.declared || !inAnchorFamily(h.id, h.base) {
+			// Un `id:` que la cuenta deriva solo porque una etiqueta ocupa un
+			// lugar anterior de su familia se conserva (issue #554).
+			if !declare[i] || !h.declared || !inAnchorFamily(h.id, h.base) || derivedPastLabel(labelFloors(labels), h.id, h.base) {
 				continue
 			}
 			declare[i] = false
@@ -144,7 +155,8 @@ func samePlan(t *testing.T, src string, doc *ast.AST) {
 // La pasada única de planDocumentAnchors decide lo mismo que la referencia
 // cuadrática: en documentos strict generados (los de
 // TestFormatDocumentStrictRoundTripGenerated), en flex con bloques ::: y en
-// ASTs llegados por JSON con ids cambiados a mano.
+// ASTs llegados por JSON con ids cambiados a mano, todos con ecuaciones
+// etiquetadas cuyo id a veces choca con un encabezado (issue #554).
 func TestPlanDocumentAnchorsMatchesReference(t *testing.T) {
 	texts := []string{"A", "A 2", "Notas", "Notas 2", "x", "概要"}
 	ids := []string{"a", "a-2", "notas", "notas-2", "otro"}
@@ -157,7 +169,9 @@ func TestPlanDocumentAnchorsMatchesReference(t *testing.T) {
 		doc, _ := parser.New(util.NewNoop()).ParseDocument(src, "")
 		return doc
 	}
+	labels := docLabels{seed: 554}
 	for round := 0; round < 500; round++ {
+		labels.reset()
 		var b strings.Builder
 		b.WriteString("---\nmode: strict\n")
 		if next(4) == 0 {
@@ -177,6 +191,7 @@ func TestPlanDocumentAnchorsMatchesReference(t *testing.T) {
 					fmt.Fprintf(&b, "  id: %s\n", ids[next(len(ids))])
 				}
 			}
+			labels.maybe(&b, "  ")
 			if next(3) == 0 {
 				fmt.Fprintf(&b, "\n  :::note\n  ### %s\n\n  cuerpo\n  :::\n", texts[next(len(texts))])
 			}
@@ -186,6 +201,7 @@ func TestPlanDocumentAnchorsMatchesReference(t *testing.T) {
 		samePlan(t, src, parse(src))
 	}
 	for round := 0; round < 500; round++ {
+		labels.reset()
 		var b strings.Builder
 		for i, n := 0, 1+next(7); i < n; i++ {
 			text := texts[next(len(texts))]
@@ -199,6 +215,7 @@ func TestPlanDocumentAnchorsMatchesReference(t *testing.T) {
 			default:
 				b.WriteString("### " + text + "\n\n")
 			}
+			labels.maybe(&b, "")
 		}
 		src := b.String()
 		doc := parse(src)
@@ -318,4 +335,37 @@ func TestPlanDocumentAnchorsDecodedRepeatedIDs(t *testing.T) {
 	if got := strings.Join(ids, " "); got != "a notas-3 notas notas-2" {
 		t.Errorf("ids tras formatear = %s, want a notas-3 notas notas-2\n%s", got, out)
 	}
+}
+
+// docLabels agrega a un documento generado, a veces, una ecuación con una
+// etiqueta de referencia cruzada que el documento no usó todavía, cuyo id
+// choca o no con un encabezado (issue #554). Sale de su propia secuencia, así
+// que los encabezados de cada documento generado son los de antes de #554.
+type docLabels struct {
+	seed uint32
+	used map[string]bool
+}
+
+var docLabelNames = []string{"a", "a-2", "notas", "notas-2", "otro", "eq:x", "seccion"}
+
+func (l *docLabels) next(n int) int {
+	l.seed = l.seed*1664525 + 1013904223
+	return int(l.seed>>16) % n
+}
+
+// reset empieza un documento nuevo.
+func (l *docLabels) reset() { l.used = map[string]bool{} }
+
+// maybe escribe en b, con sangría indent (strict) o sin ella (flex), una
+// ecuación etiquetada una de cada tres veces.
+func (l *docLabels) maybe(b *strings.Builder, indent string) {
+	if l.next(3) != 0 {
+		return
+	}
+	name := docLabelNames[l.next(len(docLabelNames))]
+	if l.used[name] {
+		return
+	}
+	l.used[name] = true
+	fmt.Fprintf(b, "\n%[1]s<<math>>\n%[1]sx = 1\n%[1]slabel: %[2]q\n%[1]s<<end>>\n\n", indent, name)
 }

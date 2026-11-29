@@ -36,19 +36,27 @@ type planHeading struct {
 }
 
 // planDocumentAnchors arma el plan repitiendo la cuenta del parser
-// (parser.assignDocumentAnchors): los anchors declarados se reservan antes y
-// los demás se reparten en orden de documento, secciones incluidas.
+// (parser.assignDocumentAnchors): los anchors declarados y los ids de las
+// etiquetas de referencia cruzada se reservan antes y los demás se reparten
+// en orden de documento, secciones incluidas.
 //
 //  1. Se declara, de entrada, lo que el autor declaró con `id:`
 //     (HeadingAnchorDeclared, que el parser deja en memoria) y todo anchor
 //     que no es de la forma base o base-N del texto, porque ninguna cuenta lo
 //     derivaría.
 //  2. Un encabezado que la cuenta no reproduce también se declara, salvo que
-//     su anchor ya lo tenga un encabezado o una sección anterior: es el id
-//     repetido de un AST anterior a #267 (llegado por JSON), y se deja que el
-//     reparseo lo desduplique, como hace el flex legado.
+//     su anchor ya lo tenga un encabezado o una sección anterior, o una
+//     etiqueta: es el id repetido de un AST llegado por JSON, y se deja que
+//     el reparseo lo desduplique, como hace el flex legado. Por JSON no
+//     llegan las marcas de `id:` del autor (son `json:"-"`), así que en un
+//     AST así el `id:` del autor igual al id de una etiqueta (o a uno
+//     anterior, si es un encabezado de nivel 2-6) tampoco se distingue de un
+//     id repetido: se pierde, y el reparseo le da su sufijo. Ningún comando
+//     de la CLI formatea un AST por JSON; es un límite de esta API.
 //  3. Un `id:` del autor que la cuenta derivaría igual en su lugar se omite,
-//     como siempre hizo `doclang fmt` con un `id:` derivable.
+//     como siempre hizo `doclang fmt` con un `id:` derivable, salvo que la
+//     cuenta lo derive solo porque una etiqueta ocupa un lugar anterior de su
+//     familia (derivedPastLabel).
 //
 // Todo eso sale de UNA pasada en orden de documento (documentAnchorPass),
 // lineal en el tamaño del documento. Para un AST que salió del parser, la
@@ -118,6 +126,15 @@ func documentAnchorPass(doc *ast.AST, headings []planHeading, sectionBases []str
 			t.pending[h.id]++
 		}
 	}
+	// El id de una etiqueta de referencia cruzada lo reserva el parser antes
+	// que cualquier encabezado (issue #554), y nada lo quita: no es una
+	// reserva pendiente que un `id:` omitido pueda liberar.
+	labels := map[string]bool{}
+	for _, id := range anchors.DocumentLabelAnchors(doc, false) {
+		t.used[id]++
+		labels[id] = true
+	}
+	floors := labelFloors(labels)
 	assigned := map[string]bool{}
 	next := 0
 	anchors.WalkDocument(doc,
@@ -131,7 +148,8 @@ func documentAnchorPass(doc *ast.AST, headings []planHeading, sectionBases []str
 			h := headings[i]
 			if declare[i] {
 				t.pending[h.id]--
-				if h.declared && inAnchorFamily(h.id, h.base) && !t.contested[h.id] && t.used[h.id] == 1 {
+				if h.declared && inAnchorFamily(h.id, h.base) && !t.contested[h.id] && t.used[h.id] == 1 &&
+					!derivedPastLabel(floors, h.id, h.base) {
 					t.used[h.id] = 0
 					if t.derive(h.base, false) == h.id {
 						declare[i] = false
@@ -143,7 +161,11 @@ func documentAnchorPass(doc *ast.AST, headings []planHeading, sectionBases []str
 				assigned[h.id] = true
 				return
 			}
-			if h.id == "" || t.derive(h.base, false) == h.id || assigned[h.id] {
+			// Un encabezado no declarado con el id de una etiqueta solo llega
+			// por JSON (un AST de antes de #554, o uno cuyo `id:` del autor
+			// perdió su marca en el camino): como el id repetido del paso 2,
+			// se deja que el reparseo le dé su sufijo.
+			if h.id == "" || t.derive(h.base, false) == h.id || assigned[h.id] || labels[h.id] {
 				assigned[t.unique(h.base)] = true
 				return
 			}
@@ -197,6 +219,62 @@ func (t *trackedAnchors) unique(base string) string {
 		t.next[base] = n
 	}
 	return candidate
+}
+
+// labelFloors devuelve, por id base, el menor lugar de la familia de ese id
+// base (1 para el id base, N para base-N) que ocupa el id de una etiqueta.
+// Un id de etiqueta es de a lo más dos familias: la suya, y la de su prefijo
+// si termina en -N.
+func labelFloors(labels map[string]bool) map[string]int {
+	floors := map[string]int{}
+	lower := func(base string, n int) {
+		if f, ok := floors[base]; !ok || n < f {
+			floors[base] = n
+		}
+	}
+	for id := range labels {
+		lower(id, 1)
+		if base, suffix, ok := cutAnchorSuffix(id); ok {
+			lower(base, suffix)
+		}
+	}
+	return floors
+}
+
+// derivedPastLabel reporta si la cuenta deriva id (de la familia de base)
+// solo porque una etiqueta ocupa un lugar anterior de esa familia: con una
+// etiqueta eq-euler, un `id: eq-euler-2` del autor en `## Eq Euler`. Ese
+// `id:` se conserva aunque la cuenta lo derive igual (issue #554): antes de
+// las etiquetas no era derivable y fmt lo escribía, y sin él el id del
+// encabezado dependería de que la etiqueta siga ahí.
+func derivedPastLabel(floors map[string]int, id, base string) bool {
+	floor, ok := floors[base]
+	if !ok {
+		return false
+	}
+	n := 1
+	if id != base {
+		_, n, _ = cutAnchorSuffix(id)
+	}
+	return floor < n
+}
+
+// cutAnchorSuffix separa base-N (N >= 2, sin ceros a la izquierda) en base y
+// N.
+func cutAnchorSuffix(id string) (base string, n int, ok bool) {
+	i := strings.LastIndexByte(id, '-')
+	if i <= 0 {
+		return "", 0, false
+	}
+	suffix := id[i+1:]
+	if suffix == "" || suffix[0] == '0' {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(suffix)
+	if err != nil || n < 2 {
+		return "", 0, false
+	}
+	return id[:i], n, true
 }
 
 // inAnchorFamily reporta si id es base o base-N (N >= 2): un anchor que la

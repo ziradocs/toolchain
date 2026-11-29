@@ -22,9 +22,21 @@ import (
 // ids (doclang usa true en todos).
 //
 // Los encabezados de nivel 2-6 traen su id en el AST (el parser ya los dejó
-// únicos), así que se reservan tal cual; después cada título de sección
-// toma, en orden, su id base (DocumentSectionAnchorBases) o el primer sufijo
-// -N libre.
+// únicos), así que se reservan tal cual, y también el id de cada etiqueta de
+// referencia cruzada que xref numeró, la que el HTML dibuja con id (issue
+// #554: una sección "Notas" y una tabla con `label: notas` compartían
+// id="notas", y el \ref llegaba a la sección); después cada título de
+// sección toma, en orden, su id base (DocumentSectionAnchorBases) o el
+// primer sufijo -N libre. Por eso esta función se llama sobre el AST ya
+// numerado (después de xref.Transform), como hace todo generador.
+//
+// Una etiqueta que un --filter agrega después de la numeración (sin
+// número) no lleva id y no se reserva: las secciones quedan como sin ella.
+// Una que el filtro quita ya no se reserva para las secciones, pero sí la
+// reservó el parser para los encabezados de nivel 2-6, cuyos ids viven en
+// el AST: con `# Eq Euler`, `## Eq Euler` y la ecuación eq:euler, si el
+// filtro quita la etiqueta salen eq-euler y eq-euler-3, no eq-euler y
+// eq-euler-2. Siguen siendo únicos.
 //
 // Con los mismos títulos, esto da los mismos ids que la cuenta del parser,
 // que reparte secciones y encabezados intercalados en orden de documento:
@@ -90,6 +102,9 @@ func documentSectionAnchors(doc *ast.AST, variables map[string]interface{}) []st
 			set.Reserve(id)
 		}
 	})
+	for _, id := range anchors.DocumentLabelAnchors(doc, true) {
+		set.Reserve(id)
+	}
 	bases := sectionAnchorBases(doc, variables)
 	out := make([]string, len(doc.ContentBlocks))
 	anchors.WalkDocument(doc, func(i int, _ string) {

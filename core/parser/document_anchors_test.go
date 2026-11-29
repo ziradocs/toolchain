@@ -14,11 +14,14 @@ import (
 	"go.ziradocs.com/core/v2/internal/elements"
 	"go.ziradocs.com/core/v2/renderer"
 	"go.ziradocs.com/core/v2/util"
+	"go.ziradocs.com/core/v2/xref"
 )
 
 // documentIDs devuelve, en orden de documento, el id de cada encabezado que
 // DocLang dibuja: el de cada sección (renderer.DocumentSectionAnchors) y el
-// de cada encabezado de nivel 2-6 que el parser dejó en el AST.
+// de cada encabezado de nivel 2-6 que el parser dejó en el AST. Numera el
+// documento (xref.Transform) antes de pedir los ids de sección, como doclang:
+// el renderer solo cuenta las etiquetas numeradas (issue #554).
 func documentIDs(t *testing.T, src string) ([]string, *ast.AST) {
 	t.Helper()
 	doc, diags := New(util.NewNoop()).ParseDocument(src, "")
@@ -26,6 +29,10 @@ func documentIDs(t *testing.T, src string) ([]string, *ast.AST) {
 		if d.IsError() {
 			t.Fatalf("parse error: %v", d)
 		}
+	}
+	doc, err := xref.Transform(doc)
+	if err != nil {
+		t.Fatalf("xref: %v", err)
 	}
 	sections := renderer.DocumentSectionAnchors(doc, true)
 	var ids []string
@@ -183,11 +190,15 @@ func TestDocumentHeadingIDsKeepPositions(t *testing.T) {
 // demás junto, en orden de documento. Se compara contra esa referencia en
 // documentos generados, flex y strict, con preámbulo antes del primer `#`,
 // bloques ::: con encabezados (flex), `id:` del autor (strict),
-// {{variables}} en los títulos y textos que chocan entre sí y con sus
-// sufijos.
+// {{variables}} en los títulos, textos que chocan entre sí y con sus
+// sufijos, y ecuaciones con `label:` cuyo id choca o no con un encabezado
+// (issue #554: la regla reserva esos ids junto con los `id:` del autor). Las
+// ecuaciones salen de otra secuencia, así que los encabezados de cada
+// documento son los mismos que antes de #554.
 func TestDocumentSectionAnchorsMatchDocumentOrder(t *testing.T) {
 	texts := []string{"A", "A 2", "A-2", "A 2 2", "B", "概要", "{{p}}", "{{p}} 2"}
 	ids := []string{"a", "a-2", "b", "otro"}
+	labels := []string{"a", "a-2", "eq:b", "seccion", "otro", "eq:z"}
 	vars := map[string]string{"{{p}}": "A", "{{p}} 2": "A 2"}
 	base := func(text string, section bool) string {
 		if v, ok := vars[text]; ok && section {
@@ -200,6 +211,11 @@ func TestDocumentSectionAnchorsMatchDocumentOrder(t *testing.T) {
 		seed = seed*1664525 + 1013904223
 		return int(seed>>16) % n
 	}
+	labelSeed := uint32(554)
+	nextLabel := func(n int) int {
+		labelSeed = labelSeed*1664525 + 1013904223
+		return int(labelSeed>>16) % n
+	}
 	type entry struct {
 		base     string
 		declared string
@@ -208,6 +224,22 @@ func TestDocumentSectionAnchorsMatchDocumentOrder(t *testing.T) {
 		strict := next(2) == 0
 		var b strings.Builder
 		var entries []entry
+		used := map[string]bool{}
+		var labelIDs []string
+		// label agrega, a veces, una ecuación con una etiqueta que el
+		// documento no usó todavía.
+		label := func(indent string) {
+			if nextLabel(3) != 0 {
+				return
+			}
+			l := labels[nextLabel(len(labels))]
+			if used[l] {
+				return
+			}
+			used[l] = true
+			labelIDs = append(labelIDs, xref.AnchorID(l))
+			b.WriteString(indent + "\n" + mathLabel(l, indent))
+		}
 		if strict {
 			b.WriteString("---\nmode: strict\nvariables:\n  p: A\n---\n\n")
 		} else {
@@ -238,6 +270,7 @@ func TestDocumentSectionAnchorsMatchDocumentOrder(t *testing.T) {
 					}
 				}
 				entries = append(entries, e)
+				label("  ")
 				if next(4) == 0 {
 					// En strict documental el cuerpo de un ::: es texto: el
 					// ### de adentro no es un encabezado y no cuenta.
@@ -248,6 +281,7 @@ func TestDocumentSectionAnchorsMatchDocumentOrder(t *testing.T) {
 			}
 			b.WriteString(strings.Repeat("#", level) + " " + text + "\n\n")
 			entries = append(entries, entry{base: base(text, level == 1)})
+			label("")
 			if next(4) == 0 {
 				inner := texts[next(len(texts))]
 				b.WriteString(":::note\n### " + inner + "\n\ncuerpo\n:::\n\n")
@@ -261,6 +295,9 @@ func TestDocumentSectionAnchorsMatchDocumentOrder(t *testing.T) {
 				ref.Reserve(e.declared)
 			}
 		}
+		for _, id := range labelIDs {
+			ref.Reserve(id)
+		}
 		var want []string
 		for _, e := range entries {
 			if e.declared != "" {
@@ -273,5 +310,73 @@ func TestDocumentSectionAnchorsMatchDocumentOrder(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("documento:\n%s\nids = %v, want %v", b.String(), got, want)
 		}
+	}
+}
+
+// mathLabel es una ecuación con `label:` (flex y strict leen igual el bloque
+// <<math>>; en strict va con sangría).
+func mathLabel(label, indent string) string {
+	return indent + "<<math>>\n" + indent + "x = 1\n" + indent + "label: \"" + label + "\"\n" + indent + "<<end>>\n\n"
+}
+
+// Issue #554: el id de una etiqueta de referencia cruzada (`label: "eq:euler"`
+// da eq-euler, el id del objeto en el HTML y el destino de cada \ref) se
+// reserva antes que los encabezados, como un `id:` del autor. Un encabezado
+// cuyo id coincidiría con una etiqueta toma el primer sufijo libre, esté
+// antes o después de ella; antes los dos compartían id y el \ref llegaba al
+// encabezado.
+func TestDocumentHeadingIDsYieldToXrefLabels(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{"ecuación después del encabezado",
+			"# Introducción\n\nVer \\ref{eq:euler}.\n\n## Eq Euler\n\n" + mathLabel("eq:euler", ""),
+			[]string{"introduccion", "eq-euler-2"}},
+		{"ecuación antes del encabezado",
+			"# Doc\n\n" + mathLabel("notas", "") + "## Notas\n\ny\n",
+			[]string{"doc", "notas-2"}},
+		{"contra una sección", "# Notas\n\n" + mathLabel("notas", ""), []string{"notas-2"}},
+		// La etiqueta choca con el id que un encabezado tomaba con sufijo: el
+		// segundo `## Notas` deja notas-2 a la etiqueta.
+		{"contra un id con sufijo",
+			"# Doc\n\n## Notas\n\n## Notas\n\n" + mathLabel("notas-2", ""),
+			[]string{"doc", "notas", "notas-3"}},
+		// El encabezado que cede su id empuja a uno posterior, como un
+		// repetido agregado antes de él (el ejemplo de la spec).
+		{"empuja a un encabezado posterior",
+			"# Doc\n\n## Eq Euler\n\n## Eq Euler 2\n\n" + mathLabel("eq:euler", ""),
+			[]string{"doc", "eq-euler-2", "eq-euler-2-2"}},
+		{"encabezado dentro de un bloque",
+			"# Doc\n\n::: info\n### Eq\n\ntexto\n:::\n\n" + mathLabel("eq", ""),
+			[]string{"doc", "eq-2"}},
+		{"sin choque", "# Doc\n\n## Notas\n\n" + mathLabel("eq:notas", ""), []string{"doc", "notas"}},
+		{"typed-headings-v1",
+			"---\nast_capabilities: [typed-headings-v1]\n---\n# Doc\n\n## Eq Euler\n\n" + mathLabel("eq:euler", ""),
+			[]string{"doc", "eq-euler-2"}},
+		// Una etiqueta sin caracteres para un id no reserva nada.
+		{"etiqueta sin caracteres", "# Seccion\n\n" + mathLabel("日本", ""), []string{"seccion"}},
+		{"strict: tabla contra una sección (el caso del issue)",
+			strictAnchorsFrontMatter + "SECTION \"Notas\"\n\n  TABLE\n    headers: [\"A\", \"B\"]\n    rows: [\n      [\"1\", \"2\"]\n    ]\n    caption: \"Datos\"\n    label: notas\n\n  TEXT\n    Ver \\ref{notas}.\n",
+			[]string{"notas-2"}},
+		{"strict: figura contra un nivel 2",
+			strictAnchorsFrontMatter + strictSection("Doc") + "  IMAGE \"a.png\" \"alt\"\n    label: \"fig:a\"\n\n" + strictSection("Fig A", "level: 2"),
+			[]string{"doc", "fig-a-2"}},
+		{"strict: ecuación contra un nivel 3",
+			strictAnchorsFrontMatter + strictSection("Doc") + mathLabel("eq:x", "  ") + strictSection("Eq X", "level: 3"),
+			[]string{"doc", "eq-x-2"}},
+		// Un `id:` del autor y una etiqueta están declarados los dos: ninguno
+		// se renombra y comparten id, como dos `id:` iguales.
+		{"strict: id del autor igual a una etiqueta",
+			strictAnchorsFrontMatter + strictSection("Doc") + mathLabel("notas", "  ") + strictSection("Otra", "level: 2", "id: notas") + strictSection("Notas", "level: 2"),
+			[]string{"doc", "notas", "notas-2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _ := documentIDs(t, tc.src)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("ids = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

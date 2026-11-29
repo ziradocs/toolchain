@@ -28,6 +28,13 @@ import (
 // anterior o posterior, choque con él. Dos `id:` iguales del autor se quedan
 // como están, igual que antes de este cambio.
 //
+// El id de cada etiqueta de referencia cruzada (`label: "eq:euler"` da
+// eq-euler, anchors.DocumentLabelAnchors) se reserva igual (issue #554):
+// antes, un `## Eq Euler` y esa ecuación compartían id="eq-euler" y el \ref
+// llegaba al encabezado. Ahora el encabezado toma eq-euler-2. Un `id:` del
+// autor igual al id de una etiqueta se queda como está: los dos están
+// declarados y ninguno se renombra.
+//
 // El título de sección no tiene campo de id en el AST: el renderer lo vuelve
 // a calcular con renderer.DocumentSectionAnchors, reservando primero los ids
 // que esta pasada dejó en los encabezados de nivel 2-6. Con los mismos
@@ -42,6 +49,9 @@ func assignDocumentAnchors(doc *ast.AST) {
 			set.Reserve(t.HeadingAnchor)
 		}
 	})
+	for _, id := range anchors.DocumentLabelAnchors(doc, false) {
+		set.Reserve(id)
+	}
 	sections := renderer.DocumentSectionAnchorBases(doc, true)
 	anchors.WalkDocument(doc,
 		func(i int, _ string) {

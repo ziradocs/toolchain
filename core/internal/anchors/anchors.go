@@ -20,6 +20,7 @@ import (
 	"strconv"
 
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/xref"
 )
 
 // Set lleva la cuenta de los anchors ya usados.
@@ -92,6 +93,49 @@ func DocumentBase(derived string) string {
 		return DocumentFallback
 	}
 	return derived
+}
+
+// DocumentLabelAnchors devuelve, en orden de documento, el id de cada
+// etiqueta de referencia cruzada de doc (el `label:` de una figura, una tabla
+// o una ecuación, en cualquier nivel de anidamiento: ast.Walk, el mismo
+// recorrido con que xref.AssignNumbers las numera). Es el id que el HTML le
+// pone al objeto (xref.AnchorID) y al que lleva cada \ref (issue #554). Una
+// etiqueta sin caracteres para un id no aporta nada.
+//
+// Los tres que reparten ids de encabezado de un documento (el parser, el
+// renderer para las secciones y el formatter para decidir qué `id:`
+// escribir) reservan estos ids antes que cualquier encabezado derivado, como
+// un `id:` del autor: un encabezado cuyo id coincidiría con una etiqueta
+// toma el primer sufijo libre, y el \ref siempre llega a su objeto.
+//
+// numbered dice cuáles cuentan. El parser y el formatter, que van antes que
+// xref.Transform, cuentan toda etiqueta (numbered false). El renderer cuenta
+// solo la que xref numeró (Number > 0, numbered true), que es la única a la
+// que el HTML le pone id: una etiqueta que un --filter agrega después de la
+// numeración no lleva id y no le quita el suyo a ninguna sección. Sin
+// filtros, xref numera toda etiqueta, así que las dos cuentas ven las
+// mismas.
+func DocumentLabelAnchors(doc *ast.AST, numbered bool) []string {
+	var out []string
+	_ = ast.Walk(doc, func(n ast.Node) error {
+		label, number := "", 0
+		switch e := n.(type) {
+		case *ast.ImageElement:
+			label, number = e.Label, e.Number
+		case *ast.TableElement:
+			label, number = e.Label, e.Number
+		case *ast.MathElement:
+			label, number = e.Label, e.Number
+		}
+		if label == "" || (numbered && number <= 0) {
+			return nil
+		}
+		if id := xref.AnchorID(label); id != "" {
+			out = append(out, id)
+		}
+		return nil
+	})
+	return out
 }
 
 // WalkDocument recorre, en orden de documento, todo lo que DocLang dibuja
