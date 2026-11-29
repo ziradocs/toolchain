@@ -125,31 +125,34 @@ func numberText(f float64, bits int) string {
 	return string(b)
 }
 
-// keepVariableNumbers vuelve a leer de data los números de
-// frontMatter.variables sin pasar por float64: un entero sale int64 (o uint64)
-// con todos sus dígitos, y un decimal float64. json.Unmarshal los deja todos
-// en float64, y un entero de más de 2^53 pierde dígitos, así que el mismo
-// documento escribía otro número después de un --filter. Solo lee de nuevo
-// cuando hay un float64 entre las variables.
-func keepVariableNumbers(data []byte, doc *AST) error {
-	if doc.FrontMatter == nil || !hasFloat(doc.FrontMatter.Variables) {
+// frontMatterAlias es FrontMatterNode sin UnmarshalJSON, para decodificarlo
+// con la reflexión estándar desde FrontMatterNode.UnmarshalJSON.
+type frontMatterAlias FrontMatterNode
+
+// UnmarshalJSON decodifica el front matter y vuelve a leer los números de
+// variables sin pasar por float64 (issue #560): un entero sale int64 (o
+// uint64) con todos sus dígitos y un decimal float64, y -0 sale 0. Con la
+// reflexión estándar todos quedaban en float64, y un entero de más de 2^53
+// perdía dígitos: el mismo documento escribía otro número después de un
+// --filter, también en un filtro Go que lee el AST con json.Unmarshal. Solo
+// vuelve a leer cuando hay un float64 entre las variables.
+func (fm *FrontMatterNode) UnmarshalJSON(data []byte) error {
+	if err := json.Unmarshal(data, (*frontMatterAlias)(fm)); err != nil {
+		return err
+	}
+	if !hasFloat(fm.Variables) {
 		return nil
 	}
 	var probe struct {
-		FrontMatter *struct {
-			Variables map[string]interface{} `json:"variables"`
-		} `json:"frontMatter"`
+		Variables map[string]interface{} `json:"variables"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	if err := dec.Decode(&probe); err != nil {
 		return err
 	}
-	if probe.FrontMatter == nil {
-		return nil
-	}
-	for k, v := range probe.FrontMatter.Variables {
-		doc.FrontMatter.Variables[k] = jsonNumbers(v)
+	for k, v := range probe.Variables {
+		fm.Variables[k] = jsonNumbers(v)
 	}
 	return nil
 }
@@ -189,6 +192,9 @@ func jsonNumbers(v interface{}) interface{} {
 			}
 		}
 		if f, err := x.Float64(); err == nil {
+			if f == 0 {
+				return float64(0) // -0 es 0, como lo deja el parser
+			}
 			return f
 		}
 		return s

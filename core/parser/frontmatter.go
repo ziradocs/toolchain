@@ -58,8 +58,37 @@ func (v *rawVariables) UnmarshalYAML(value *yaml.Node) error {
 	if err := datesAsText(value, map[*yaml.Node]*yaml.Node{}).Decode(&m); err != nil {
 		return err
 	}
+	for k, x := range m {
+		m[k] = positiveZero(x)
+	}
 	*v = m
 	return nil
+}
+
+// positiveZero es v con cada -0.0 vuelto 0. Se escribe 0 (ver variableText en
+// ast), y así el JSON del AST también dice 0 con filtro y sin filtro: un -0
+// vuelve del JSON como el entero 0. Sin esto, `fmt` escribía `-0` y en la
+// segunda pasada `0`.
+func positiveZero(v interface{}) interface{} {
+	switch x := v.(type) {
+	case float64:
+		if x == 0 {
+			return float64(0)
+		}
+	case []interface{}:
+		for i, e := range x {
+			x[i] = positiveZero(e)
+		}
+	case map[string]interface{}:
+		for k, e := range x {
+			x[k] = positiveZero(e)
+		}
+	case map[interface{}]interface{}:
+		for k, e := range x {
+			x[k] = positiveZero(e)
+		}
+	}
+	return v
 }
 
 // datesAsText es una copia de n con cada escalar !!timestamp (una fecha sin

@@ -71,3 +71,20 @@ func TestFrontMatterParser_VariablesShapeErrorUnchanged(t *testing.T) {
 		t.Errorf("empty variables = %#v", node)
 	}
 }
+
+// TestFrontMatterParser_VariableNegativeZero: -0.0 llega al AST como 0, que es
+// como se escribe y como vuelve del JSON de --filter (issue #560): así el JSON
+// del AST dice 0 con filtro y sin filtro.
+func TestFrontMatterParser_VariableNegativeZero(t *testing.T) {
+	node, _, diags := (&FrontMatterParser{}).Parse("---\nvariables:\n  nz: -0.0\n  l: [-0.0]\n  m: {a: -0.0}\n---\n\nContenido.")
+	if node == nil {
+		t.Fatalf("node is nil: %v", diags)
+	}
+	data, err := json.Marshal(node.Variables)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(data); got != `{"l":[0],"m":{"a":0},"nz":0}` {
+		t.Errorf("JSON = %s, want -0 written as 0", got)
+	}
+}

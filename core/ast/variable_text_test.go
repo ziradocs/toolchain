@@ -114,3 +114,41 @@ func TestDecodeASTKeepsVariableIntegers(t *testing.T) {
 		}
 	}
 }
+
+// TestFrontMatterUnmarshalJSONKeepsIntegers: json.Unmarshal directo, sin
+// DecodeAST (como lee el AST un filtro Go enlazado a core), también deja un
+// entero de más de 2^53 con todos sus dígitos y -0 como 0.
+func TestFrontMatterUnmarshalJSONKeepsIntegers(t *testing.T) {
+	data := []byte(`{"type":"frontmatter","mode":"flex","title":"T","variables":{"big":9007199254740993,"f":0.00001,"nz":-0,"nzf":-0.0,"l":[9007199254740993],"s":"x"}}`)
+	var fm FrontMatterNode
+	if err := json.Unmarshal(data, &fm); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]interface{}{
+		"big": int64(9007199254740993),
+		"f":   0.00001,
+		"nz":  int64(0),
+		"nzf": float64(0),
+		"l":   []interface{}{int64(9007199254740993)},
+		"s":   "x",
+	}
+	if !reflect.DeepEqual(fm.Variables, want) {
+		t.Errorf("Variables = %#v\nwant %#v", fm.Variables, want)
+	}
+	if math.Signbit(fm.Variables["nzf"].(float64)) {
+		t.Error("-0.0 came back as -0")
+	}
+	if fm.Title != "T" || fm.Mode != "flex" || fm.Type != NodeTypeFrontMatter {
+		t.Errorf("other fields lost: %+v", fm)
+	}
+	// Dentro de un AST completo, también con json.Unmarshal directo.
+	var doc struct {
+		FrontMatter *FrontMatterNode `json:"frontMatter"`
+	}
+	if err := json.Unmarshal([]byte(`{"frontMatter":`+string(data)+`}`), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprintf("%v", doc.FrontMatter.BuildVariables()["big"]); got != "9007199254740993" {
+		t.Errorf("{{big}} after json.Unmarshal = %q", got)
+	}
+}

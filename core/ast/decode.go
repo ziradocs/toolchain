@@ -184,17 +184,14 @@ func (c *ColumnElement) UnmarshalJSON(data []byte) error {
 // automáticamente ContentBlock.UnmarshalJSON para cada elemento de
 // AST.ContentBlocks (es un []ContentBlock, no []Element, así que el propio
 // AST no necesita su propio UnmarshalJSON custom); FrontMatterNode no es
-// polimórfico (Variables es un map plano) y se decodifica con reflexión
-// estándar.
+// polimórfico (Variables es un map plano): su UnmarshalJSON solo vuelve a
+// leer los números de Variables sin pasar por float64 (issue #560).
 func DecodeAST(data []byte) (*AST, error) {
 	if err := ValidateRawTableContract(data); err != nil {
 		return nil, fmt.Errorf("decoding AST contract: %w", err)
 	}
 	var doc AST
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, fmt.Errorf("decoding AST: %w", err)
-	}
-	if err := keepVariableNumbers(data, &doc); err != nil {
 		return nil, fmt.Errorf("decoding AST: %w", err)
 	}
 	if issues := ValidateNodeIDs(&doc); len(issues) != 0 {

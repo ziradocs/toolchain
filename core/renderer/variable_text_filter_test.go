@@ -4,6 +4,7 @@
 package renderer_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -43,6 +44,9 @@ var variableTextCases = []struct {
 	{"s", "texto", "texto", "texto"},
 	{"q", `"2026-01-01"`, "2026-01-01", "2026-01-01"},
 	{"z", "~", "&lt;nil&gt;", "nil"},
+	{"nz", "-0.0", "0", "0"},
+	{"dk", "{2026-01-01: x}", "map[2026-01-01:x]", "map2026-01-01x"},
+	{"dfrac", "2026-01-01T01:02:03.500+00:00", "2026-01-01T01:02:03.5Z", "2026-01-01t0102035z"},
 }
 
 // variableTextSource es un documento con una sección por variable, cada una
@@ -125,6 +129,13 @@ func TestVariableTextSameWithAndWithoutFilter(t *testing.T) {
 				t.Errorf("%s: paragraph {{%s}}: no %q in the HTML", label, c.name, want)
 			}
 		}
+	}
+
+	// El JSON del AST, el que lee el visor, también es el mismo.
+	plainJSON, _ := json.Marshal(plain.FrontMatter.Variables)
+	filteredJSON, _ := json.Marshal(filtered.FrontMatter.Variables)
+	if string(plainJSON) != string(filteredJSON) {
+		t.Errorf("frontMatter.variables differs with the filter:\nwithout %s\nwith    %s", plainJSON, filteredJSON)
 	}
 
 	plainHTML, plainIDs := variableTextHTML(plain)
