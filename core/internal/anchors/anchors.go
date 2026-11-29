@@ -16,6 +16,7 @@
 package anchors
 
 import (
+	"maps"
 	"regexp"
 	"strconv"
 
@@ -69,6 +70,11 @@ func (s *Set) Unique(base string) string {
 		s.next[base] = n
 	}
 	return candidate
+}
+
+// Clone es una copia de s que se puede usar sin cambiar s.
+func (s *Set) Clone() Set {
+	return Set{used: maps.Clone(s.used), next: maps.Clone(s.next)}
 }
 
 // Reserve registra un anchor que no se renombra (un `id:` del autor, o uno

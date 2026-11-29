@@ -74,7 +74,7 @@ func (p *CodeGroupParser) Parse(ctx *ParseContext, startIndex int) *ParseResult 
 	// En strict el grupo termina, sin consumirlo, en el límite de bloque
 	// siguiente (ctx.IsBlockBoundary), también dentro de una fence sin
 	// cerrar: antes se tragaba el SLIDE o SECTION de abajo y el parser lo
-	// cortaba con un error interno. Sin su ":::" ahí, es un error.
+	// cortaba con un error interno.
 	boundary := -1
 	atBoundary := func(i int) bool {
 		if ctx.Mode == "strict" && ctx.IsBlockBoundary(ctx.Lines[i]) {
@@ -83,6 +83,7 @@ func (p *CodeGroupParser) Parse(ctx *ParseContext, startIndex int) *ParseResult 
 		}
 		return false
 	}
+	closed := false
 
 	// Collect code blocks until :::
 	for i := startIndex + 1; i < len(ctx.Lines); i++ {
@@ -94,6 +95,7 @@ func (p *CodeGroupParser) Parse(ctx *ParseContext, startIndex int) *ParseResult 
 		if line == ":::" {
 			// Found closing :::
 			consumed++
+			closed = true
 			break
 		}
 
@@ -165,11 +167,18 @@ func (p *CodeGroupParser) Parse(ctx *ParseContext, startIndex int) *ParseResult 
 		}
 	}
 
-	if boundary >= 0 {
-		// Va en lugar de cualquier otro error del grupo, en la línea
-		// :::code-group: es el que explica lo demás.
-		groupErr = fmt.Errorf("%q is never closed with \":::\": it ends before the next block (%s). Close it with a \":::\" line at the end of its body",
-			strings.TrimSpace(ctx.Lines[startIndex]), ShortLine(strings.TrimSpace(ctx.Lines[boundary])))
+	if !closed && ctx.Mode == "strict" {
+		// Igual antes del bloque siguiente que al final del archivo: un aviso
+		// en la línea :::code-group, como el SPECIAL002 de un bloque ":::" sin
+		// cerrar. Antes, en el límite de columna 0 era un error interno, y al
+		// final del archivo, nada.
+		where := "the end of what contains it (the slide, section or document)"
+		if boundary >= 0 {
+			where = "the next block (" + ShortLine(strings.TrimSpace(ctx.Lines[boundary])) + ")"
+		}
+		diags = append([]diagnostics.Diagnostic{diagnostics.NewWarning(fmt.Sprintf(
+			"%q is never closed with \":::\": it takes everything up to %s. Add a line with \":::\" where the group ends.",
+			strings.TrimSpace(ctx.Lines[startIndex]), where), pos, "code-group-parser").WithRuleID(UnclosedCodeGroupRuleID)}, diags...)
 	}
 
 	return &ParseResult{
@@ -177,5 +186,15 @@ func (p *CodeGroupParser) Parse(ctx *ParseContext, startIndex int) *ParseResult 
 		ConsumedLines: consumed,
 		Error:         groupErr,
 		Diagnostics:   diags,
+		Unclosed:      !closed,
 	}
 }
+
+// UnclosedCodeGroupRuleID es el aviso de un :::code-group strict sin su ":::"
+// de cierre.
+const UnclosedCodeGroupRuleID = "CODEGROUP004"
+
+// delimitedBody: el cuerpo de un :::code-group termina en su ":::" (ver
+// DelimitedBody). Una línea dentro de una fence es código aunque empiece con
+// SLIDE.
+func (*CodeGroupParser) delimitedBody() {}

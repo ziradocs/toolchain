@@ -58,7 +58,7 @@ func (p *QuizParser) CanParse(line string, mode string) bool {
 }
 
 func (p *QuizParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
-	body, consumed, diags := parseQuizPollBlock(ctx, startIndex, "quiz")
+	body, consumed, diags, closed := parseQuizPollBlock(ctx, startIndex, "quiz")
 
 	pos := ctx.Position(startIndex)
 	quiz := ast.NewQuizElement(pos)
@@ -74,8 +74,12 @@ func (p *QuizParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		quiz.Options = make([]string, 0)
 	}
 
-	return &ParseResult{Element: quiz, ConsumedLines: consumed, Diagnostics: diags}
+	return &ParseResult{Element: quiz, ConsumedLines: consumed, Diagnostics: diags, Unclosed: !closed}
 }
+
+// delimitedBody: el cuerpo de un <<quiz>> termina en su <<end>> (ver
+// DelimitedBody).
+func (*QuizParser) delimitedBody() {}
 
 // PollParser parsea `<<poll>> … <<end>>` (issue #198).
 type PollParser struct{}
@@ -87,7 +91,7 @@ func (p *PollParser) CanParse(line string, mode string) bool {
 }
 
 func (p *PollParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
-	body, consumed, diags := parseQuizPollBlock(ctx, startIndex, "poll")
+	body, consumed, diags, closed := parseQuizPollBlock(ctx, startIndex, "poll")
 
 	pos := ctx.Position(startIndex)
 	poll := ast.NewPollElement(pos)
@@ -100,8 +104,12 @@ func (p *PollParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		poll.Options = make([]string, 0)
 	}
 
-	return &ParseResult{Element: poll, ConsumedLines: consumed, Diagnostics: diags}
+	return &ParseResult{Element: poll, ConsumedLines: consumed, Diagnostics: diags, Unclosed: !closed}
 }
+
+// delimitedBody: el cuerpo de un <<poll>> termina en su <<end>> (ver
+// DelimitedBody).
+func (*PollParser) delimitedBody() {}
 
 // parseQuizPollBlock delimita el cuerpo del bloque y lo deserializa. Compartido
 // por los dos tags: la única diferencia entre quiz y poll es qué llaves acepta
@@ -110,7 +118,8 @@ func (p *PollParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 // Devuelve SIEMPRE un cuerpo utilizable (vacío si el YAML estaba roto) y el
 // conteo de líneas consumidas, para que el llamador emita el elemento igual y
 // el bloque no se reprocese como prosa suelta — mismo criterio que CHART002.
-func parseQuizPollBlock(ctx *ParseContext, startIndex int, tag string) (quizPollBody, int, []diagnostics.Diagnostic) {
+// El último resultado dice si el bloque terminó en su cerrador.
+func parseQuizPollBlock(ctx *ParseContext, startIndex int, tag string) (quizPollBody, int, []diagnostics.Diagnostic, bool) {
 	var body quizPollBody
 	var diags []diagnostics.Diagnostic
 	pos := ctx.Position(startIndex)
@@ -132,7 +141,7 @@ func parseQuizPollBlock(ctx *ParseContext, startIndex int, tag string) (quizPoll
 
 	yamlText := dedentBlock(rawLines)
 	if strings.TrimSpace(yamlText) == "" {
-		return body, consumed, diags
+		return body, consumed, diags, closedBy == closedByCloser
 	}
 
 	if err := yaml.Unmarshal([]byte(yamlText), &body); err != nil {
@@ -155,7 +164,7 @@ func parseQuizPollBlock(ctx *ParseContext, startIndex int, tag string) (quizPoll
 			lineRule = PollLineRuleID
 		}
 		diags = append(diags, duplicateYAMLKeyLines(ctx, yamlText, startIndex+1, "<<"+tag+">>", lineRule, source)...)
-		return quizPollBody{}, consumed, diags
+		return quizPollBody{}, consumed, diags, closedBy == closedByCloser
 	}
 
 	if unknown := unknownQuizPollKeys(yamlText, tag); len(unknown) > 0 {
@@ -171,7 +180,7 @@ func parseQuizPollBlock(ctx *ParseContext, startIndex int, tag string) (quizPoll
 		diags = append(diags, unknownYAMLKeyLines(ctx, yamlText, startIndex+1, quizPollKeys[tag], "<<"+tag+">>", lineRule, source)...)
 	}
 
-	return body, consumed, diags
+	return body, consumed, diags, closedBy == closedByCloser
 }
 
 // readQuizPollBody devuelve las líneas crudas del cuerpo y cuántas líneas

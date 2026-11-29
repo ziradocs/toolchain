@@ -276,6 +276,9 @@ yarn add package-name
 - Do not leave a `:::code-item{title="..."}` tab outside a recognized
   `:::code-group`/`::::code-group` wrapper — that produces an orphaned tab
   (`CODEGROUP002` — error) instead of a working code group.
+- In strict, close the group with a `:::` line. Without it the group ends
+  at the next `SLIDE` or `SECTION`, or at the end of the file, with the
+  warning `CODEGROUP004`.
 
 ## Table
 

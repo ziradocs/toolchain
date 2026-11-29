@@ -32,6 +32,11 @@ func (p *CodeParser) CanParse(line string, mode string) bool {
 	return false
 }
 
+// delimitedBody: el cuerpo de un CODE es literal y termina por sangría, así
+// que una línea más sangrada que el CODE es código aunque empiece con SLIDE
+// (ver DelimitedBody). Nunca queda Unclosed.
+func (*CodeParser) delimitedBody() {}
+
 // Parse extracts a code block element
 func (p *CodeParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	if startIndex >= len(ctx.Lines) {

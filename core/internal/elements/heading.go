@@ -186,6 +186,11 @@ func (a *HeadingAnchors) Unique(text string) string {
 	return a.set.Unique(headingPrefixed(text))
 }
 
+// Clone es una copia de a que se puede usar sin cambiar a.
+func (a *HeadingAnchors) Clone() HeadingAnchors {
+	return HeadingAnchors{set: a.set.Clone()}
+}
+
 // Reserve registra un anchor declarado por el autor. Devuelve false si ya se
 // había usado, en cuyo caso el caller reporta el duplicado.
 func (a *HeadingAnchors) Reserve(anchor string) bool {

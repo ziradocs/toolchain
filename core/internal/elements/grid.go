@@ -387,11 +387,13 @@ func (p *GridParser) parseStrictGrid(ctx *ParseContext, startIndex int) *ParseRe
 			inColumn = false
 		}
 	}
-	finish := func() *ParseResult {
+	// finish cierra el grid; closed dice si terminó en su <<end>> (ver
+	// DelimitedBody).
+	finish := func(closed bool) *ParseResult {
 		flushColumn()
 		gridElement.Columns = columns
 		gridElement.Content = strings.Join(stray, "\n")
-		return &ParseResult{Element: gridElement, ConsumedLines: consumed, Diagnostics: diags}
+		return &ParseResult{Element: gridElement, ConsumedLines: consumed, Diagnostics: diags, Unclosed: !closed}
 	}
 
 	for i := startIndex + 1; i < len(ctx.Lines); i++ {
@@ -401,21 +403,22 @@ func (p *GridParser) parseStrictGrid(ctx *ParseContext, startIndex int) *ParseRe
 		switch {
 		case trimmedLine == "<<end>>":
 			consumed++
-			return finish()
+			return finish(true)
 		case ctx.IsBlockBoundary(line):
 			// Defensivo: un grid sin <<end>> (input malformado). No consumir
 			// esta línea — dejar que el parser principal la maneje como el
 			// inicio del siguiente slide. SOLO dispara en un límite de bloque
-			// (ctx.IsBlockBoundary: columna 0, o en una presentación lo que el
-			// separador de láminas lee como SLIDE, sangrado menos de dos
-			// espacios): una línea de CONTENIDO indentada
+			// (ctx.IsBlockBoundary: columna 0; lo que el separador de láminas
+			// lee como SLIDE sangrado menos de dos espacios, solo si el grid no
+			// llega a su <<end>>, ver DelimitedBody): una línea de CONTENIDO
+			// indentada
 			// que casualmente empieza con "SLIDE " (p. ej. el texto
 			// "SLIDE overview" dentro de una columna) NO es un límite — el grid
 			// es <<end>>-delimitado, así que se preserva como contenido. Como
 			// formatStrictElement siempre indenta el cuerpo del grid, ese texto
 			// se re-emite indentado y nunca se confunde con un límite al
 			// reparsear (round-trip estable).
-			return finish()
+			return finish(false)
 		case trimmedLine == "<<column>>":
 			flushColumn()
 			inColumn = true
@@ -481,8 +484,12 @@ func (p *GridParser) parseStrictGrid(ctx *ParseContext, startIndex int) *ParseRe
 	}
 
 	// EOF sin <<end>>: cerrar con lo acumulado.
-	return finish()
+	return finish(false)
 }
+
+// delimitedBody: el cuerpo de un <<grid>> termina en su <<end>> (ver
+// DelimitedBody).
+func (*GridParser) delimitedBody() {}
 
 // leadingSpaceCount cuenta los espacios (solo ' ') al inicio de line. El
 // formatter indenta con espacios (indent() en formatter/util.go usa

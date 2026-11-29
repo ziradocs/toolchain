@@ -673,24 +673,72 @@ func (p *strictBody) parseIndentedElements(
 	}
 }
 
-// runElement corre parser sobre la línea actual con ctx. Ningún elemento lee
-// más allá del límite de bloque siguiente (ctx.IsBlockBoundary, el mismo
-// criterio con que el separador abre la lámina o la sección siguiente): si el
-// resultado llega a esa línea, el elemento se vuelve a leer con las líneas
-// cortadas antes de ella, como si el bloque terminara ahí, y se queda con
-// ese resultado y sus diagnósticos. Así un elemento que no corta por su
-// cuenta en una forma del límite (un TEXT o un CODE antes de un "\tSLIDE",
-// un :::note sin cerrar antes de un "SLIDE\u00a0content") termina igual que
-// antes de un "SLIDE" en columna 0, en vez de tragarse la lámina siguiente.
-// Los que ya cortan en el límite no llegan a leerse dos veces.
+// runElement lee con parser el elemento de la línea actual. Ninguno se traga
+// la lámina o la sección siguiente, salvo que esté dentro de un cuerpo
+// delimitado que cierra:
+//
+//   - Un elemento sin cuerpo delimitado (TEXT, POINTS, QUOTE, @notes…) se
+//     lee con el límite de bloque de este cuerpo (ctx.IsBlockBoundary: en una
+//     lámina, también lo que el separador de láminas lee como SLIDE, como un
+//     "\tSLIDE" o un "SLIDE\u00a0content"), y termina ahí como antes de un
+//     "SLIDE" en columna 0 (readElement).
+//   - Uno con cuerpo delimitado (elements.DelimitedBody: CODE, <<mermaid>>,
+//     <<math>>, :::…) se lee primero con el límite de columna 0 solo, como
+//     siempre: una línea de su cuerpo que empieza con SLIDE es contenido. Si
+//     no cierra (ParseResult.Unclosed) y tomó una línea que el separador de
+//     láminas lee como SLIDE, se vuelve a leer con el límite de la lámina.
+//
+// Leer dos veces supone que Parse no cambia nada fuera de su resultado. Lo
+// único que un parser puede cambiar es la cuenta de anchors de encabezados,
+// por ctx.HeadingAnchor (los de un bloque ":::x{typed}"), así que cada lectura
+// la hace sobre su propia copia (tryRead) y solo la que se queda la pasa al
+// deck (TestStrictUnclosedTypedBlockAnchorsCountOnce).
 func (p *strictBody) runElement(parser elements.ElementParser, ctx *elements.ParseContext) *elements.ParseResult {
-	result := parser.Parse(ctx, p.currentLine)
+	if _, delimited := parser.(elements.DelimitedBody); delimited && ctx.SlideBoundaries {
+		closedCtx := *ctx
+		closedCtx.SlideBoundaries = false
+		result, keep := p.tryRead(parser, &closedCtx)
+		if !result.Unclosed || p.boundaryWithin(ctx, result.ConsumedLines) < 0 {
+			keep()
+			return result
+		}
+	}
+	return p.readElement(parser, ctx)
+}
+
+// readElement lee el elemento con ctx. Si el resultado llega al límite de
+// bloque siguiente (ctx.IsBlockBoundary), lo vuelve a leer con las líneas
+// cortadas antes de él, como si el bloque terminara ahí: así un elemento que
+// no corta por su cuenta en esa línea termina igual que antes de un "SLIDE"
+// en columna 0.
+func (p *strictBody) readElement(parser elements.ElementParser, ctx *elements.ParseContext) *elements.ParseResult {
+	result, keep := p.tryRead(parser, ctx)
 	if b := p.boundaryWithin(ctx, result.ConsumedLines); b >= 0 {
 		cut := *ctx
 		cut.Lines = p.lines[:b]
-		result = parser.Parse(&cut, p.currentLine)
+		result, keep = p.tryRead(parser, &cut)
 	}
+	keep()
 	return result
+}
+
+// tryRead corre parser con ctx sobre una copia de los anchors del deck, que
+// la copia reemplaza cuando se llama a keep.
+func (p *strictBody) tryRead(parser elements.ElementParser, ctx *elements.ParseContext) (result *elements.ParseResult, keep func()) {
+	var scratch *elements.HeadingAnchors
+	c := *ctx
+	c.HeadingAnchor = func(text string) string {
+		if scratch == nil {
+			a := p.headingAnchors.Clone()
+			scratch = &a
+		}
+		return scratch.Unique(text)
+	}
+	return parser.Parse(&c, p.currentLine), func() {
+		if scratch != nil {
+			p.headingAnchors = *scratch
+		}
+	}
 }
 
 // boundaryWithin es el índice de la primera línea de límite de bloque
@@ -712,13 +760,16 @@ func (p *strictBody) boundaryWithin(ctx *elements.ParseContext, consumed int) in
 // factoriza el patrón que los 14 repetían idéntico.
 //
 // Acota (clamp) ConsumedLines para que ningún elemento pueda avanzar más
-// allá del siguiente límite de bloque strict (ctx.IsBlockBoundary) — defensa
-// en profundidad para la clase de bug de issue #107. Con runElement, que
-// vuelve a leer el elemento antes del límite, no debería disparar nunca; si
-// lo hace, es un camino nuevo que no pasó por runElement. Recortar en
-// silencio dejaría el AST con un elemento que ya absorbió contenido ajeno
-// (p. ej. un chart.Title tomado de la slide siguiente), así que el clamp
-// siempre emite un error nombrando al elemento, nunca recorta callado.
+// allá del siguiente SLIDE o SECTION de columna 0 (ctx.IsBlockBoundary sin
+// SlideBoundaries) — defensa en profundidad para la clase de
+// bug de issue #107. Con runElement no debería disparar nunca; si lo hace, es
+// un camino nuevo que no pasó por runElement o un parser de cuerpo
+// delimitado que no corta en la columna 0. Una línea SLIDE no canónica dentro
+// de un cuerpo delimitado cerrado es contenido, así que no cuenta acá.
+// Recortar en silencio dejaría el AST con un elemento que ya absorbió
+// contenido ajeno (p. ej. un chart.Title tomado de la slide siguiente), así
+// que el clamp siempre emite un error nombrando al elemento, nunca recorta
+// callado.
 func (p *strictBody) applyElementResult(result *elements.ParseResult, elementName string) ast.Element {
 	if result.Error != nil {
 		// En la línea interna a la que apunta el error, si trae una
@@ -728,7 +779,9 @@ func (p *strictBody) applyElementResult(result *elements.ParseResult, elementNam
 	p.diagnostics = append(p.diagnostics, result.Diagnostics...)
 
 	consumed := result.ConsumedLines
-	if i := p.boundaryWithin(p.parseContext(), consumed); i >= 0 {
+	columnZero := p.parseContext()
+	columnZero.SlideBoundaries = false
+	if i := p.boundaryWithin(columnZero, consumed); i >= 0 {
 		// El mensaje no lleva número de línea: un @include o un node-id
 		// lo mueven y el texto no se remapea con la posición. La línea
 		// culpable se nombra por su contenido.

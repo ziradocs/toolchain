@@ -367,8 +367,13 @@ func (p *SpecialBlockParser) Parse(ctx *ParseContext, startIndex int) *ParseResu
 		ConsumedLines: consumed,
 		Error:         nil,
 		Diagnostics:   nestedDiagnostics,
+		Unclosed:      !closed,
 	}
 }
+
+// delimitedBody: el cuerpo de un bloque ":::" termina en su ":::" (ver
+// DelimitedBody).
+func (*SpecialBlockParser) delimitedBody() {}
 
 // UnclosedSpecialBlockRuleID es el diagnóstico de un bloque ":::" sin su
 // ":::" de cierre. El parser de elementos lo emite como warning en todos los

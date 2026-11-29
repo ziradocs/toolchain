@@ -78,5 +78,9 @@ func (p *MetricParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	}
 	m := ast.NewMetricElement(pos)
 	m.Label, m.Value, m.Delta, m.Trend, m.Caption = body.Label, body.Value, body.Delta, body.Trend, body.Caption
-	return &ParseResult{Element: m, ConsumedLines: consumed, Diagnostics: diags}
+	return &ParseResult{Element: m, ConsumedLines: consumed, Diagnostics: diags, Unclosed: closedBy != closedByCloser}
 }
+
+// delimitedBody: el cuerpo de un <<metric>> termina en su <<end>> (ver
+// DelimitedBody).
+func (*MetricParser) delimitedBody() {}

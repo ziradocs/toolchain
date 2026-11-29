@@ -93,8 +93,10 @@ type ParseContext struct {
 	// SlideBoundaries lo fija strictBody en el cuerpo de un SLIDE de una
 	// presentación strict: ahí el separador de láminas también abre la lámina
 	// siguiente con un SLIDE sangrado menos de dos espacios o seguido de otro
-	// espacio Unicode (ver OpensStrictBlock). En un documento, en el cuerpo de
-	// una columna tipada y en flex queda en false.
+	// espacio Unicode (ver OpensStrictBlock). Para un elemento de cuerpo
+	// delimitado (DelimitedBody) queda en false mientras su cuerpo cierre. En
+	// un documento, en el cuerpo de una columna tipada y en flex queda en
+	// false.
 	SlideBoundaries bool
 }
 
@@ -127,6 +129,32 @@ type ParseResult struct {
 	// severidad Error), estos diagnósticos conservan la severidad que el
 	// ElementParser les asigne (típicamente Warning).
 	Diagnostics []diagnostics.Diagnostic
+
+	// Unclosed lo fija un parser de cuerpo delimitado (DelimitedBody) cuando
+	// el cuerpo no llegó a su propio cierre (`<<end>>`, `:::`, `@enduml`…):
+	// terminó en el fin de las líneas, en un `---`, en un límite de bloque
+	// (ctx.IsBlockBoundary) o, en un `<<quiz>>`, `<<poll>>` o `<<metric>>`, por
+	// sangría.
+	Unclosed bool
+}
+
+// DelimitedBody lo implementa un ElementParser cuyo cuerpo tiene un final
+// propio: un cierre explícito (`<<math>>`, `<<plantuml>>`, `<<chart>>`,
+// `<<grid>>`, `<<quiz>>`, `<<poll>>`, `<<metric>>`, un bloque `:::` y
+// `:::code-group`) o la sangría de un cuerpo literal (CODE y `<<mermaid>>`,
+// que nunca quedan Unclosed). Dentro de ese cuerpo una línea es contenido,
+// diga lo que diga, y el límite es solo el de columna 0: strictBody lo lee
+// con SlideBoundaries en false. Si el cuerpo no cierra
+// (ParseResult.Unclosed) y tomó una línea que el separador de láminas lee
+// como SLIDE, lo vuelve a leer con SlideBoundaries, para que no se trague la
+// lámina.
+//
+// Un ElementParser sin DelimitedBody (TEXT, POINTS, CHECKLIST, IMAGE, TABLE,
+// QUOTE, `@notes`…) se lee siempre con SlideBoundaries: su cuerpo no tiene
+// otro final que el elemento o la lámina siguiente.
+type DelimitedBody interface {
+	ElementParser
+	delimitedBody()
 }
 
 // LineError es el Error de un ElementParser que es de una línea interna del
@@ -363,7 +391,9 @@ func IsStrictBlockBoundary(rawLine string) bool {
 
 // OpensStrictBlock es el límite de bloque strict: reporta si rawLine (sin
 // recortar) abre el bloque siguiente, con el mismo criterio que el separador
-// que lo va a leer. Ningún elemento strict lee más allá de esa línea.
+// que lo va a leer. Ningún elemento strict lee más allá de esa línea, salvo
+// que sea de la segunda forma de abajo y esté dentro de un cuerpo delimitado
+// que cierra (DelimitedBody).
 //
 //   - "SLIDE" o "SECTION" en columna 0 seguido del fin de la línea, un
 //     espacio o un tab (IsStrictBlockBoundary), en los dos dialectos. Es lo

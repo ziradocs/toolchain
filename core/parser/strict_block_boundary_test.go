@@ -4,12 +4,14 @@
 package parser
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
+	"go.ziradocs.com/core/v2/internal/elements"
 	"go.ziradocs.com/core/v2/util"
 )
 
@@ -18,8 +20,10 @@ import (
 // (" SLIDE", "\tSLIDE") o con otro espacio Unicode después de la palabra
 // (no-break space, em space, VT, FF). Varios elementos se tragaban esa línea
 // como texto y la lámina siguiente se perdía sin diagnóstico. Ahora esa
-// línea es el límite de bloque para todos (elements.OpensStrictBlock): la
-// fuente se lee igual que con el SLIDE escrito en columna 0.
+// línea termina un elemento sin cuerpo delimitado, o uno delimitado que no
+// cierra, como el SLIDE escrito en columna 0. Dentro de un cuerpo delimitado
+// que cierra (un CODE, un <<mermaid>>, un <<math>> con su <<end>>…) sigue
+// siendo contenido, como antes.
 
 // slideLineForms son las formas de la línea SLIDE que el separador lee y que
 // no son el "SLIDE " de columna 0.
@@ -34,27 +38,28 @@ var slideLineForms = map[string]string{
 	"NBSP antes":     " SLIDE content",
 }
 
-// slideBoundaryBodies son elementos que se tragaban alguna de esas formas.
+// slideBoundaryBodies son elementos sin cuerpo delimitado, o delimitados sin
+// cerrar, que se tragaban alguna de esas formas.
 var slideBoundaryBodies = map[string]string{
-	"QUOTE":                "  QUOTE\n    Una cita.\n",
-	"QUOTE con autor":      "  QUOTE\n    Una cita.\n    AUTHOR: Ana\n",
-	"@notes":               "  @notes\n    una nota\n",
-	":::note sin cerrar":   "  :::note\n  hola\n",
-	":::note{typed} abier": "  :::note{typed}\n  TEXT\n    hola\n",
-	"<<plantuml>> abierto": "  <<plantuml>>\n    @startuml\n    A -> B\n",
-	"<<math>> abierto":     "  <<math>>\n    x^2\n",
-	"TEXT":                 "  TEXT\n    hola\n",
-	"CODE":                 "  CODE python\n    x = 1\n",
-	"<<mermaid>>":          "  <<mermaid>>\n    graph TD\n      A-->B\n",
-	"<<metric>>":           "  <<metric>>\n    value: 10\n",
-	"<<quiz>>":             "  <<quiz>>\n    question: q\n",
-	"<<poll>>":             "  <<poll>>\n    question: q\n",
-	"TEXT vacío":           "  TEXT\n",
-	"POINTS vacío":         "  POINTS\n",
-	"CHECKLIST vacío":      "  CHECKLIST\n",
-	"IMAGE sin cuerpo":     "  IMAGE \"a.png\"\n",
-	"TABLE vacío":          "  TABLE\n",
-	"<<grid>> sin <<end>>": "  <<grid>>\n    <<column>>\n      a\n",
+	"QUOTE":                 "  QUOTE\n    Una cita.\n",
+	"QUOTE con autor":       "  QUOTE\n    Una cita.\n    AUTHOR: Ana\n",
+	"@notes":                "  @notes\n    una nota\n",
+	":::note sin cerrar":    "  :::note\n  hola\n",
+	":::note{typed} abier":  "  :::note{typed}\n  TEXT\n    hola\n",
+	"<<plantuml>> abierto":  "  <<plantuml>>\n    @startuml\n    A -> B\n",
+	"<<math>> abierto":      "  <<math>>\n    x^2\n",
+	"TEXT":                  "  TEXT\n    hola\n",
+	"<<metric>>":            "  <<metric>>\n    value: 10\n",
+	"<<quiz>>":              "  <<quiz>>\n    question: q\n",
+	"<<poll>>":              "  <<poll>>\n    question: q\n",
+	"TEXT vacío":            "  TEXT\n",
+	"POINTS vacío":          "  POINTS\n",
+	"CHECKLIST vacío":       "  CHECKLIST\n",
+	"IMAGE sin cuerpo":      "  IMAGE \"a.png\"\n",
+	"TABLE vacío":           "  TABLE\n",
+	"<<grid>> sin <<end>>":  "  <<grid>>\n    <<column>>\n      a\n",
+	":::code-group abierto": "  :::code-group\n  ```js [a]\n  x\n  ```\n",
+	"fence sin cerrar":      "  :::code-group\n  ```js [a]\n  x\n",
 }
 
 // canonicalSlideErrors son los errores con su línea; en el mensaje, la forma
@@ -71,7 +76,7 @@ func canonicalSlideErrors(diags []diagnostics.Diagnostic, form string) []string 
 	return out
 }
 
-func TestStrictSlideLine_EndsEveryElementLikeColumnZero(t *testing.T) {
+func TestStrictSlideLine_EndsOpenOrUnclosedElementLikeColumnZero(t *testing.T) {
 	head := quoteBoundaryFrontMatter + "SLIDE content\n  title: \"A\"\n"
 	rest := "\n  title: \"B\"\n  TEXT\n    fin\n"
 	for bodyName, body := range slideBoundaryBodies {
@@ -145,20 +150,27 @@ func TestStrictSlideLine_DocumentKeepsColumnZeroBoundary(t *testing.T) {
 
 // Un :::code-group sin su ":::" antes del SLIDE o SECTION siguiente se
 // tragaba ese límite, con o sin línea en blanco, y el parser lo cortaba con un
-// error interno. Ahora termina ahí con un error claro en su línea, y el
-// bloque siguiente empieza bien.
-func TestStrictCodeGroup_UnclosedBeforeNextBlock(t *testing.T) {
+// error interno; al final del archivo se leía sin diagnóstico. Ahora termina
+// en el bloque siguiente, y en los dos casos da el mismo aviso CODEGROUP004
+// en su línea, sin errores.
+func TestStrictCodeGroup_UnclosedWarnsBeforeNextBlockAndAtEOF(t *testing.T) {
 	group := "  :::code-group\n  ```js [a]\n  x\n  ```\n"
 	openFence := "  :::code-group\n  ```js [a]\n  x\n"
+	slideA := quoteBoundaryFrontMatter + "SLIDE content\n  title: \"A\"\n"
+	slideB := "SLIDE content\n  title: \"B\"\n  TEXT\n    fin\n"
 	cases := []struct {
-		name, dialect, src string
+		name, dialect, src, where string
+		blocks                    int
 	}{
-		{"pegado", "slides", quoteBoundaryFrontMatter + "SLIDE content\n  title: \"A\"\n" + group + "SLIDE content\n  title: \"B\"\n  TEXT\n    fin\n"},
-		{"línea en blanco", "slides", quoteBoundaryFrontMatter + "SLIDE content\n  title: \"A\"\n" + group + "\nSLIDE content\n  title: \"B\"\n  TEXT\n    fin\n"},
-		{"fence sin cerrar", "slides", quoteBoundaryFrontMatter + "SLIDE content\n  title: \"A\"\n" + openFence + "SLIDE content\n  title: \"B\"\n  TEXT\n    fin\n"},
-		{"SLIDE con tab", "slides", quoteBoundaryFrontMatter + "SLIDE content\n  title: \"A\"\n" + group + "\tSLIDE content\n  title: \"B\"\n  TEXT\n    fin\n"},
-		{"documento", "document", quoteBoundaryFrontMatter + "SECTION \"A\"\n" + group + "SECTION \"B\"\n  TEXT\n    fin\n"},
-		{"documento, fence sin cerrar", "document", quoteBoundaryFrontMatter + "SECTION \"A\"\n" + openFence + "SECTION \"B\"\n  TEXT\n    fin\n"},
+		{"pegado", "slides", slideA + group + slideB, "the next block (SLIDE content)", 2},
+		{"línea en blanco", "slides", slideA + group + "\n" + slideB, "the next block (SLIDE content)", 2},
+		{"fence sin cerrar", "slides", slideA + openFence + slideB, "the next block (SLIDE content)", 2},
+		{"SLIDE con tab", "slides", slideA + group + "\t" + slideB, "the next block (SLIDE content)", 2},
+		{"fin del archivo", "slides", slideA + group, "the end of what contains it", 1},
+		{"fin del archivo, fence sin cerrar", "slides", slideA + openFence, "the end of what contains it", 1},
+		{"documento", "document", quoteBoundaryFrontMatter + "SECTION \"A\"\n" + group + "SECTION \"B\"\n  TEXT\n    fin\n", "the next block (SECTION \"B\")", 2},
+		{"documento, fence sin cerrar", "document", quoteBoundaryFrontMatter + "SECTION \"A\"\n" + openFence + "SECTION \"B\"\n  TEXT\n    fin\n", "the next block (SECTION \"B\")", 2},
+		{"documento, fin del archivo", "document", quoteBoundaryFrontMatter + "SECTION \"A\"\n" + group, "the end of what contains it", 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -169,32 +181,157 @@ func TestStrictCodeGroup_UnclosedBeforeNextBlock(t *testing.T) {
 			} else {
 				doc, diags = New(util.NewNoop()).Parse(tc.src, "s.slidelang")
 			}
-			noInternalError(t, diags)
+			if errs := errorsOf(diags); len(errs) > 0 {
+				t.Errorf("want no errors, got %q", errs)
+			}
 			groupLine := strings.Count(tc.src[:strings.Index(tc.src, ":::code-group")], "\n") + 1
-			var found []string
+			var warns []string
 			for _, d := range diags {
-				if d.IsError() {
-					found = append(found, d.Message)
-					if d.Position.Line != groupLine || !strings.Contains(d.Message, `":::code-group" is never closed with ":::"`) {
-						t.Errorf("want only the never-closed error on line %d, got %q on line %d", groupLine, d.Message, d.Position.Line)
+				if d.RuleID == elements.UnclosedCodeGroupRuleID {
+					warns = append(warns, d.Message)
+					if !d.IsWarning() || d.Position.Line != groupLine || !strings.Contains(d.Message, `":::code-group" is never closed with ":::": it takes everything up to `+tc.where) {
+						t.Errorf("want the never-closed warning up to %s on line %d, got %s %q on line %d", tc.where, groupLine, d.Severity, d.Message, d.Position.Line)
 					}
 				}
 			}
-			if len(found) != 1 {
-				t.Errorf("want one error, got %q", found)
+			if len(warns) != 1 {
+				t.Errorf("want one %s, got %q", elements.UnclosedCodeGroupRuleID, warns)
 			}
-			if doc == nil || len(doc.ContentBlocks) != 2 {
-				t.Fatalf("want two blocks, got %+v", doc)
+			if doc == nil || len(doc.ContentBlocks) != tc.blocks {
+				t.Fatalf("want %d blocks, got %+v", tc.blocks, doc)
 			}
-			if cg, ok := doc.ContentBlocks[0].Elements[0].(*ast.CodeGroupElement); !ok || len(cg.CodeBlocks) != 1 || cg.CodeBlocks[0].Content != "x" {
+			// Una fence sin cerrar al final del archivo se queda con su salto
+			// de línea final, como antes.
+			if cg, ok := doc.ContentBlocks[0].Elements[0].(*ast.CodeGroupElement); !ok || len(cg.CodeBlocks) != 1 || strings.TrimSuffix(cg.CodeBlocks[0].Content, "\n") != "x" {
 				t.Errorf("want the group with its fence, got %+v", doc.ContentBlocks[0].Elements[0])
 			}
 		})
 	}
 
-	// Al final del archivo se lee como antes, sin diagnóstico.
-	_, diags := New(util.NewNoop()).Parse(quoteBoundaryFrontMatter+"SLIDE content\n  title: \"A\"\n"+group, "s.slidelang")
-	if errs := errorsOf(diags); len(errs) > 0 {
-		t.Errorf("at the end of the file: want no errors, as before, got %q", errs)
+	// Con su ":::", nada.
+	_, diags := New(util.NewNoop()).Parse(slideA+group+"  :::\n", "s.slidelang")
+	if len(diags) > 0 {
+		t.Errorf("a closed group: want no diagnostics, got %v", diags)
+	}
+}
+
+// Dentro de un cuerpo delimitado que cierra, una línea que el separador de
+// láminas leería como SLIDE es contenido, como antes: el cuerpo de un CODE
+// son las líneas más sangradas que él (un tab cuenta cuatro), y el de un
+// <<plantuml>> o un ":::" llega a su cierre. Con el límite de la lámina
+// aplicado también ahí, el Go de gofmt de abajo partía el CODE en una lámina
+// "SLIDE TokenType = iota" y el build fallaba. Los valores son los de
+// v2.62.0.
+func TestStrictSlideLine_ClosedBodyKeepsTheLine(t *testing.T) {
+	head := quoteBoundaryFrontMatter + "SLIDE content\n  title: \"A\"\n"
+	next := "SLIDE content\n  title: \"B\"\n  TEXT\n    fin\n"
+	gofmt := "const (\n\tSLIDE TokenType = iota\n\tSECTION\n)"
+	for _, tc := range []struct {
+		name, body, want string
+		errs             []string
+	}{
+		{"CODE con el Go de gofmt", "  CODE go\n\tconst (\n\t\tSLIDE TokenType = iota\n\t\tSECTION\n\t)\n", gofmt, nil},
+		{"CODE{verbatim} con tab", "  CODE{verbatim} go\n    func f() {\n\tSLIDE = 1\n    }\n", "func f() {\n\tSLIDE = 1\n}", nil},
+		{":::code-group con el Go al ras", "  :::code-group\n  ```go [lexer.go]\n" + gofmt + "\n  ```\n  :::\n", gofmt, nil},
+		{"<<plantuml>> con tab", "  <<plantuml>>\n\t@startuml\n\tSLIDE -> API: render\n\tAPI --> SLIDE: html\n\t@enduml\n\n", "@startuml\nSLIDE -> API: render\nAPI --> SLIDE: html\n@enduml", nil},
+		{"<<plantuml>> con un espacio", "  <<plantuml>>\n    @startuml\n SLIDE -> API: render\n    @enduml\n", "@startuml\nSLIDE -> API: render\n@enduml", nil},
+		{"<<mermaid>> con tab y <<end>>", "  <<mermaid>>\n\tsequenceDiagram\n\tSLIDE ->> API: render\n  <<end>>\n", "sequenceDiagram\nSLIDE ->> API: render", nil},
+		{"<<mermaid>> con tab, por sangría", "  <<mermaid>>\n\tsequenceDiagram\n\tSLIDE ->> API: render\n", "sequenceDiagram\nSLIDE ->> API: render", nil},
+		{"<<math>> con <<end>>", "  <<math>>\n    x^2\n SLIDE content\n  <<end>>\n", "x^2\nSLIDE content", nil},
+		{":::note con :::", "  :::note\n  hola\n SLIDE content\n  :::\n", "hola\nSLIDE content", nil},
+		{"<<grid>> con <<end>>", "  <<grid>>\n    <<column>>\n      a\n SLIDE content\n    <<column>>\n      b\n  <<end>>\n", "    a\nSLIDE content", nil},
+		// Una columna tipada mal sangrada sigue siendo el error de siempre,
+		// en vez de un build que descarta la segunda columna.
+		{"<<grid>> con columna tipada mal sangrada", "  <<grid>>\n    <<column typed>>\n      TEXT\n        a\n\tSLIDE content\n    <<column>>\n      b\n  <<end>>\n", "    b",
+			[]string{"+12 the body of a typed column must be indented under its <<column typed>> marker"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, eol := range []string{"\n", "\r\n"} {
+				src := strings.ReplaceAll(head+tc.body+next, "\n", eol)
+				doc, diags := New(util.NewNoop()).Parse(src, "s.slidelang")
+				var errs []string
+				for _, d := range diags {
+					if d.IsError() {
+						errs = append(errs, fmt.Sprintf("+%d %s", d.Position.Line, d.Message))
+					}
+					if d.RuleID == "STRICT003" {
+						t.Errorf("want no discarded line, got %q", d.Message)
+					}
+				}
+				if !reflect.DeepEqual(errs, tc.errs) {
+					t.Errorf("errors: got %q, want %q", errs, tc.errs)
+				}
+				if doc == nil || len(doc.ContentBlocks) != 2 || doc.ContentBlocks[0].Title != "A" || doc.ContentBlocks[1].Title != "B" {
+					t.Fatalf("want slides A and B, got %+v", doc)
+				}
+				if els := doc.ContentBlocks[0].Elements; len(els) != 1 || delimitedContent(t, els[0]) != tc.want {
+					t.Errorf("want one element with %q, got %+v", tc.want, els)
+				}
+			}
+		})
+	}
+}
+
+// delimitedContent es el contenido del elemento de cuerpo delimitado el: el
+// del código, el diagrama o la fórmula, el de la primera fence de un
+// :::code-group, y el de la última columna de un <<grid>> con columnas.
+func delimitedContent(t *testing.T, el ast.Element) string {
+	t.Helper()
+	switch e := el.(type) {
+	case *ast.CodeElement:
+		return e.Content
+	case *ast.CodeGroupElement:
+		if len(e.CodeBlocks) > 0 {
+			return e.CodeBlocks[0].Content
+		}
+	case *ast.PlantUMLElement:
+		return e.Content
+	case *ast.MermaidElement:
+		return e.Content
+	case *ast.MathElement:
+		return e.Content
+	case *ast.SpecialBlockElement:
+		return e.Content
+	case *ast.GridElement:
+		for _, c := range e.Columns {
+			if c.Content != "" {
+				return c.Content
+			}
+		}
+	}
+	t.Errorf("unexpected element %T", el)
+	return ""
+}
+
+// Un bloque ":::x{typed}" sin cerrar antes de un "\tSLIDE" se lee dos veces:
+// primero hasta el límite de columna 0 y, como no cierra, otra vez cortado
+// antes del "\tSLIDE". Sus encabezados no cuentan dos veces en los anchors
+// del deck: el "### Uno" de la lámina B es heading-uno-2, como con el SLIDE en
+// columna 0, y no heading-uno-3.
+func TestStrictUnclosedTypedBlockAnchorsCountOnce(t *testing.T) {
+	a := quoteBoundaryFrontMatter + "SLIDE content\n  title: \"A\"\n  :::note{typed}\n  ### Uno\n  texto\n"
+	b := "  title: \"B\"\n  :::note{typed}\n  ### Uno\n  otro\n  :::\n"
+	for _, form := range []string{"SLIDE content", "\tSLIDE content", " SLIDE content", "SLIDE content"} {
+		doc, diags := New(util.NewNoop()).Parse(a+form+"\n"+b, "s.slidelang")
+		noInternalError(t, diags)
+		if doc == nil || len(doc.ContentBlocks) != 2 {
+			t.Fatalf("%q: want two slides, got %+v", form, doc)
+		}
+		var ids []string
+		for _, cb := range doc.ContentBlocks {
+			sb, ok := cb.Elements[0].(*ast.SpecialBlockElement)
+			if !ok || len(sb.Elements) == 0 {
+				t.Fatalf("%q: want a typed block, got %+v", form, cb.Elements[0])
+			}
+			h, _ := sb.Elements[0].(*ast.TextElement)
+			if h == nil {
+				t.Fatalf("%q: want the heading, got %+v", form, sb.Elements[0])
+			}
+			ids = append(ids, h.Content)
+		}
+		want := []string{`<h3 id="heading-uno">Uno</h3>`, `<h3 id="heading-uno-2">Uno</h3>`}
+		if !reflect.DeepEqual(ids, want) {
+			t.Errorf("%q: headings %q, want %q", form, ids, want)
+		}
 	}
 }
