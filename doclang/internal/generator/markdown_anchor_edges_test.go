@@ -350,3 +350,18 @@ func TestMarkdownTOCEntryTakenByEarlierHeading(t *testing.T) {
 	const held = "# 1 Seccion 2\n\nDos.\n\n## Введение!\n\nUno.\n\n# Введение\n\nTres.\n"
 	markdownMustContain(t, held, GeneratorOptions{TOC: true}, "# 1 Seccion 2 {#1-seccion-2}\n", "# Введение {#seccion-2}\n", "- [Введение](#seccion-2)\n")
 }
+
+// Cuando una sección declara su id porque un encabezado se queda con su
+// entrada de la tabla, ese id pasa a ser un destino que defender en el resto
+// de la pasada: `# 3 Seccion`, que Pandoc deriva seccion (se salta el
+// número) y numera seccion-2, viene después del `## Введение!` que hizo
+// declarar a la sección y se quedaría con su seccion-2, así que también
+// declara el suyo.
+func TestMarkdownTOCDeclaredSectionIDIsDefendedLater(t *testing.T) {
+	const src = "# Intro\n\nx\n\n## Введение!\n\ny\n\n# 1 Seccion\n\na\n\n# 2 Seccion\n\nb\n\n# 3 Seccion\n\nc\n\n# Введение\n\nd\n"
+	md := markdownMustContain(t, src, GeneratorOptions{TOC: true},
+		"# 3 Seccion {#3-seccion}\n", "# Введение {#seccion-2}\n", "- [Введение](#seccion-2)\n", "# 1 Seccion\n", "# 2 Seccion\n")
+	if strings.Count(md, "{#") != 2 {
+		t.Errorf("solo `3 Seccion` y la sección declaran su id:\n%s", md)
+	}
+}

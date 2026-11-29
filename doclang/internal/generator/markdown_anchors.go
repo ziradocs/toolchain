@@ -371,10 +371,14 @@ type markdownHeading struct {
 //     el título del documento, el de la tabla de contenido o un # escrito
 //     como texto (en una cita), que no tienen id, no se toca.
 //
-// Es lineal en el número de encabezados salvo en un caso: si una sección pasa
-// a declarar su id porque un encabezado se queda con su entrada de la tabla,
-// y otro anterior ya tenía ese id en Pandoc, la pasada vuelve a empezar (una
-// vez por cada sección así).
+// Es una pasada en orden de documento que vuelve a empezar solo cuando, con
+// tabla de contenido, una sección pasa a declarar su id y un encabezado
+// anterior ya tenía ese id en Pandoc. Pasa de dos maneras: un encabezado se
+// queda con la entrada de la tabla de la sección (su título en minúsculas),
+// o la sección misma se queda con el destino de otro y declara el suyo. Cada
+// reinicio agrega al menos una declaración, así que el peor caso es
+// cuadrático; hace falta una cadena de títulos que crecen, de miles de
+// caracteres, para notarlo.
 //
 // Una entrada de la tabla de contenido apunta al id de su sección si la
 // sección lo declara, y si no al título en minúsculas. Un vínculo cuyo id no
@@ -419,7 +423,8 @@ func planMarkdownAnchors(headings []markdownHeading, linked map[string]bool, toc
 	// Una pasada en orden de documento, como reparte Pandoc: lo que decide un
 	// encabezado solo cambia los ids de los que vienen después, así que cada
 	// uno se decide con el id que de verdad le toca. Solo se vuelve a empezar
-	// si una sección pasa a declarar su id y un encabezado anterior ya se
+	// si una sección pasa a declarar su id (por su entrada de la tabla o
+	// porque se quedó con un destino ajeno) y un encabezado anterior ya se
 	// quedó con él.
 	for {
 		owner, tocKey := markdownAnchorOwners(headings, byID, linked, declared, toc)

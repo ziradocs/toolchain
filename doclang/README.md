@@ -160,7 +160,10 @@ line runs to the first `-->`. A backtick or comment that does not close hides no
 CommonMark and Pandoc, the end of a link and an HTML tag win over a code span: a backtick in a
 link title (`` [a](#x "el `") ``) or an attribute (`` <span title="`"> ``) opens nothing.
 doclang only looks 1024 bytes ahead for that end; in a longer link title or tag, a backtick can
-still open a code span.
+still open a code span and hide the links after it on the line. With `# Notas`, `# Notas` and a
+link whose 1,100-character title ends in a backtick, followed on the same line by `[b](#notas-2)`
+and a code span, the second `Notas` is written without `{#notas-2}`, and `[b]` does not reach it
+in Pandoc.
 
 Otherwise the heading has no `{#id}` and the TOC links its title in lowercase, as before #267,
 so `# Введение` with no link to `#seccion` keeps `- [Введение](#введение)`, which GFM and Pandoc
@@ -186,9 +189,13 @@ Known limits, all in Pandoc too:
   first, so a link or `--toc` entry to a section with the same title reaches them, and the
   Markdown declares nothing for it. They do count when Pandoc numbers the headings after them.
 - A `#` that the Markdown writes as text is a heading for Pandoc too: a heading inside a
-  blockquote (`> ## Notas`) or an empty `##`. It has no id in HTML, so if it takes the id a link
-  points to, nothing can be declared for it; it still counts when Pandoc numbers the headings
-  after it.
+  blockquote (`> ## Notas`) or an empty `##`, when a blank line comes before it (Pandoc's
+  `blank_before_header`). It has no id in HTML, so if it takes the id a link points to, nothing
+  can be declared for it; it still counts when Pandoc numbers the headings after it. doclang
+  counts it even without the blank line, where Pandoc reads it as text: with `> cita`, then
+  `> ## Anexo` on the next line, `# Anexo`, `# Anexo` with a link to `#anexo-1`, and `# Anexo 1`,
+  the first section is written `# Anexo {#anexo}`, a `{#id}` nothing needs. Every link still
+  reaches its heading in Pandoc.
 - doclang predicts Pandoc's id from the heading text: letters with their accents, digits, `_`,
   `-` and `.`, from the first letter, with no `_emphasis_` underscores and no `--`, `---` or
   `...` (Pandoc turns them into dashes and an ellipsis). A link whose id Pandoc derives
