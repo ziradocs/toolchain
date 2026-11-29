@@ -78,12 +78,12 @@ func TestDecodeASTKeepsVariableIntegers(t *testing.T) {
 	doc.FrontMatter = NewFrontMatterNode(diagnostics.NewPosition(1, 1))
 	doc.FrontMatter.Variables = map[string]interface{}{
 		"n":   1000000,
-		"big": 9007199254740993,
+		"big": int64(9007199254740993),
 		"u":   uint64(18446744073709551615),
 		"f":   0.00001,
 		"fl":  1000000.0,
-		"l":   []interface{}{9007199254740993, 2.5},
-		"m":   map[string]interface{}{"a": 9007199254740993},
+		"l":   []interface{}{int64(9007199254740993), 2.5},
+		"m":   map[string]interface{}{"a": int64(9007199254740993)},
 		"s":   "9007199254740993",
 	}
 	data, err := json.Marshal(doc)
