@@ -71,6 +71,9 @@ type DOCXGenerator struct {
 	// variables son las del front matter de la generación en curso; las
 	// leyendas de tabla e imagen las sustituyen como el HTML de core.
 	variables map[string]interface{}
+	// headingInner es el HTML interior de cada encabezado que
+	// textWithVariables volvió a armar (ver docx_variables.go).
+	headingInner map[*ast.TextElement]string
 	// opts son las opciones de la generación en curso (servidor de
 	// diagramas, NoNetwork, servidor de tiles).
 	opts GeneratorOptions
@@ -199,6 +202,7 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	g.opts = opts
 	g.unavailable = unavailableCollector{}
 	g.anchorLinks, g.headingAnchors = nil, nil
+	g.headingInner = nil
 	g.logger.Info("DOCX", "Building DOCX document...")
 	// Listas nativas (docx_lists.go): un numbering.xml por documento.
 	g.numbering = &docxNumbering{}
@@ -294,7 +298,7 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	// destino de un link #ancla. Con el código literal de doclang, como el
 	// HTML y el PDF, para que los tres repartan igual.
 	sectionAnchors := renderer.DocumentSectionAnchors(astDoc, true)
-	titlePlan := planDOCXTitle(astDoc, opts.Numbering, sectionAnchors)
+	titlePlan := planDOCXTitle(astDoc, opts.Numbering, sectionAnchors, g.variables)
 
 	// Renderizar frontmatter (título del documento)
 	if err := g.renderFrontMatter(doc, astDoc.FrontMatter, titlePlan); err != nil {
@@ -337,6 +341,9 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	for i := range astDoc.ContentBlocks {
 		block := &astDoc.ContentBlocks[i]
 		title, numbered := block.SectionTitle()
+		// El título de la sección con sus {{variables}}, como el <h1> del
+		// HTML (sin Markdown, fuera de sus code spans).
+		title = fieldVariables(title, flatVariables(g.variables))
 		num := 0
 		if opts.Numbering && numbered {
 			num = sectionNum
@@ -466,17 +473,23 @@ type docxTitlePlan struct {
 	omitTitle     bool
 }
 
-func planDOCXTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string) docxTitlePlan {
+// El título y el encabezado se comparan con sus {{variables}} sustituidas,
+// y el encabezado se escribe así, como sale en el HTML: `# {{title}}` con
+// title: Proyecto es el mismo encabezado que `# Proyecto`, y `# Informe
+// {{author}}` con title: "Informe {{author}}" también se eleva.
+func planDOCXTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string, variables map[string]interface{}) docxTitlePlan {
 	plan := docxTitlePlan{hoistedBlock: -1}
 	if astDoc.FrontMatter == nil || astDoc.FrontMatter.Title == "" {
 		return plan
 	}
-	want := normalizeDOCXTitle(astDoc.FrontMatter.Title)
+	flat := flatVariables(variables)
+	want := normalizeDOCXTitle(fieldVariables(astDoc.FrontMatter.Title, flat))
 	sectionNum := 1
 	contentBefore := false
 	for i := range astDoc.ContentBlocks {
 		block := &astDoc.ContentBlocks[i]
 		title, numbered := block.SectionTitle()
+		title = fieldVariables(title, flat)
 		if title == "" {
 			if len(block.Elements) > 0 {
 				contentBefore = true
@@ -984,6 +997,7 @@ func (g *DOCXGenerator) collectHeadings(astDoc *ast.AST, numbering bool) []TOCEn
 	for _, block := range astDoc.ContentBlocks {
 		// H1 (section title, o Heading si es el bloque de preámbulo)
 		title, numbered := block.SectionTitle()
+		title = fieldVariables(title, flatVariables(g.variables))
 		if title != "" {
 			entryTitle := title
 			if numbering && numbered {
@@ -1002,196 +1016,249 @@ func (g *DOCXGenerator) collectHeadings(astDoc *ast.AST, numbering bool) []TOCEn
 
 		// H1-H6 (text elements with raw HTML or markdown headers)
 		for _, elem := range block.Elements {
-			switch typedElem := elem.(type) {
-			case *ast.TextElement:
-				content := typedElem.Content
-
-				// Level (issue #22) es la fuente de verdad cuando está
-				// poblado — mismo criterio que renderText/renderHeading,
-				// que hoy cubren niveles 1 y 5/6 además de 2/3/4. Sin este
-				// caso, un heading de nivel 5/6 (o un nivel 1 que llegó vía
-				// --filter externo, no del título de bloque) se renderiza
-				// como un heading real de Word pero nunca aparece en este
-				// TOC estático, porque el bloque de regexes de abajo solo
-				// reconoce h2/h3/h4 (issue detectado en code review de #40).
-				if typedElem.Level > 0 {
-					title := content
-					if m := headingHTMLPattern.FindStringSubmatch(content); m != nil {
-						title = m[1]
-					} else if m := markdownHeadingPattern.FindStringSubmatch(content); m != nil {
-						title = m[1]
-					}
-					// docxStripHeadingMarkup (issue #63 code review finding
-					// #1): title puede traer markup ya renderizado
-					// (<span lang="xx">, <strong>, ...) — el TOC estático
-					// solo escribe texto plano (entryRun.SetText más abajo)
-					// y sanitizeBookmarkID necesita texto plano para no
-					// corromper el bookmark ID con el markup.
-					title = docxStripHeadingMarkup(title)
-					entries = append(entries, TOCEntry{
-						Title:      title,
-						Level:      typedElem.Level,
-						BookmarkID: sanitizeBookmarkID(title),
-					})
-					g.logger.Info("DOCX", "  ➜ H%d: %s", typedElem.Level, title)
-					continue
-				}
-
-				// Check for raw HTML headers (IsRawHTML=true)
-				//
-				// docxStripHeadingMarkup en las 6 ramas de abajo (issue #63
-				// code review finding #1, mismo criterio que la rama
-				// Level > 0 arriba): el grupo capturado puede traer markup
-				// ya renderizado (<span lang="xx">, <strong>, ...) que
-				// corrompería el TOC estático y sanitizeBookmarkID si se
-				// usara tal cual.
-				if typedElem.IsRawHTML {
-					if h2Match := regexp.MustCompile(`<h2[^>]*>(.+?)</h2>`).FindStringSubmatch(content); h2Match != nil {
-						title := docxStripHeadingMarkup(h2Match[1])
-						entries = append(entries, TOCEntry{
-							Title:      title,
-							Level:      2,
-							BookmarkID: sanitizeBookmarkID(title),
-						})
-						g.logger.Info("DOCX", "  ➜ H2: %s", title)
-					} else if h3Match := regexp.MustCompile(`<h3[^>]*>(.+?)</h3>`).FindStringSubmatch(content); h3Match != nil {
-						title := docxStripHeadingMarkup(h3Match[1])
-						entries = append(entries, TOCEntry{
-							Title:      title,
-							Level:      3,
-							BookmarkID: sanitizeBookmarkID(title),
-						})
-						g.logger.Info("DOCX", "  ➜ H3: %s", title)
-					} else if h4Match := regexp.MustCompile(`<h4[^>]*>(.+?)</h4>`).FindStringSubmatch(content); h4Match != nil {
-						title := docxStripHeadingMarkup(h4Match[1])
-						entries = append(entries, TOCEntry{
-							Title:      title,
-							Level:      4,
-							BookmarkID: sanitizeBookmarkID(title),
-						})
-						g.logger.Info("DOCX", "  ➜ H4: %s", title)
-					}
-				} else {
-					// Check for markdown headers (## text)
-					if h2Match := regexp.MustCompile(`^## (.+)`).FindStringSubmatch(content); h2Match != nil {
-						title := docxStripHeadingMarkup(h2Match[1])
-						entries = append(entries, TOCEntry{
-							Title:      title,
-							Level:      2,
-							BookmarkID: sanitizeBookmarkID(title),
-						})
-						g.logger.Info("DOCX", "  ➜ H2: %s", title)
-					} else if h3Match := regexp.MustCompile(`^### (.+)`).FindStringSubmatch(content); h3Match != nil {
-						title := docxStripHeadingMarkup(h3Match[1])
-						entries = append(entries, TOCEntry{
-							Title:      title,
-							Level:      3,
-							BookmarkID: sanitizeBookmarkID(title),
-						})
-						g.logger.Info("DOCX", "  ➜ H3: %s", title)
-					} else if h4Match := regexp.MustCompile(`^#### (.+)`).FindStringSubmatch(content); h4Match != nil {
-						title := docxStripHeadingMarkup(h4Match[1])
-						entries = append(entries, TOCEntry{
-							Title:      title,
-							Level:      4,
-							BookmarkID: sanitizeBookmarkID(title),
-						})
-						g.logger.Info("DOCX", "  ➜ H4: %s", title)
-					}
-				}
-
-			case *ast.GridElement:
-				// renderGrid (ver más abajo) renderiza column.Content
-				// línea por línea vía renderText, que sí crea estilos de
-				// heading reales de Word para líneas "## "/"### "/"#### "
-				// (o sus equivalentes HTML) dentro de una columna de grid
-				// (issue #56). collectHeadings nunca recorría
-				// GridElement.Columns, así que esos headings quedaban
-				// fuera del TOC estático aunque el campo TOC real de Word
-				// sí los detecta al refrescarse — issue #88.
-				for _, column := range typedElem.Columns {
-					for _, line := range strings.Split(column.Content, "\n") {
-						// renderGrid (más abajo) solo usa TrimSpace para
-						// decidir si una línea está en blanco — el texto
-						// que realmente le pasa a renderText es la línea
-						// SIN recortar, y los patrones de heading de
-						// renderText están anclados con "^" (no toleran
-						// espacio inicial). Si aquí se hiciera el match
-						// contra la línea recortada, una línea de columna
-						// indentada (parseColumn preserva la indentación
-						// original, ver core/elements/grid.go)
-						// se agregaría al TOC como heading aunque
-						// renderGrid la renderice como párrafo plano —
-						// exactamente la divergencia TOC/render que este
-						// fix busca eliminar (issue #88). Por eso se hace
-						// match contra `line` tal cual, no contra su
-						// versión recortada.
-						if strings.TrimSpace(line) == "" {
-							continue
-						}
-
-						for _, hp := range gridColumnHeadingPatterns {
-							m := hp.pattern.FindStringSubmatch(line)
-							if m == nil {
-								continue
-							}
-							// docxStripHeadingMarkup (issue #63 code review
-							// finding #1): m[1] puede traer markup ya
-							// renderizado cuando vino de un
-							// gridColumnHeadingHTML*Pattern.
-							title := docxStripHeadingMarkup(m[1])
-							entries = append(entries, TOCEntry{
-								Title:      title,
-								Level:      hp.level,
-								BookmarkID: sanitizeBookmarkID(title),
-							})
-							g.logger.Info("DOCX", "  ➜ H%d (grid column): %s", hp.level, title)
-							break
-						}
-					}
-
-					// Columna tipada (issue #373, docs/portable-typed-columns.md):
-					// column.Content viene vacío y el contenido real está en
-					// column.Elements. renderGrid (más abajo) renderiza cada
-					// elemento anidado vía g.renderElement, que para un
-					// TextElement pasa por renderText — el mismo camino que
-					// promueve una línea "## "/"### "/"#### " a heading real
-					// de Word. Sin este bloque, un TextElement anidado con ese
-					// contenido literal (el diseño NO tipa headings dentro de
-					// columnas: ver "Headings" en el doc de diseño) saldría
-					// como heading en el documento pero invisible para el TOC
-					// estático, la misma divergencia que el bloque de arriba
-					// corrige para column.Content.
-					for _, nested := range column.Elements {
-						textElem, ok := nested.(*ast.TextElement)
-						if !ok {
-							continue
-						}
-						line := textElem.Content
-						if strings.TrimSpace(line) == "" {
-							continue
-						}
-						for _, hp := range gridColumnHeadingPatterns {
-							m := hp.pattern.FindStringSubmatch(line)
-							if m == nil {
-								continue
-							}
-							title := docxStripHeadingMarkup(m[1])
-							entries = append(entries, TOCEntry{
-								Title:      title,
-								Level:      hp.level,
-								BookmarkID: sanitizeBookmarkID(title),
-							})
-							g.logger.Info("DOCX", "  ➜ H%d (typed grid column): %s", hp.level, title)
-							break
-						}
-					}
-				}
-			}
+			entries = append(entries, g.elementHeadingEntries(elem)...)
 		}
 	}
 
 	g.logger.Info("DOCX", "📋 Found %d TOC entries", len(entries))
+	return entries
+}
+
+// elementHeadingEntries son las entradas del TOC estático de elem (un
+// encabezado, o los de las columnas de un grid), con el texto que escribe
+// renderElement. Qué es un encabezado y de qué nivel lo dice la fuente sin
+// sustituir (headingEntriesOf sobre elem, como renderElement y renderGrid
+// deciden sobre la fuente); el texto sale del elemento con sus {{variables}}
+// sustituidas, y un salto de línea de un valor es un espacio: cada entrada
+// es una línea del TOC.
+func (g *DOCXGenerator) elementHeadingEntries(elem ast.Element) []TOCEntry {
+	entries := g.headingEntriesOf(elem)
+	defer func() {
+		for _, e := range entries {
+			g.logger.Info("DOCX", "  ➜ H%d: %s", e.Level, e.Title)
+		}
+	}()
+	if len(entries) == 0 || len(g.variables) == 0 {
+		return entries
+	}
+	var substituted ast.Element
+	switch e := elem.(type) {
+	case *ast.TextElement:
+		substituted = g.textWithVariables(e)
+	case *ast.GridElement:
+		c := *e
+		c.Columns = make([]ast.ColumnElement, len(e.Columns))
+		for i, column := range e.Columns {
+			column.Content = strings.Join(docxProseLines(column.Content, flatVariables(g.variables), docxLayoutLines), "\n")
+			if column.Elements != nil {
+				nested := make([]ast.Element, len(column.Elements))
+				for k, n := range column.Elements {
+					nested[k] = g.withVariables(n)
+				}
+				column.Elements = nested
+			}
+			c.Columns[i] = column
+		}
+		substituted = &c
+	default:
+		return entries
+	}
+	after := g.headingEntriesOf(substituted)
+	if len(after) != len(entries) {
+		return entries
+	}
+	for i := range entries {
+		if after[i].Level == entries[i].Level {
+			title := docxFlatten(after[i].Title)
+			entries[i].Title = title
+			entries[i].BookmarkID = sanitizeBookmarkID(title)
+		}
+	}
+	return entries
+}
+
+// headingEntriesOf son las entradas del TOC estático de elem tal como está.
+func (g *DOCXGenerator) headingEntriesOf(elem ast.Element) []TOCEntry {
+	var entries []TOCEntry
+	switch typedElem := elem.(type) {
+	case *ast.TextElement:
+		content := typedElem.Content
+
+		// Level (issue #22) es la fuente de verdad cuando está
+		// poblado — mismo criterio que renderText/renderHeading,
+		// que hoy cubren niveles 1 y 5/6 además de 2/3/4. Sin este
+		// caso, un heading de nivel 5/6 (o un nivel 1 que llegó vía
+		// --filter externo, no del título de bloque) se renderiza
+		// como un heading real de Word pero nunca aparece en este
+		// TOC estático, porque el bloque de regexes de abajo solo
+		// reconoce h2/h3/h4 (issue detectado en code review de #40).
+		if typedElem.Level > 0 {
+			title := content
+			if inner, ok := g.headingInner[typedElem]; ok {
+				title = inner
+			} else if m := headingHTMLPattern.FindStringSubmatch(content); m != nil {
+				title = m[1]
+			} else if m := markdownHeadingPattern.FindStringSubmatch(content); m != nil {
+				title = m[1]
+			}
+			// docxStripHeadingMarkup (issue #63 code review finding
+			// #1): title puede traer markup ya renderizado
+			// (<span lang="xx">, <strong>, ...) — el TOC estático
+			// solo escribe texto plano (entryRun.SetText más abajo)
+			// y sanitizeBookmarkID necesita texto plano para no
+			// corromper el bookmark ID con el markup.
+			title = docxStripHeadingMarkup(title)
+			entries = append(entries, TOCEntry{
+				Title:      title,
+				Level:      typedElem.Level,
+				BookmarkID: sanitizeBookmarkID(title),
+			})
+			return entries
+		}
+
+		// Check for raw HTML headers (IsRawHTML=true)
+		//
+		// docxStripHeadingMarkup en las 6 ramas de abajo (issue #63
+		// code review finding #1, mismo criterio que la rama
+		// Level > 0 arriba): el grupo capturado puede traer markup
+		// ya renderizado (<span lang="xx">, <strong>, ...) que
+		// corrompería el TOC estático y sanitizeBookmarkID si se
+		// usara tal cual.
+		if typedElem.IsRawHTML {
+			if h2Match := regexp.MustCompile(`<h2[^>]*>(.+?)</h2>`).FindStringSubmatch(content); h2Match != nil {
+				title := docxStripHeadingMarkup(h2Match[1])
+				entries = append(entries, TOCEntry{
+					Title:      title,
+					Level:      2,
+					BookmarkID: sanitizeBookmarkID(title),
+				})
+			} else if h3Match := regexp.MustCompile(`<h3[^>]*>(.+?)</h3>`).FindStringSubmatch(content); h3Match != nil {
+				title := docxStripHeadingMarkup(h3Match[1])
+				entries = append(entries, TOCEntry{
+					Title:      title,
+					Level:      3,
+					BookmarkID: sanitizeBookmarkID(title),
+				})
+			} else if h4Match := regexp.MustCompile(`<h4[^>]*>(.+?)</h4>`).FindStringSubmatch(content); h4Match != nil {
+				title := docxStripHeadingMarkup(h4Match[1])
+				entries = append(entries, TOCEntry{
+					Title:      title,
+					Level:      4,
+					BookmarkID: sanitizeBookmarkID(title),
+				})
+			}
+		} else {
+			// Check for markdown headers (## text)
+			if h2Match := regexp.MustCompile(`^## (.+)`).FindStringSubmatch(content); h2Match != nil {
+				title := docxStripHeadingMarkup(h2Match[1])
+				entries = append(entries, TOCEntry{
+					Title:      title,
+					Level:      2,
+					BookmarkID: sanitizeBookmarkID(title),
+				})
+			} else if h3Match := regexp.MustCompile(`^### (.+)`).FindStringSubmatch(content); h3Match != nil {
+				title := docxStripHeadingMarkup(h3Match[1])
+				entries = append(entries, TOCEntry{
+					Title:      title,
+					Level:      3,
+					BookmarkID: sanitizeBookmarkID(title),
+				})
+			} else if h4Match := regexp.MustCompile(`^#### (.+)`).FindStringSubmatch(content); h4Match != nil {
+				title := docxStripHeadingMarkup(h4Match[1])
+				entries = append(entries, TOCEntry{
+					Title:      title,
+					Level:      4,
+					BookmarkID: sanitizeBookmarkID(title),
+				})
+			}
+		}
+
+	case *ast.GridElement:
+		// renderGrid (ver más abajo) renderiza column.Content
+		// línea por línea vía renderText, que sí crea estilos de
+		// heading reales de Word para líneas "## "/"### "/"#### "
+		// (o sus equivalentes HTML) dentro de una columna de grid
+		// (issue #56). collectHeadings nunca recorría
+		// GridElement.Columns, así que esos headings quedaban
+		// fuera del TOC estático aunque el campo TOC real de Word
+		// sí los detecta al refrescarse — issue #88.
+		for _, column := range typedElem.Columns {
+			for _, line := range strings.Split(column.Content, "\n") {
+				// renderGrid (más abajo) solo usa TrimSpace para
+				// decidir si una línea está en blanco — el texto
+				// que realmente le pasa a renderText es la línea
+				// SIN recortar, y los patrones de heading de
+				// renderText están anclados con "^" (no toleran
+				// espacio inicial). Si aquí se hiciera el match
+				// contra la línea recortada, una línea de columna
+				// indentada (parseColumn preserva la indentación
+				// original, ver core/elements/grid.go)
+				// se agregaría al TOC como heading aunque
+				// renderGrid la renderice como párrafo plano —
+				// exactamente la divergencia TOC/render que este
+				// fix busca eliminar (issue #88). Por eso se hace
+				// match contra `line` tal cual, no contra su
+				// versión recortada.
+				if strings.TrimSpace(line) == "" {
+					continue
+				}
+
+				for _, hp := range gridColumnHeadingPatterns {
+					m := hp.pattern.FindStringSubmatch(line)
+					if m == nil {
+						continue
+					}
+					// docxStripHeadingMarkup (issue #63 code review
+					// finding #1): m[1] puede traer markup ya
+					// renderizado cuando vino de un
+					// gridColumnHeadingHTML*Pattern.
+					title := docxStripHeadingMarkup(m[1])
+					entries = append(entries, TOCEntry{
+						Title:      title,
+						Level:      hp.level,
+						BookmarkID: sanitizeBookmarkID(title),
+					})
+					break
+				}
+			}
+
+			// Columna tipada (issue #373, docs/portable-typed-columns.md):
+			// column.Content viene vacío y el contenido real está en
+			// column.Elements. renderGrid (más abajo) renderiza cada
+			// elemento anidado vía g.renderElement, que para un
+			// TextElement pasa por renderText — el mismo camino que
+			// promueve una línea "## "/"### "/"#### " a heading real
+			// de Word. Sin este bloque, un TextElement anidado con ese
+			// contenido literal (el diseño NO tipa headings dentro de
+			// columnas: ver "Headings" en el doc de diseño) saldría
+			// como heading en el documento pero invisible para el TOC
+			// estático, la misma divergencia que el bloque de arriba
+			// corrige para column.Content.
+			for _, nested := range column.Elements {
+				textElem, ok := nested.(*ast.TextElement)
+				if !ok {
+					continue
+				}
+				line := textElem.Content
+				if strings.TrimSpace(line) == "" {
+					continue
+				}
+				for _, hp := range gridColumnHeadingPatterns {
+					m := hp.pattern.FindStringSubmatch(line)
+					if m == nil {
+						continue
+					}
+					title := docxStripHeadingMarkup(m[1])
+					entries = append(entries, TOCEntry{
+						Title:      title,
+						Level:      hp.level,
+						BookmarkID: sanitizeBookmarkID(title),
+					})
+					break
+				}
+			}
+		}
+	}
 	return entries
 }
 
@@ -1390,11 +1457,19 @@ func (g *DOCXGenerator) renderElement(doc domain.Document, elem ast.Element) err
 	prevLine := g.renderLine
 	g.renderLine = elem.GetPosition().Line
 	defer func() { g.renderLine = prevLine }()
+	// Las {{variables}} de la prosa, sustituidas como en el HTML (ver
+	// docx_variables.go). Si un texto es un párrafo o un encabezado lo dice
+	// la fuente sin sustituir: un valor "## x" no vuelve encabezado un
+	// párrafo.
+	if text, ok := elem.(*ast.TextElement); ok && text.Level == 0 && !text.IsRawHTML && !docxTextIsHeading(text.Content) {
+		return g.renderParagraph(doc, g.textWithVariables(text).Content)
+	}
+	elem = g.withVariables(elem)
 	switch e := elem.(type) {
 	case *ast.HeadingElement:
 		// Ver markdown.go: Generate ya baja los encabezados tipados a su forma
 		// legada, que el DOCX escribe como encabezado nativo de Word.
-		return g.renderText(doc, renderer.LegacyHeadingElement(e))
+		return g.renderText(doc, g.textWithVariables(renderer.LegacyHeadingElement(e)))
 	case *ast.TextElement:
 		return g.renderText(doc, e)
 	case *ast.PointsElement:
@@ -1503,7 +1578,9 @@ func (g *DOCXGenerator) renderText(doc domain.Document, elem *ast.TextElement) e
 	// sin Level se degrada a párrafo en silencio.
 	if elem.Level > 0 {
 		text := content
-		if m := headingHTMLPattern.FindStringSubmatch(content); m != nil {
+		if inner, ok := g.headingInner[elem]; ok {
+			text = inner
+		} else if m := headingHTMLPattern.FindStringSubmatch(content); m != nil {
 			text = m[1]
 		} else if m := markdownHeadingPattern.FindStringSubmatch(content); m != nil {
 			text = m[1]
@@ -3370,7 +3447,7 @@ func (g *DOCXGenerator) renderMermaid(doc domain.Document, elem *ast.MermaidElem
 		// log genérico. Ahora queda un marcador en su lugar y un aviso que
 		// dice cuál diagrama faltó y cómo arreglarlo.
 		g.logger.Warn("DOCX: mermaid diagram (%s) at %s was not rendered: Chromium is not available. Install Chrome/Chromium/Edge, pass --chromium-path, or use --install-chromium", elem.DiagramType, g.opts.where("line", elem.Position.Line))
-		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, fieldVariables(elem.Title, g.variables))
 	}
 
 	g.logger.Info("DOCX", "Rendering Mermaid diagram (%s)...", elem.DiagramType)
@@ -3382,7 +3459,7 @@ func (g *DOCXGenerator) renderMermaid(doc domain.Document, elem *ast.MermaidElem
 	pngBytes, err := g.chromiumRenderer.RenderMermaidToPNGWithTheme(g.runCtx(), content, g.mermaidLayoutWidthPx(), 1600, g.diagramTheme)
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to render mermaid: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, fieldVariables(elem.Title, g.variables))
 	}
 
 	// Nombre por contenido: antes era mermaid_<tipo>.png, así que dos
@@ -3395,7 +3472,7 @@ func (g *DOCXGenerator) renderMermaid(doc domain.Document, elem *ast.MermaidElem
 	widthIn, heightIn, err := g.fitMermaidPNG(pngBytes, elem.Title != "")
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to read mermaid PNG size: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, fieldVariables(elem.Title, g.variables))
 	}
 
 	p, err := doc.AddParagraph()
@@ -3415,12 +3492,12 @@ func (g *DOCXGenerator) renderMermaid(doc domain.Document, elem *ast.MermaidElem
 	img, err := p.AddImageWithSize(pngPath, imageSizeFromInches(widthIn, heightIn))
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to insert mermaid image: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, fieldVariables(elem.Title, g.variables))
 	}
 	setDOCXImageDescription(img, firstNonBlank(fieldVariables(elem.Title, g.variables), g.docxFigureAlt(docxUnavailableDiagram, elem.DiagramType)))
 
 	if elem.Title != "" {
-		if err := g.renderFigureCaption(doc, elem.Title); err != nil {
+		if err := g.renderFigureCaption(doc, fieldVariables(elem.Title, g.variables)); err != nil {
 			return err
 		}
 	}
@@ -3619,7 +3696,7 @@ func (g *DOCXGenerator) renderMath(doc domain.Document, elem *ast.MathElement) e
 		// Antes la ecuación desaparecía sin dejar marca y el aviso no decía
 		// cuál era. Como mermaid: un marcador en su lugar y la línea.
 		g.logger.Warn("DOCX: equation at %s was not rendered: Chromium is not available. Install Chrome/Chromium/Edge, pass --chromium-path, or use --install-chromium", g.opts.where("line", elem.Position.Line))
-		return g.renderUnavailableCaptioned(doc, docxUnavailableEquation, elem.Caption)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableEquation, fieldVariables(elem.Caption, g.variables))
 	}
 
 	g.logger.Info("DOCX", "Rendering equation...")
@@ -3627,7 +3704,7 @@ func (g *DOCXGenerator) renderMath(doc domain.Document, elem *ast.MathElement) e
 	pngBytes, widthIn, heightIn, err := g.rasterizeMath(elem)
 	if err != nil {
 		g.logger.Warn("DOCX: %s: failed to render equation: %v", g.opts.where("line", elem.Position.Line), err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableEquation, elem.Caption)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableEquation, fieldVariables(elem.Caption, g.variables))
 	}
 
 	pngPath := fmt.Sprintf("%s/math_%s.png", g.tempDir, chromium.GenerateContentHash(elem.Content)[:12])
@@ -3646,7 +3723,7 @@ func (g *DOCXGenerator) renderMath(doc domain.Document, elem *ast.MathElement) e
 	img, err := p.AddImageWithSize(pngPath, imageSizeFromInches(widthIn, heightIn))
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to insert equation image: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableEquation, elem.Caption)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableEquation, fieldVariables(elem.Caption, g.variables))
 	}
 	setDOCXImageDescription(img, g.docxMathAlt(elem))
 	if img == nil {
@@ -3743,7 +3820,7 @@ func (g *DOCXGenerator) renderMathNumberAndCaption(doc domain.Document, elem *as
 		if err != nil {
 			return err
 		}
-		_ = r.SetText(elem.Caption)
+		_ = r.SetText(fieldVariables(elem.Caption, g.variables))
 		if err := r.SetSize(g.parseSize(g.style.FontSizeBase) - 2); err != nil {
 			return fmt.Errorf("invalid font size: %w", err)
 		}
@@ -3771,7 +3848,7 @@ func (g *DOCXGenerator) renderChart(doc domain.Document, elem *ast.ChartElement)
 			// Antes el chart se omitía sin dejar nada en su lugar; ahora
 			// queda el mismo marcador que un mermaid o un mapa sin Chromium.
 			g.logger.Warn("DOCX: chart (%s) at %s was not rendered: Chromium is not available. Install Chrome/Chromium/Edge, pass --chromium-path, or use --install-chromium", elem.ChartType, g.opts.where("line", elem.Position.Line))
-			return g.renderUnavailableCaptioned(doc, docxUnavailableChart, elem.Title)
+			return g.renderUnavailableCaptioned(doc, docxUnavailableChart, fieldVariables(elem.Title, g.variables))
 		}
 
 		g.logger.Info("DOCX", "Rendering Chart.js chart (%s)...", elem.ChartType)
@@ -3784,7 +3861,7 @@ func (g *DOCXGenerator) renderChart(doc domain.Document, elem *ast.ChartElement)
 		chromiumBytes, chromiumErr := g.chromiumRenderer.RenderChartToPNG(g.runCtx(), chartConfig, 2400, 1500)
 		if chromiumErr != nil {
 			g.logger.Warn("DOCX: Failed to render chart: %v", chromiumErr)
-			return g.renderUnavailableCaptioned(doc, docxUnavailableChart, elem.Title)
+			return g.renderUnavailableCaptioned(doc, docxUnavailableChart, fieldVariables(elem.Title, g.variables))
 		}
 		pngBytes = chromiumBytes
 	}
@@ -3811,12 +3888,12 @@ func (g *DOCXGenerator) renderChart(doc domain.Document, elem *ast.ChartElement)
 	imageSize, err := widthOnlyImageSize(pngPath, 6.5)
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to read chart image size: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableChart, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableChart, fieldVariables(elem.Title, g.variables))
 	}
 	img, err := p.AddImageWithSize(pngPath, imageSize)
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to insert chart image: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableChart, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableChart, fieldVariables(elem.Title, g.variables))
 	}
 	setDOCXImageDescription(img, firstNonBlank(fieldVariables(elem.Title, g.variables), chartOptionsTitle(elem), g.docxFigureAlt(docxUnavailableChart, elem.ChartType)))
 
@@ -3843,7 +3920,7 @@ func (g *DOCXGenerator) renderMap(doc domain.Document, elem *ast.MapElement) err
 	// #472).
 	if g.opts.NoNetwork {
 		g.logger.Warn("DOCX: %s: map not rendered: --no-network forbids downloading map tiles", g.opts.where("line", elem.Position.Line))
-		return g.renderUnavailableCaptioned(doc, docxUnavailableMap, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableMap, fieldVariables(elem.Title, g.variables))
 	}
 	mapConfig, err := withTileServer(renderer.BuildMapConfig(elem, nil), g.opts.TileServer, g.opts.TileUserAgent, g.opts.TileAttribution)
 	if err != nil {
@@ -3856,13 +3933,13 @@ func (g *DOCXGenerator) renderMap(doc domain.Document, elem *ast.MapElement) err
 		// que un DOCX con mapas se genere.
 		if g.chromiumRenderer == nil {
 			g.logger.Warn("DOCX: Native map render failed and Chromium is unavailable: %v", err)
-			return g.renderUnavailableCaptioned(doc, docxUnavailableMap, elem.Title)
+			return g.renderUnavailableCaptioned(doc, docxUnavailableMap, fieldVariables(elem.Title, g.variables))
 		}
 		g.logger.Warn("DOCX: Native map render failed; falling back to Chromium: %v", err)
 		pngBytes, err = g.chromiumRenderer.RenderMapToPNG(g.runCtx(), mapConfig, 1200, 800)
 		if err != nil {
 			g.logger.Warn("DOCX: Failed to render map: %v", err)
-			return g.renderUnavailableCaptioned(doc, docxUnavailableMap, elem.Title)
+			return g.renderUnavailableCaptioned(doc, docxUnavailableMap, fieldVariables(elem.Title, g.variables))
 		}
 	}
 
@@ -3891,12 +3968,12 @@ func (g *DOCXGenerator) renderMap(doc domain.Document, elem *ast.MapElement) err
 	imageSize, err := widthOnlyImageSize(pngPath, 6.0)
 	if err != nil {
 		g.logger.Warn("DOCX: %s: map image could not be inserted: %v", g.opts.where("line", elem.Position.Line), err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableMap, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableMap, fieldVariables(elem.Title, g.variables))
 	}
 	img, err := p.AddImageWithSize(pngPath, imageSize)
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to insert map image: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableMap, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableMap, fieldVariables(elem.Title, g.variables))
 	}
 	setDOCXImageDescription(img, g.docxMapAlt(elem))
 
@@ -3910,7 +3987,7 @@ func (g *DOCXGenerator) renderMap(doc domain.Document, elem *ast.MapElement) err
 	// El título no va dentro de la imagen (MapConfig no lo lleva) y antes no
 	// se escribía; el HTML de core sí lo muestra.
 	if elem.Title != "" {
-		return g.renderFigureCaption(doc, elem.Title)
+		return g.renderFigureCaption(doc, fieldVariables(elem.Title, g.variables))
 	}
 	return nil
 }
@@ -3934,13 +4011,15 @@ func (g *DOCXGenerator) renderQuote(doc domain.Document, elem *ast.QuoteElement)
 	// Contenido con markdown inline. Una lista dentro de la cita sale como
 	// lista nativa y la prosa de alrededor en párrafos sangrados; sin listas,
 	// el párrafo de siempre.
-	parts := splitBody(elem.Content)
+	// Las listas y los párrafos salen de la fuente sin sustituir; las
+	// {{variables}} se sustituyen en cada línea y cada item.
+	parts := g.bodyPartsWithVariables(elem.Content)
 	if len(parts) == 1 && parts[0].items == nil {
 		p, err := quotePara()
 		if err != nil {
 			return err
 		}
-		if err := g.renderInlineMarkdown(p, elem.Content); err != nil {
+		if err := g.renderInlineMarkdown(p, strings.Join(parts[0].lines, "\n")); err != nil {
 			return err
 		}
 	} else {
@@ -4255,10 +4334,18 @@ func (g *DOCXGenerator) renderSpecialBlock(doc domain.Document, elem *ast.Specia
 	// demás se escribe con el mismo dispatcher que una sección. Antes se
 	// escribía Content línea por línea y una sublista perdía su nivel (o una
 	// tabla salía como texto con barras).
+	//
+	// Las listas y los párrafos de la prosa salen de la fuente sin sustituir;
+	// las {{variables}} se sustituyen en cada línea y cada item, como las
+	// arma el HTML (renderLiteralProse).
 	if len(elem.Elements) > 0 {
 		for _, nested := range elem.Elements {
 			if text, ok := nested.(*ast.TextElement); ok && text.Level == 0 {
-				if err := g.renderSpecialBlockLines(doc, text.Content); err != nil {
+				parts := g.bodyPartsWithVariables(text.Content)
+				if text.IsRawHTML {
+					parts = splitBody(docxHTMLVariables(text.Content, g.variables))
+				}
+				if err := g.renderSpecialBlockLines(doc, parts); err != nil {
 					return err
 				}
 				continue
@@ -4267,7 +4354,7 @@ func (g *DOCXGenerator) renderSpecialBlock(doc domain.Document, elem *ast.Specia
 				return err
 			}
 		}
-	} else if err := g.renderSpecialBlockLines(doc, elem.Content); err != nil {
+	} else if err := g.renderSpecialBlockLines(doc, g.bodyPartsWithVariables(elem.Content)); err != nil {
 		return err
 	}
 
@@ -4283,20 +4370,16 @@ func (g *DOCXGenerator) renderSpecialBlock(doc domain.Document, elem *ast.Specia
 	return nil
 }
 
-// renderSpecialBlockLines escribe la prosa de un bloque especial, un párrafo
-// sangrado por línea.
-func (g *DOCXGenerator) renderSpecialBlockLines(doc domain.Document, content string) error {
-	parts := splitBody(content)
-	if len(parts) == 1 && parts[0].items == nil {
-		return g.renderSpecialBlockProse(doc, content)
-	}
+// renderSpecialBlockLines escribe la prosa de un bloque especial (sus tramos,
+// splitBody), un párrafo sangrado por línea.
+func (g *DOCXGenerator) renderSpecialBlockLines(doc domain.Document, parts []bodyPart) error {
 	// Una lista del bloque sale como lista nativa, no como líneas sueltas.
 	for _, part := range parts {
 		var err error
 		if part.items != nil {
 			err = g.renderBodyListItems(doc, part.items, 0)
 		} else {
-			err = g.renderSpecialBlockProse(doc, strings.Join(part.lines, "\n"))
+			err = g.renderSpecialBlockProse(doc, part.lines)
 		}
 		if err != nil {
 			return err
@@ -4306,9 +4389,10 @@ func (g *DOCXGenerator) renderSpecialBlockLines(doc domain.Document, content str
 }
 
 // renderSpecialBlockProse escribe prosa de un bloque, un párrafo sangrado por
-// línea.
-func (g *DOCXGenerator) renderSpecialBlockProse(doc domain.Document, content string) error {
-	for _, line := range strings.Split(content, "\n") {
+// línea de la fuente (un salto de línea de un valor queda dentro de su
+// párrafo, como un salto de línea de Word).
+func (g *DOCXGenerator) renderSpecialBlockProse(doc domain.Document, lines []string) error {
+	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -4396,7 +4480,7 @@ func (g *DOCXGenerator) renderPlantUML(doc domain.Document, elem *ast.PlantUMLEl
 
 	if g.opts.NoNetwork {
 		g.logger.Warn("DOCX: %s: PlantUML diagram not rendered: --no-network forbids contacting the diagram server", g.opts.where("line", elem.Position.Line))
-		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, fieldVariables(elem.Title, g.variables))
 	}
 	var fetcher renderer.PlantUMLFetcher
 	if g.opts.DiagramBackend == "kroki" {
@@ -4410,7 +4494,7 @@ func (g *DOCXGenerator) renderPlantUML(doc domain.Document, elem *ast.PlantUMLEl
 	assetPath, err := fetcher.FetchDiagramToAssets(g.runCtx(), content)
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to fetch PlantUML diagram: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, fieldVariables(elem.Title, g.variables))
 	}
 
 	// Construir path completo
@@ -4438,7 +4522,7 @@ func (g *DOCXGenerator) renderPlantUML(doc domain.Document, elem *ast.PlantUMLEl
 	}
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to insert PlantUML image: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, elem.Title)
+		return g.renderUnavailableCaptioned(doc, docxUnavailableDiagram, fieldVariables(elem.Title, g.variables))
 	}
 	setDOCXImageDescription(img, firstNonBlank(fieldVariables(elem.Title, g.variables), g.docxFigureAlt(docxUnavailableDiagram, "PlantUML "+elem.DiagramType)))
 
@@ -4468,7 +4552,7 @@ func (g *DOCXGenerator) renderPlantUML(doc domain.Document, elem *ast.PlantUMLEl
 		if err != nil {
 			return err
 		}
-		_ = captionRun.SetText(elem.Title)
+		_ = captionRun.SetText(fieldVariables(elem.Title, g.variables))
 		if err := captionRun.SetSize(g.parseSize(g.style.FontSizeBase) - 2); err != nil {
 			return fmt.Errorf("invalid font size: %w", err)
 		}
@@ -4529,12 +4613,22 @@ func (g *DOCXGenerator) renderGrid(doc domain.Document, elem *ast.GridElement) e
 		originalSpacing := g.style.TextSpaceAfter
 		g.style.TextSpaceAfter = fmt.Sprintf("%dpt", g.parseSize(g.style.TextSpaceAfter)/2)
 
-		for _, line := range strings.Split(column.Content, "\n") {
+		//
+		// Si una línea es un encabezado lo dice la fuente sin sustituir; las
+		// {{variables}} se sustituyen en cada línea (docxProseLines), así que
+		// un valor con un salto de línea no parte la línea.
+		substituted := g.gridColumnLines(column.Content)
+		for i, line := range strings.Split(column.Content, "\n") {
 			if strings.TrimSpace(line) == "" {
 				continue
 			}
-			textElem := ast.NewTextElement(column.GetPosition(), line)
-			if err := g.renderText(doc, textElem); err != nil {
+			var err error
+			if docxTextIsHeading(line) {
+				err = g.renderText(doc, ast.NewTextElement(column.GetPosition(), substituted.heading[i]))
+			} else {
+				err = g.renderParagraph(doc, substituted.prose[i])
+			}
+			if err != nil {
 				g.style.TextSpaceAfter = originalSpacing
 				return err
 			}
@@ -4684,7 +4778,7 @@ func (g *DOCXGenerator) renderMedia(doc domain.Document, elem *ast.MediaElement)
 		if err != nil {
 			return err
 		}
-		_ = r.SetText(elem.Caption)
+		_ = r.SetText(fieldVariables(elem.Caption, g.variables))
 		if err := r.SetSize(g.parseSize(g.style.FontSizeBase) - 2); err != nil {
 			return fmt.Errorf("invalid font size: %w", err)
 		}

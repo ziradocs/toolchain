@@ -150,13 +150,13 @@ func (g *DOCXGenerator) docxMediaText(label, reason, source string) string {
 }
 
 // docxInlineImageAlt es el alt de una imagen inline ![alt](...) de un párrafo,
-// un ítem o una celda tal como lo escribe el HTML: las {{variables}}
-// sustituidas fuera de los code spans y el resultado en texto plano, el mismo
+// un ítem o una celda tal como lo escribe el HTML: en texto plano, el mismo
 // que renderer.FindInlineLinks registra para el atributo (un code span queda
-// sin sus backticks). Si el renderer no lo lee como imagen, queda el alt con
-// las variables sustituidas.
+// sin sus backticks). Si el renderer no lo lee como imagen, queda el alt tal
+// cual. Las {{variables}} ya vienen sustituidas: la prosa que lo trae, y la
+// fuente de un encabezado, pasaron por withVariables (docx_variables.go), y
+// sustituir otra vez cambiaría un `{{otra}}` que trae un valor.
 func (g *DOCXGenerator) docxInlineImageAlt(alt string) string {
-	alt = fieldVariables(alt, g.variables)
 	for _, l := range renderer.FindInlineLinks("![" + alt + "](x)") {
 		if l.Image {
 			return renderer.UnescapeHTML(l.Text)
