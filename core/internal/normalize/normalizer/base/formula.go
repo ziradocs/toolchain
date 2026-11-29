@@ -90,145 +90,194 @@ func SpecialBlockLines(lines []string) []bool {
 // fórmula con un "```" las reglas veían abierta una cerca que el parser no
 // abre, o al revés.
 func FormulaLines(lines []string, start int, literal bool) []bool {
-	out := make([]bool, len(lines))
-	tildeAfter := longestTildeLineAfter(lines)
-	para := false    // la línea anterior es de un párrafo
-	unsure := false  // y corta el párrafo solo en un documento
-	list := false    // la línea anterior es de una lista, que sigue en un renglón sin marca
-	var open []byte  // bloques ":::" abiertos: 'g' un grid, 'c' una columna, 'o' otro
-	gridEnd := false // cerró una columna: el grid sigue con otra columna o termina en ":::"
-	inFence := false
-	tag, blank := false, false // la última marca es una etiqueta; hubo una línea vacía después
-	// advance lleva la cerca y la etiqueta de SpecialBlockLines por una línea
-	// que no es de una fórmula. Las de una fórmula no abren ni cierran nada.
-	advance := func(line string) {
-		if inFence {
-			inFence = line != "```"
-		} else {
-			inFence = strings.HasPrefix(line, "```")
-		}
-		switch {
-		case line == "---":
-			tag = false
-		case strings.HasPrefix(line, "<<") && strings.HasSuffix(line, ">>"):
-			tag, blank = true, false
-		case line == "":
-			blank = true
-		}
+	s := newFormulaScanner(lines, start, literal)
+	for s.pos < len(lines) {
+		s.step()
 	}
-	for i := 0; i < len(lines); i++ {
-		line := strings.TrimSpace(lines[i])
-		fenced := inFence
-		special := inFence || (tag && !blank && line != "" && line != "---")
-		advance(line)
-		if i < start {
-			continue
-		}
-		if fenced {
-			para, list = false, false
-			continue
-		}
-		if gridEnd {
-			// GridParser: después de una columna cerrada, el grid sigue con
-			// otra "::: column", cierra con su ":::" o ya terminó.
-			switch {
-			case line == "":
-				continue
-			case line == ":::":
-				open, gridEnd = open[:len(open)-1], false
-				para, list = false, false
-				continue
-			case containerKind(line) == 'c':
-				open, gridEnd = append(open, 'c'), false
-				continue
-			default:
-				open, gridEnd = open[:len(open)-1], false
-			}
-		}
-		if len(open) > 0 {
-			top := open[len(open)-1]
-			switch {
-			case line == ":::":
-				open = open[:len(open)-1]
-				gridEnd = top == 'c' && len(open) > 0 && open[len(open)-1] == 'g'
-				para, list = false, false
-			case line == "---":
-				// Un ":::note" sin cerrar termina en "---" (SpecialBlockParser);
-				// una columna de grid sigue.
-				for len(open) > 0 && open[len(open)-1] == 'o' {
-					open = open[:len(open)-1]
-				}
-				para, list = false, false
-			case top == 'c' && containerKind(line) == 'c':
-				// Otra columna: la anterior termina aquí, sin su ":::".
-			case opensContainer(line):
-				open = append(open, containerKind(line))
-			}
-			continue
-		}
-		if opensContainer(line) {
-			open = append(open, containerKind(line))
-			para, list = false, false
-			continue
-		}
-		end := -1
-		switch {
-		case line == "<<math>>":
-			end = closeAngleMath(lines, i)
-		case para && !special && !unsure:
-		case strings.HasPrefix(line, "$$"):
-			end = closeDollarMath(lines, i, literal)
-		case tildeMathFence(line) != "":
-			if fence := tildeMathFence(line); i+1 < len(lines) && tildeAfter[i+1] >= len(fence) {
-				end = closeTildeMath(lines, i, fence)
-			}
-		}
-		if special || unsure && para && end >= i {
-			// Justo después de una etiqueta <<...>>, hasta la línea vacía, no
-			// se sabe si el parser lee una fórmula: depende de dónde termina
-			// cada etiqueta. Tampoco después de una línea que solo en un
-			// documento corta un párrafo (ver interruptsParagraph). No se
-			// marca, pero si la línea abriría una fórmula, se salta hasta
-			// donde cerraría, para no tomar su cierre por la apertura de otra
-			// (#571).
-			if end > i {
-				i = end
-			}
-			unsure, para, list = false, false, false
-			continue
-		}
-		unsure = false
-		if end >= i {
-			for j := i; j <= end; j++ {
-				out[j] = true
-			}
-			i = end
-			para, list = false, false
-			continue
-		}
+	return s.marks
+}
+
+// formulaScanner es FormulaLines línea por línea, para las reglas que
+// reescriben mientras leen (ver marked).
+type formulaScanner struct {
+	lines      []string
+	start      int
+	literal    bool
+	tildeAfter []int
+	marks      []bool
+	pos        int    // la siguiente línea por leer
+	para       bool   // la línea anterior es de un párrafo
+	unsure     bool   // y corta el párrafo solo en un documento
+	list       bool   // la línea anterior es de una lista, que sigue en un renglón sin marca
+	open       []byte // bloques ":::" abiertos: 'g' un grid, 'c' una columna, 'o' otro
+	gridEnd    bool   // cerró una columna: el grid sigue con otra columna o termina en ":::"
+	inFence    bool
+	tag, blank bool // la última marca es una etiqueta; hubo una línea vacía después
+}
+
+func newFormulaScanner(lines []string, start int, literal bool) *formulaScanner {
+	return &formulaScanner{
+		lines:      lines,
+		start:      start,
+		literal:    literal,
+		tildeAfter: longestTildeLineAfter(lines),
+		marks:      make([]bool, len(lines)),
+	}
+}
+
+// advance lleva la cerca y la etiqueta de SpecialBlockLines por una línea que
+// no es de una fórmula. Las de una fórmula no abren ni cierran nada.
+func (s *formulaScanner) advance(line string) {
+	if s.inFence {
+		s.inFence = line != "```"
+	} else {
+		s.inFence = strings.HasPrefix(line, "```")
+	}
+	switch {
+	case line == "---":
+		s.tag = false
+	case strings.HasPrefix(line, "<<") && strings.HasSuffix(line, ">>"):
+		s.tag, s.blank = true, false
+	case line == "":
+		s.blank = true
+	}
+}
+
+// marked dice si la línea i es de una fórmula, leyendo las líneas anteriores
+// como están ahora en lines: una regla que reescribe de arriba abajo pregunta
+// por la línea i después de reescribir las anteriores, así que la marca es la
+// del texto que deja. i no puede ser menor que una línea por la que ya
+// preguntó. Una línea que abre una fórmula queda marcada, y la regla no la
+// reescribe, así que mirarla antes de que la regla pase por ella da lo mismo.
+func (s *formulaScanner) marked(i int) bool {
+	for s.pos < i {
+		s.step()
+	}
+	if i < s.pos {
+		return s.marks[i]
+	}
+	// La línea i todavía no se leyó: se lee en una copia, que solo escribe
+	// marcas si i abre una fórmula, las mismas que escribirá después.
+	c := *s
+	c.open = append([]byte(nil), s.open...)
+	c.step()
+	return s.marks[i]
+}
+
+// step lee la línea pos y avanza pos, hasta después de su fórmula si la abre.
+func (s *formulaScanner) step() {
+	i := s.pos
+	s.pos = i + 1
+	line := strings.TrimSpace(s.lines[i])
+	fenced := s.inFence
+	special := s.inFence || (s.tag && !s.blank && line != "" && line != "---")
+	s.advance(line)
+	if i < s.start {
+		return
+	}
+	if fenced {
+		s.para, s.list = false, false
+		return
+	}
+	if s.gridEnd {
+		// GridParser: después de una columna cerrada, el grid sigue con
+		// otra "::: column", cierra con su ":::" o ya terminó.
 		switch {
 		case line == "":
-			para, list = false, false
-		case para:
-			if interruptsParagraph(line) {
-				para, list = false, startsListItem(line)
-			} else {
-				// "# ", "---", "***" o siete "#" con texto: un documento corta
-				// aquí el párrafo, una presentación no.
-				unsure = headingLevel(line) == 1 || line == "---" || isThematicBreak(line) ||
-					strings.HasPrefix(line, "#######") && strings.TrimLeft(line, "#") != "" && strings.HasPrefix(strings.TrimLeft(line, "#"), " ")
-			}
-		case startsElement(line):
-			list = startsListItem(line)
-		case list && !elements.StartsOtherBlock(line):
-			// Un renglón de la lista sin marca: sigue la lista. Una línea que
-			// abre otro bloque para PointsParser (un "<!-- ... -->", por
-			// ejemplo) la corta y empieza un párrafo.
+			return
+		case line == ":::":
+			s.open, s.gridEnd = s.open[:len(s.open)-1], false
+			s.para, s.list = false, false
+			return
+		case containerKind(line) == 'c':
+			s.open, s.gridEnd = append(s.open, 'c'), false
+			return
 		default:
-			para, list = true, false
+			s.open, s.gridEnd = s.open[:len(s.open)-1], false
 		}
 	}
-	return out
+	if len(s.open) > 0 {
+		top := s.open[len(s.open)-1]
+		switch {
+		case line == ":::":
+			s.open = s.open[:len(s.open)-1]
+			s.gridEnd = top == 'c' && len(s.open) > 0 && s.open[len(s.open)-1] == 'g'
+			s.para, s.list = false, false
+		case line == "---":
+			// Un ":::note" sin cerrar termina en "---" (SpecialBlockParser);
+			// una columna de grid sigue.
+			for len(s.open) > 0 && s.open[len(s.open)-1] == 'o' {
+				s.open = s.open[:len(s.open)-1]
+			}
+			s.para, s.list = false, false
+		case top == 'c' && containerKind(line) == 'c':
+			// Otra columna: la anterior termina aquí, sin su ":::".
+		case opensContainer(line):
+			s.open = append(s.open, containerKind(line))
+		}
+		return
+	}
+	if opensContainer(line) {
+		s.open = append(s.open, containerKind(line))
+		s.para, s.list = false, false
+		return
+	}
+	end := -1
+	switch {
+	case line == "<<math>>":
+		end = closeAngleMath(s.lines, i)
+	case s.para && !special && !s.unsure:
+	case strings.HasPrefix(line, "$$"):
+		end = closeDollarMath(s.lines, i, s.literal)
+	case tildeMathFence(line) != "":
+		if fence := tildeMathFence(line); i+1 < len(s.lines) && s.tildeAfter[i+1] >= len(fence) {
+			end = closeTildeMath(s.lines, i, fence)
+		}
+	}
+	if special || s.unsure && s.para && end >= i {
+		// Justo después de una etiqueta <<...>>, hasta la línea vacía, no
+		// se sabe si el parser lee una fórmula: depende de dónde termina
+		// cada etiqueta. Tampoco después de una línea que solo en un
+		// documento corta un párrafo (ver interruptsParagraph). No se
+		// marca, pero si la línea abriría una fórmula, se salta hasta
+		// donde cerraría, para no tomar su cierre por la apertura de otra
+		// (#571).
+		if end > i {
+			s.pos = end + 1
+		}
+		s.unsure, s.para, s.list = false, false, false
+		return
+	}
+	s.unsure = false
+	if end >= i {
+		for j := i; j <= end; j++ {
+			s.marks[j] = true
+		}
+		s.pos = end + 1
+		s.para, s.list = false, false
+		return
+	}
+	switch {
+	case line == "":
+		s.para, s.list = false, false
+	case s.para:
+		if interruptsParagraph(line) {
+			s.para, s.list = false, startsListItem(line)
+		} else {
+			// "# ", "---", "***" o siete "#" con texto: un documento corta
+			// aquí el párrafo, una presentación no.
+			s.unsure = headingLevel(line) == 1 || line == "---" || isThematicBreak(line) ||
+				strings.HasPrefix(line, "#######") && strings.TrimLeft(line, "#") != "" && strings.HasPrefix(strings.TrimLeft(line, "#"), " ")
+		}
+	case startsElement(line):
+		s.list = startsListItem(line)
+	case s.list && !elements.StartsOtherBlock(line):
+		// Un renglón de la lista sin marca: sigue la lista. Una línea que
+		// abre otro bloque para PointsParser (un "<!-- ... -->", por
+		// ejemplo) la corta y empieza un párrafo.
+	default:
+		s.para, s.list = true, false
+	}
 }
 
 // DeclaresMathSource dice si el frontmatter (las líneas antes del cuerpo)
@@ -493,42 +542,22 @@ func (m *MathSource) FormulaMarks(lines []string) []bool {
 }
 
 // RewriteOutsideFormulas es para las reglas que reescriben líneas en su lugar,
-// sin agregar ni quitar ninguna. rewrite recibe una copia de lines y las
-// marcas de sus fórmulas, reescribe las líneas que no están marcadas y dice si
-// cambió alguna. Lo que reescribe puede mover dónde lee el parser una fórmula
+// de arriba abajo, sin agregar ni quitar ninguna. rewrite recibe una copia de
+// lines y una función que dice si una línea es de una fórmula, y reescribe las
+// que no lo son. Lo que reescribe puede mover dónde lee el parser una fórmula
 // más abajo: un "## B" que pasa a "**B**" deja en un párrafo el "$$" de la
-// línea siguiente, que entonces ya no abre una fórmula. Por eso, si las marcas
-// de la salida no son las de la entrada, vuelve a reescribir lines con las de
-// la salida. Lo reescrito solo cambia las marcas de las líneas que siguen, así
-// que en pocas vueltas la salida reescribe justo lo que queda fuera de sus
-// propias fórmulas.
-func (m *MathSource) RewriteOutsideFormulas(lines []string, rewrite func(out []string, math []bool) bool) ([]string, bool) {
-	math := m.FormulaMarks(lines)
-	var out []string
-	for range 8 {
-		out = append(out[:0], lines...)
-		if !rewrite(out, math) {
-			return lines, false
-		}
-		after := m.FormulaMarks(out)
-		if equalMarks(after, math) {
-			break
-		}
-		math = after
+// línea siguiente, que entonces ya no abre una fórmula. Por eso la marca de
+// la línea i se lee con las líneas de arriba como rewrite las dejó (ver
+// formulaScanner.marked), en una sola pasada. rewrite pregunta por las líneas
+// en orden, sin volver a una anterior.
+func (m *MathSource) RewriteOutsideFormulas(lines []string, rewrite func(out []string, math func(int) bool) bool) ([]string, bool) {
+	start := NewDocumentAnalyzer().SkipFrontmatter(lines)
+	out := append([]string(nil), lines...)
+	s := newFormulaScanner(out, start, m.mathSource || DeclaresMathSource(lines[:start]))
+	if !rewrite(out, s.marked) {
+		return lines, false
 	}
 	return out, true
-}
-
-func equalMarks(a, b []bool) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 // FirstMarked da la primera línea de [from, to) marcada en marks, o -1.

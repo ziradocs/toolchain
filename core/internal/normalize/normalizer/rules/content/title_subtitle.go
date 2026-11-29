@@ -40,7 +40,7 @@ func (r *TitleSubtitleRule) Apply(content string) (string, error) {
 
 // rewrite corrige el título y el subtítulo de lines sin tocar las líneas de
 // una fórmula (math), que se leen igual que antes (#571).
-func (r *TitleSubtitleRule) rewrite(lines []string, math []bool) bool {
+func (r *TitleSubtitleRule) rewrite(lines []string, math func(int) bool) bool {
 	modified := false
 
 	// Buscar el PRIMER título # en todo el documento (excluyendo frontmatter)
@@ -56,7 +56,7 @@ func (r *TitleSubtitleRule) rewrite(lines []string, math []bool) bool {
 
 			// Verificar si la siguiente línea no vacía es un ## (problema común)
 			nextContentLine := r.analyzer.FindNextNonEmptyLine(lines, i)
-			if nextContentLine != -1 && strings.HasPrefix(strings.TrimSpace(lines[nextContentLine]), "## ") && !math[nextContentLine] {
+			if nextContentLine != -1 && strings.HasPrefix(strings.TrimSpace(lines[nextContentLine]), "## ") && !math(nextContentLine) {
 				// Problema detectado: # seguido inmediatamente por ##
 				// Convertir el ## en contenido normal o mantener solo el #
 				lines[nextContentLine] = strings.TrimSpace(lines[nextContentLine][3:]) // Quitar "## "
@@ -68,7 +68,7 @@ func (r *TitleSubtitleRule) rewrite(lines []string, math []bool) bool {
 		if strings.HasPrefix(currentLine, "### ") && firstTitleFound {
 			// Solo convertir ### a ## si está inmediatamente después del primer título #
 			prevContentLine := r.analyzer.FindPrevNonEmptyLine(lines, i)
-			if prevContentLine != -1 && strings.HasPrefix(strings.TrimSpace(lines[prevContentLine]), "# ") && !math[i] {
+			if prevContentLine != -1 && strings.HasPrefix(strings.TrimSpace(lines[prevContentLine]), "# ") && !math(i) {
 				lines[i] = "## " + strings.TrimSpace(currentLine[4:])
 				modified = true
 			}

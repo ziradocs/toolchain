@@ -82,7 +82,7 @@ func (r *InlineHTMLTagsRule) Apply(content string) (string, error) {
 
 // rewrite reescribe las tags de lines fuera de un fence, de un bloque <<…>> y
 // de una fórmula (math): en un $$, un "<sub>" es de la fórmula (#571).
-func (r *InlineHTMLTagsRule) rewrite(lines []string, math []bool) bool {
+func (r *InlineHTMLTagsRule) rewrite(lines []string, math func(int) bool) bool {
 	modified := false
 	inFence := false
 	inEmbeddedBlock := false
@@ -116,7 +116,7 @@ func (r *InlineHTMLTagsRule) rewrite(lines []string, math []bool) bool {
 			inEmbeddedBlock = true
 			continue
 		}
-		if inEmbeddedBlock || math[i] {
+		if inEmbeddedBlock || math(i) {
 			continue
 		}
 

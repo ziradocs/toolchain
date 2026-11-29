@@ -17,13 +17,13 @@ type SeparatorsRule struct {
 func (r *SeparatorsRule) Apply(content string) (string, error) {
 	// Solo hacer normalización básica de separadores Markdown estándar. Un
 	// "***" de una fórmula es de la fórmula: como "---" la terminaba (#571).
-	processedLines, modified := r.RewriteOutsideFormulas(strings.Split(content, "\n"), func(lines []string, math []bool) bool {
+	processedLines, modified := r.RewriteOutsideFormulas(strings.Split(content, "\n"), func(lines []string, math func(int) bool) bool {
 		modified := false
 		for i, originalLine := range lines {
 			trimmedLine := strings.TrimSpace(originalLine)
 
 			// Si ya es el separador correcto, preservar la línea original
-			if trimmedLine == "---" || math[i] {
+			if trimmedLine == "---" || math(i) {
 				continue
 			}
 

@@ -38,7 +38,7 @@ func (r *GraphicsRule) Apply(content string) (string, error) {
 
 // rewrite reemplaza los placeholders de lines que no son de una fórmula
 // (math): en un $$, "Graph: G" es de la fórmula (#571).
-func (r *GraphicsRule) rewrite(lines []string, math []bool) bool {
+func (r *GraphicsRule) rewrite(lines []string, math func(int) bool) bool {
 	modified := false
 
 	// Patrón multiidioma para gráficos
@@ -56,7 +56,7 @@ func (r *GraphicsRule) rewrite(lines []string, math []bool) bool {
 		}
 
 		// VALIDACIÓN 2: No aplicar si la línea actual es un elemento SlideLang válido
-		if r.isSlideLangElement(trimmed) || math[i] {
+		if r.isSlideLangElement(trimmed) || math(i) {
 			continue
 		}
 

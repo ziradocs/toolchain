@@ -587,9 +587,13 @@ by the same marking as the table rule above, they now leave it as written:
 
 The rules still read those lines as before when they decide what to do
 elsewhere: a `## ` in a formula still counts as content of the slide and
-toward splitting a presentation into slides. A block that a formula line
-opens keeps all its lines as written, and a chart or map block that runs on
-into a formula is formatted only up to it. When a rule rewrites a line right
+toward splitting a presentation into slides. When a formula line opens a
+block, a ` ```mermaid ` fence, a `<<chart:>>` with JSON, a `<<chart:>>` or a
+`<<map>>` keeps all its lines as written; a `<<mermaid>>` block and a
+`::::code-group` keep only the lines of the formula, and the rule rewrites
+the lines after the formula as before (a `::::code-group` there still opens
+the group). A chart or map block that runs on into a formula is formatted
+only up to it. When a rule rewrites a line right
 above a formula so that the parser no longer reads one there (a `## ` glued
 to a `$$` that becomes bold text), that rule rewrites the lines below as
 before, but a rule that ran earlier has already left them as written: a
@@ -604,9 +608,12 @@ normalization of the whole file.
 
 The marking itself, which the table rule also uses, now follows the parser
 in three more places. A ` ``` ` line or a `<<...>>` tag inside a formula is
-part of the formula: it no longer opens a code fence or a tag region for the
-lines below it, which hid the next formulas or, worse, took the closing `$$`
-of one for the opening of another. A `<!-- ... -->` line right below a list
+part of the formula: for the marking, it no longer opens a code fence or a
+tag region for the lines below it, which hid the next formulas or, worse,
+took the closing `$$` of one for the opening of another. The rules that keep
+their own count of code fences still see one open there and skip the lines
+below it, as before: the table rule, the inline HTML rule and the two rules
+for `<<mermaid>>` blocks. A `<!-- ... -->` line right below a list
 item ends the list, as in the parser, so a `$$` glued to it is text. And where
 the normalizer cannot tell whether the parser reads a formula (right below a
 tag, or below a `# `, `---` or `***` that follows a paragraph line), it still

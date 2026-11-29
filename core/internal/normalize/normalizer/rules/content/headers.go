@@ -42,7 +42,7 @@ func (r *HeadersRule) Apply(content string) (string, error) {
 // (math). Una línea de una fórmula cuenta como contenido del slide, igual que
 // antes, pero no se reescribe: un "## B" dentro de un $$ es de la fórmula
 // (#571).
-func (r *HeadersRule) rewrite(lines []string, math []bool) bool {
+func (r *HeadersRule) rewrite(lines []string, math func(int) bool) bool {
 	modified := false
 
 	inSlideContent := false
@@ -67,7 +67,7 @@ func (r *HeadersRule) rewrite(lines []string, math []bool) bool {
 		}
 
 		// Si estamos en contenido del slide y encontramos otro ##
-		if inSlideContent && strings.HasPrefix(line, "## ") && !math[i] {
+		if inSlideContent && strings.HasPrefix(line, "## ") && !math(i) {
 			// Convertir a texto plano
 			lines[i] = "**" + strings.TrimSpace(line[3:]) + "**"
 			modified = true

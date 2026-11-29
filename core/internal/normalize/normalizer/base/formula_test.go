@@ -203,10 +203,10 @@ func TestMathSourceFormulaMarks(t *testing.T) {
 // pasa a texto y el "$$" que la sigue queda en un párrafo.
 func TestRewriteOutsideFormulas(t *testing.T) {
 	lines := strings.Split("## B\n$$\n## C\n$$", "\n")
-	got, modified := (&MathSource{}).RewriteOutsideFormulas(lines, func(out []string, math []bool) bool {
+	got, modified := (&MathSource{}).RewriteOutsideFormulas(lines, func(out []string, math func(int) bool) bool {
 		changed := false
 		for i, l := range out {
-			if strings.HasPrefix(l, "## ") && !math[i] {
+			if strings.HasPrefix(l, "## ") && !math(i) {
 				out[i] = "**" + l[3:] + "**"
 				changed = true
 			}

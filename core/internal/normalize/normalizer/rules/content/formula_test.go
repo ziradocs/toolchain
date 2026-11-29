@@ -4,6 +4,8 @@
 package content
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
@@ -76,4 +78,29 @@ func TestInlineHTMLTagsRule_Apply_LeavesFormulasAsWritten(t *testing.T) {
 		"outside, as before":      {"# S\n\n$$\nx\n$$\n\nH<sub>2</sub>O\n", "# S\n\n$$\nx\n$$\n\nH[2]{.sub}O\n"},
 		"$$ after a paragraph":    {"Texto\n$$\na<sub>2</sub>\n$$\n", "Texto\n$$\na[2]{.sub}\n$$\n"},
 	})
+}
+
+// Cada "## X" que pasa a "**X**" deja en un párrafo el "$$" de abajo, y el
+// "## " siguiente ya no es de una fórmula: la regla los convierte todos, como
+// antes, por largo que sea la cadena. Con un tope de vueltas fijo, a partir de
+// nueve eslabones dejaba uno sin convertir y convertía uno de su fórmula.
+func TestHeadersRule_Apply_ChainOfHeadingsGluedToFormulas(t *testing.T) {
+	for _, n := range []int{3, 9, 40} {
+		var in, want strings.Builder
+		in.WriteString("## A\n\ntexto\n")
+		want.WriteString("## A\n\ntexto\n")
+		for k := 1; k <= n; k++ {
+			fmt.Fprintf(&in, "## X%d\n$$\n", k)
+			fmt.Fprintf(&want, "**X%d**\n$$\n", k)
+		}
+		in.WriteString("fin\n")
+		want.WriteString("fin\n")
+		got, err := NewHeadersRule().Apply(in.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want.String() {
+			t.Errorf("%d links:\n%s\nwant\n%s", n, got, want.String())
+		}
+	}
 }

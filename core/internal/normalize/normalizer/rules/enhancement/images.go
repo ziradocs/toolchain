@@ -32,11 +32,11 @@ func (r *ImagesRule) Apply(content string) (string, error) {
 
 // rewrite normaliza las rutas de las imágenes de lines que no son de una
 // fórmula (math), que se queda como se escribió (#571).
-func (r *ImagesRule) rewrite(lines []string, math []bool) bool {
+func (r *ImagesRule) rewrite(lines []string, math func(int) bool) bool {
 	modified := false
 
 	for i, line := range lines {
-		if math[i] {
+		if math(i) {
 			continue
 		}
 		// La línea se arma en una sola pasada con las posiciones de cada
