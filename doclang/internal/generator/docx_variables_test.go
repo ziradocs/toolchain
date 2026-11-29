@@ -187,6 +187,21 @@ func TestDOCXVariablesLeaveHeadingsWithoutThemAlone(t *testing.T) {
 	if got := g.textWithVariables(filtered).Content; got != `<h3 id="y">De T y <code>{{title}}</code> &lt;T&gt;</h3>` {
 		t.Errorf("filtered heading = %q", got)
 	}
+	// Un valor con salto de línea sale como espacio, que es como se ve en el
+	// HTML: con el salto adentro, el regex que saca el texto del encabezado
+	// no lo leería y el Word mostraría el HTML crudo.
+	g.variables["n"] = "Calle 1\nCDMX\n"
+	nl := ast.NewRawHTMLTextElement(pos, `<h3 id="z">Dir {{n}} fin</h3>`)
+	nl.Level = 3
+	if got := g.textWithVariables(nl).Content; got != `<h3 id="z">Dir Calle 1 CDMX  fin</h3>` {
+		t.Errorf("filtered heading with a newline value = %q", got)
+	}
+	doc := astWithElements(nl)
+	doc.FrontMatter.Variables = map[string]interface{}{"n": "Calle 1\nCDMX\n"}
+	xml := buildDOCXXML(t, doc, GeneratorOptions{TOC: true})
+	if text := docxVisibleText(xml); strings.Contains(text, "<h3") || strings.Count(text, "Dir Calle 1 CDMX  fin") != 2 {
+		t.Errorf("filtered heading in the DOCX (body and TOC): %q", text)
+	}
 }
 
 // docxStyledTexts es el texto de cada párrafo de document.xml, con "\n" por

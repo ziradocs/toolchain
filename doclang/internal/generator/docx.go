@@ -1033,6 +1033,11 @@ func (g *DOCXGenerator) collectHeadings(astDoc *ast.AST, numbering bool) []TOCEn
 // es una línea del TOC.
 func (g *DOCXGenerator) elementHeadingEntries(elem ast.Element) []TOCEntry {
 	entries := g.headingEntriesOf(elem)
+	defer func() {
+		for _, e := range entries {
+			g.logger.Info("DOCX", "  ➜ H%d: %s", e.Level, e.Title)
+		}
+	}()
 	if len(entries) == 0 || len(g.variables) == 0 {
 		return entries
 	}
@@ -1108,7 +1113,6 @@ func (g *DOCXGenerator) headingEntriesOf(elem ast.Element) []TOCEntry {
 				Level:      typedElem.Level,
 				BookmarkID: sanitizeBookmarkID(title),
 			})
-			g.logger.Info("DOCX", "  ➜ H%d: %s", typedElem.Level, title)
 			return entries
 		}
 
@@ -1128,7 +1132,6 @@ func (g *DOCXGenerator) headingEntriesOf(elem ast.Element) []TOCEntry {
 					Level:      2,
 					BookmarkID: sanitizeBookmarkID(title),
 				})
-				g.logger.Info("DOCX", "  ➜ H2: %s", title)
 			} else if h3Match := regexp.MustCompile(`<h3[^>]*>(.+?)</h3>`).FindStringSubmatch(content); h3Match != nil {
 				title := docxStripHeadingMarkup(h3Match[1])
 				entries = append(entries, TOCEntry{
@@ -1136,7 +1139,6 @@ func (g *DOCXGenerator) headingEntriesOf(elem ast.Element) []TOCEntry {
 					Level:      3,
 					BookmarkID: sanitizeBookmarkID(title),
 				})
-				g.logger.Info("DOCX", "  ➜ H3: %s", title)
 			} else if h4Match := regexp.MustCompile(`<h4[^>]*>(.+?)</h4>`).FindStringSubmatch(content); h4Match != nil {
 				title := docxStripHeadingMarkup(h4Match[1])
 				entries = append(entries, TOCEntry{
@@ -1144,7 +1146,6 @@ func (g *DOCXGenerator) headingEntriesOf(elem ast.Element) []TOCEntry {
 					Level:      4,
 					BookmarkID: sanitizeBookmarkID(title),
 				})
-				g.logger.Info("DOCX", "  ➜ H4: %s", title)
 			}
 		} else {
 			// Check for markdown headers (## text)
@@ -1155,7 +1156,6 @@ func (g *DOCXGenerator) headingEntriesOf(elem ast.Element) []TOCEntry {
 					Level:      2,
 					BookmarkID: sanitizeBookmarkID(title),
 				})
-				g.logger.Info("DOCX", "  ➜ H2: %s", title)
 			} else if h3Match := regexp.MustCompile(`^### (.+)`).FindStringSubmatch(content); h3Match != nil {
 				title := docxStripHeadingMarkup(h3Match[1])
 				entries = append(entries, TOCEntry{
@@ -1163,7 +1163,6 @@ func (g *DOCXGenerator) headingEntriesOf(elem ast.Element) []TOCEntry {
 					Level:      3,
 					BookmarkID: sanitizeBookmarkID(title),
 				})
-				g.logger.Info("DOCX", "  ➜ H3: %s", title)
 			} else if h4Match := regexp.MustCompile(`^#### (.+)`).FindStringSubmatch(content); h4Match != nil {
 				title := docxStripHeadingMarkup(h4Match[1])
 				entries = append(entries, TOCEntry{
@@ -1171,7 +1170,6 @@ func (g *DOCXGenerator) headingEntriesOf(elem ast.Element) []TOCEntry {
 					Level:      4,
 					BookmarkID: sanitizeBookmarkID(title),
 				})
-				g.logger.Info("DOCX", "  ➜ H4: %s", title)
 			}
 		}
 
@@ -1220,7 +1218,6 @@ func (g *DOCXGenerator) headingEntriesOf(elem ast.Element) []TOCEntry {
 						Level:      hp.level,
 						BookmarkID: sanitizeBookmarkID(title),
 					})
-					g.logger.Info("DOCX", "  ➜ H%d (grid column): %s", hp.level, title)
 					break
 				}
 			}
@@ -1257,7 +1254,6 @@ func (g *DOCXGenerator) headingEntriesOf(elem ast.Element) []TOCEntry {
 						Level:      hp.level,
 						BookmarkID: sanitizeBookmarkID(title),
 					})
-					g.logger.Info("DOCX", "  ➜ H%d (typed grid column): %s", hp.level, title)
 					break
 				}
 			}
