@@ -4,7 +4,6 @@
 package ast
 
 import (
-	"bytes"
 	"encoding/json"
 	"math"
 	"strconv"
@@ -123,38 +122,6 @@ func numberText(f float64, bits int) string {
 		}
 	}
 	return string(b)
-}
-
-// frontMatterAlias es FrontMatterNode sin UnmarshalJSON, para decodificarlo
-// con la reflexión estándar desde FrontMatterNode.UnmarshalJSON.
-type frontMatterAlias FrontMatterNode
-
-// UnmarshalJSON decodifica el front matter y vuelve a leer los números de
-// variables sin pasar por float64 (issue #560): un entero sale int64 (o
-// uint64) con todos sus dígitos y un decimal float64, y -0 sale 0. Con la
-// reflexión estándar todos quedaban en float64, y un entero de más de 2^53
-// perdía dígitos: el mismo documento escribía otro número después de un
-// --filter, también en un filtro Go que lee el AST con json.Unmarshal. Solo
-// vuelve a leer cuando hay un float64 entre las variables.
-func (fm *FrontMatterNode) UnmarshalJSON(data []byte) error {
-	if err := json.Unmarshal(data, (*frontMatterAlias)(fm)); err != nil {
-		return err
-	}
-	if !hasFloat(fm.Variables) {
-		return nil
-	}
-	var probe struct {
-		Variables map[string]interface{} `json:"variables"`
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	if err := dec.Decode(&probe); err != nil {
-		return err
-	}
-	for k, v := range probe.Variables {
-		fm.Variables[k] = jsonNumbers(v)
-	}
-	return nil
 }
 
 // hasFloat dice si v tiene un float64 en algún nivel.
