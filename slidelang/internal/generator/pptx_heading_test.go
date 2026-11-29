@@ -129,3 +129,22 @@ func TestPPTXTextContent_KeepsLiteralDelimitersLiteral(t *testing.T) {
 		}
 	}
 }
+
+// Un subíndice o superíndice de un encabezado vuelve a su token y sale con su
+// marca, como en la prosa, y un code span con backticks adentro vuelve a la
+// fuente con una racha más larga, así que dice lo mismo que el <code>.
+func TestPPTXTextContent_SubSupAndCodeWithBackticks(t *testing.T) {
+	for _, tc := range []struct{ html, want string }{
+		{`<h3 id="x">H<sub>2</sub>O y 10<sup>6</sup></h3>`, "H_2O y 10^6"},
+		{"<h3 id=\"x\">usa <code>`c`</code> y <code>a``b</code></h3>", "usa `c` y a``b"},
+	} {
+		text, _ := pptxTextContent(ast.NewRawHTMLTextElement(diagnostics.NewPosition(1, 1), tc.html))
+		var got string
+		for _, seg := range pptxSplitInline(text) {
+			got += seg.text
+		}
+		if got != tc.want {
+			t.Errorf("%s: %q (source %q), want %q", tc.html, got, text, tc.want)
+		}
+	}
+}

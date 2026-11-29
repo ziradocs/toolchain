@@ -406,8 +406,11 @@ The content normalizer rewrites a raw `<u>`, `<sub>`, `<sup>`, `<kbd>`,
 the same line — but it is a safety net, not a guarantee: write the token.
 
 DOCX represents `underline` and `kbd`; `sub`/`sup` keep their text and lose the
-position, because the DOCX library has no vertical-alignment support. PPTX does
-not interpret these tokens at all.
+position, because the DOCX library has no vertical-alignment support. PPTX
+represents `underline`, `kbd`, `small`/`large` and the text colors; it cannot
+write a baseline either, so `sub`/`sup` come out with TeX marks, `H_2O` and
+`10^6` (with braces, `10^{12}`, when the text is longer than one character),
+instead of a plain "H2O" or "106".
 
 ## Grid layout
 

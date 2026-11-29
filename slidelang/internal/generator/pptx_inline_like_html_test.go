@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mmonterroca/pptxgo/pptx"
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/renderer"
@@ -362,5 +363,89 @@ func TestPPTXHeadings_TypedSameAsLegacy(t *testing.T) {
 	}
 	if got, want := build(typed), build(legacy); !bytes.Equal(got, want) {
 		t.Errorf("typed headings differ from legacy:\n%s\n---\n%s", got, want)
+	}
+}
+
+// La rama *ast.HeadingElement de pptxAddElement, que GenerateWithOptions no
+// alcanza porque baja antes los encabezados tipados: un encabezado tipado
+// sale como el legado, sin sus `#` y en negritas.
+func TestPPTXAddElement_TypedHeadingBranch(t *testing.T) {
+	pos := diagnostics.NewPosition(1, 1)
+	write := func(elem ast.Element) []pptxTextRuns {
+		p := pptx.New()
+		s := p.AddSlide(pptx.WithLayout(pptx.LayoutTitleAndContent))
+		New(util.NewNoop()).pptxAddElement(s, elem, pptxContentTopEMU, GeneratorOptions{}, nil, &pptxKrokiContext{}, &pptxRichContext{})
+		path := filepath.Join(t.TempDir(), "h.pptx")
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Save(f); err != nil {
+			t.Fatal(err)
+		}
+		_ = f.Close()
+		return pptxSlideRuns(t, pptxZipParts(t, path)["ppt/slides/slide1.xml"])
+	}
+	typed := ast.NewHeadingElement(pos, 3, "Un **sub** con `c`", "un-sub")
+	got := write(typed)
+	want := []delimiterRun{{text: "Un sub con ", bold: true}, {text: "c", bold: true, code: true}}
+	var found bool
+	for _, b := range got {
+		for _, p := range b.paras {
+			if sameRuns(mergeRuns(p), want) {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Errorf("the typed heading is not a bold paragraph without its marks: %+v", got)
+	}
+	if legacy := write(renderer.LegacyHeadingElement(typed)); !equalTextRuns(got, legacy) {
+		t.Errorf("typed %+v, legacy %+v", got, legacy)
+	}
+}
+
+func equalTextRuns(a, b []pptxTextRuns) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].cell != b[i].cell || len(a[i].paras) != len(b[i].paras) {
+			return false
+		}
+		for j := range a[i].paras {
+			if !sameRuns(a[i].paras[j], b[i].paras[j]) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// Una celda con solo un token de color o un span de idioma no es una celda
+// sin formato: lleva su color y su idioma, como en la prosa.
+func TestPPTXTableCells_ColorAndLangOnly(t *testing.T) {
+	pos := diagnostics.NewPosition(1, 1)
+	table := ast.NewTableElement(pos)
+	table.Headers = []string{"h"}
+	table.Rows = [][]string{{"[x]{.danger}"}, {"[hola]{lang=fr}"}, {"[u]{.underline}"}, {"[g]{.large}"}}
+	block := ast.NewContentBlock(pos, "content")
+	block.Title = "Tabla"
+	block.Elements = []ast.Element{table}
+	doc := &ast.AST{ContentBlocks: []ast.ContentBlock{*block}, FilePath: "test.slidelang"}
+	dir := t.TempDir()
+	if err := New(util.NewNoop()).generatePPTX(doc, dir, GeneratorOptions{AssetRoot: dir}); err != nil {
+		t.Fatal(err)
+	}
+	slide := zipEntryContent(t, filepath.Join(dir, "test.pptx"), "ppt/slides/slide1.xml")
+	for _, re := range []*regexp.Regexp{
+		regexp.MustCompile(`<a:rPr>\s*<a:solidFill>\s*<a:srgbClr val="EF4444"></a:srgbClr>\s*</a:solidFill>\s*</a:rPr>\s*<a:t xml:space="preserve">x</a:t>`),
+		regexp.MustCompile(`<a:rPr lang="fr"></a:rPr>\s*<a:t xml:space="preserve">hola</a:t>`),
+		regexp.MustCompile(`<a:rPr u="sng"></a:rPr>\s*<a:t xml:space="preserve">u</a:t>`),
+		regexp.MustCompile(`<a:rPr sz="2250"></a:rPr>\s*<a:t xml:space="preserve">g</a:t>`),
+	} {
+		if !re.MatchString(slide) {
+			t.Errorf("cell format %s not found:\n%s", re, slide)
+		}
 	}
 }
