@@ -6,23 +6,29 @@ package cli
 import (
 	"os"
 	"path/filepath"
-	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 
+	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/parser"
 )
 
-// linkedCoreIsPublished dice si el core enlazado es una versión publicada
-// (del caché de módulos, como en el job build-test de CI) y no el del árbol
-// (go.work, como en workspace-integration). Las versiones publicadas hasta
-// v2.62.0 conservan el "\r" de CRLF en el contenido de los bloques de código;
-// la prueba de abajo es del arreglo, así que corre contra el core del árbol.
-func linkedCoreIsPublished() bool {
-	pc := reflect.ValueOf(parser.New).Pointer()
-	file, _ := runtime.FuncForPC(pc).FileLine(pc)
-	return strings.Contains(filepath.ToSlash(file), "go.ziradocs.com/core/v2@")
+// linkedCoreReadsCRLFAsLF dice si el core enlazado lee los finales de línea
+// CRLF como LF también en el contenido de un bloque de código. Hasta core
+// v2.62.0 cada línea conservaba su "\r"; contra ese core (el publicado, en el
+// job build-test de CI) la prueba de abajo se salta, y contra el core del
+// árbol o uno publicado con el arreglo corre.
+func linkedCoreReadsCRLFAsLF() bool {
+	doc, _ := parser.New(nil).ParseDocument("# A\r\n\r\n```\r\nx\r\ny\r\n```\r\n", "")
+	if doc == nil || len(doc.ContentBlocks) == 0 {
+		return false
+	}
+	for _, el := range doc.ContentBlocks[0].Elements {
+		if code, ok := el.(*ast.CodeElement); ok {
+			return code.Content == "x\ny"
+		}
+	}
+	return false
 }
 
 // Un documento con CRLF da un DOCX sin ningún "&#xD;": el "\r" de cada línea
@@ -31,8 +37,8 @@ func linkedCoreIsPublished() bool {
 // su <w:t>, en flex y en strict, y también el texto de un <<column>> sin
 // typed. El DOCX es el mismo que el de la versión LF.
 func TestBuild_CRLFDocxHasNoCarriageReturns(t *testing.T) {
-	if linkedCoreIsPublished() {
-		t.Skip("el core publicado enlazado todavía conserva el \\r de CRLF; esta prueba corre contra el core del árbol")
+	if !linkedCoreReadsCRLFAsLF() {
+		t.Skip("el core enlazado todavía conserva el \\r de CRLF en el contenido del código")
 	}
 	const flex = "---\ntitle: T\n---\n\n# Código\n\n```go\nx := 1\n\ny := 2\n```\n\n" +
 		":::code-group\n```go\na := 1\n```\n```python\nb = 2\n```\n:::\n\nFin.\n"

@@ -490,3 +490,73 @@ func TestCRLF_LoneCRIsNotALineEnding(t *testing.T) {
 		t.Errorf("un archivo que solo usa \\r se leyó con front matter strict")
 	}
 }
+
+// Un archivo que termina en "\r", sin "\n" después, con CRLF o con LF en el
+// resto: esa racha de "\r" es el final de línea del archivo, así que el AST
+// es el del archivo sin ella y fmt es idempotente. Antes el "\r" se quedaba
+// en la última línea del bloque; fmt la escribía seguida de "\n" y al releer
+// ese "\r\n" era un CRLF, así que la segunda pasada de fmt (o fmt --check
+// después de fmt --write) daba otro texto.
+func TestCRLF_TrailingCRAtEndOfFile(t *testing.T) {
+	const sp = "---\nmode: strict\n---\nSLIDE content\n  title: \"S\"\n"
+	const sd = "---\nmode: strict\n---\nSECTION \"A\"\n"
+	cases := []struct {
+		name, src string
+		slides    bool
+	}{
+		{"presentación strict, <<mermaid>>", sp + "  <<mermaid>>\n    graph TD\n    A-->B", true},
+		{"presentación strict, CODE", sp + "  CODE go\n    x\n    y", true},
+		{"presentación strict, columna sin typed", sp + "  <<grid>>\n  <<column>>\n    c1", true},
+		{"presentación strict, :::code-group", sp + "  :::code-group\n  " + fence + "go [a]\n  x", true},
+		{"presentación flex, cerca mermaid", "---\nmode: flex\n---\n# S\n\n" + fence + "mermaid\ngraph TD\n" + fence, true},
+		{"documento strict, <<mermaid>>", sd + "  <<mermaid>>\n    graph TD\n    A-->B", false},
+		{"documento strict, CODE", sd + "  CODE go\n    x\n    y", false},
+		{"documento strict, columna sin typed", sd + "  <<grid>>\n  <<column>>\n    c1", false},
+		{"documento flex, cerca sin cerrar", "# A\n\n" + fence + "go\nx\ny", false},
+		{"documento flex, <<mermaid>>", "# A\n\n<<mermaid>>\ngraph TD\nA-->B", false},
+	}
+	for _, c := range cases {
+		format := func(t *testing.T, src string) (string, error) {
+			t.Helper()
+			doc, diags := parseAny(src, c.slides)
+			if msgs := errorMessagesOf(diags); len(msgs) > 0 {
+				t.Fatalf("errores: %v\n%q", msgs, src)
+			}
+			switch {
+			case c.slides:
+				return formatter.FormatStrict(doc)
+			case strings.Contains(src, "mode: strict"):
+				return formatter.FormatDocumentStrict(doc)
+			default:
+				return formatter.FormatDocument(doc)
+			}
+		}
+		for name, src := range map[string]string{"LF": c.src + "\r", "CRLF": toCRLF(c.src) + "\r", "LF, dos \\r": c.src + "\r\r"} {
+			t.Run(c.name+"/"+name, func(t *testing.T) {
+				want, _ := parseAny(c.src, c.slides)
+				got, _ := parseAny(src, c.slides)
+				gj := astJSON(t, got)
+				for _, p := range stringsWithCR(gj, "") {
+					t.Errorf("un \\r del final del archivo llegó a %s", p)
+				}
+				if !reflect.DeepEqual(gj, astJSON(t, want)) {
+					t.Errorf("el AST difiere del del archivo sin el \\r final")
+				}
+				out, err := format(t, src)
+				if err != nil {
+					t.Fatalf("fmt: %v", err)
+				}
+				again, err := format(t, out)
+				if err != nil {
+					t.Fatalf("fmt de la salida de fmt: %v", err)
+				}
+				if again != out {
+					t.Errorf("fmt no es idempotente:\n%q\nluego\n%q", out, again)
+				}
+				if strings.Contains(out, "\r") {
+					t.Errorf("fmt escribió un \\r: %q", out)
+				}
+			})
+		}
+	}
+}

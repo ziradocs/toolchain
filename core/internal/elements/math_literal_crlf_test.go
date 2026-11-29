@@ -17,9 +17,9 @@ import (
 // "literal math requires a closing delimiter" (#566).
 //
 // Las entradas del parser ya leen los finales de línea como LF
-// (lineend.ToLF), así que a MathParser solo le llega un "\r" al final de una
-// línea si es el último del archivo, sin "\n" después. Esta prueba fija lo
-// que MathParser hace con él por su cuenta.
+// (lineend.ToLF), así que desde ellas a MathParser no le llega ningún "\r" al
+// final de una línea. Esta prueba fija lo que MathParser hace con él por su
+// cuenta.
 func TestMathParserLiteralCRLF(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

@@ -57,27 +57,37 @@ frontmatter  ::= "---" yaml_content "---"
 
 A source, presentation or document, in any mode, may end its lines with LF,
 CRLF or a mix of both, and so may a file it `@include`s. A line ends at `\n`,
-and every `\r` right before that `\n` is part of the line ending, not of the
-line: a CRLF source reads like its LF version, with the same AST, the same
-positions (line and column) and the same diagnostics. That holds for what is
-read verbatim too: the content of a code block (a fence or a `CODE`), of each
-block of a `:::code-group`, of a `<<mermaid>>` or `<<plantuml>>` diagram, of a
-formula (`$$`, `~~~math` or `<<math>>`, with or without `math-source-v1`), the
-text of an untyped column and presenter notes. `fmt` writes LF.
+and the run of `\r` that ends at that `\n`, or at the end of the file, is
+part of the line ending, not of the line: a CRLF source reads like its LF
+version, with the same AST, the same positions (line and column) and the same
+diagnostics. That holds for what is read verbatim too: the content of a code
+block (a fence or a `CODE`), of each block of a `:::code-group`, of a
+`<<mermaid>>` or `<<plantuml>>` diagram, of a formula (`$$`, `~~~math` or
+`<<math>>`, with or without `math-source-v1`), the text of an untyped column
+and presenter notes. `fmt` writes LF.
 
-A `\r` that is not right before a `\n` is not a line ending: a file that uses
-only `\r` is a single line, so its front matter is not recognized, and a `\r`
-in the middle of a line, or at the end of the last line with no `\n` after
-it, stays in its line.
+A `\r` in the middle of a line is not a line ending and stays in its line: a
+file that uses only `\r` is a single line (without the `\r` at its end), so
+its front matter is not recognized.
 
 **This is a behavior change.** Up to v2.62.0, in a CRLF source each line with
-text of those verbatim blocks kept its `\r` in the AST, in a presentation and
-in a flex document (a strict document did not compile with CRLF). The `\r`
-reached the `<pre>` of the HTML and, as `&#xD;`, the end of each line of code
-in the DOCX. Now the content is the one of the LF source. Only sources with
-CRLF line endings change. A line with more than one `\r` before its `\n`
-(`x\r\r\n`) loses all of them, so that `fmt`, which writes LF, reads back what
-it wrote.
+text kept its `\r` in the AST in a code block, a `:::code-group`, a mermaid
+diagram, the text of an untyped column and, with `math-source-v1`, a
+formula, in a presentation and in a flex document (a strict document did not
+compile with CRLF). The `\r` reached the `<pre>` of the HTML and, as `&#xD;`,
+the end of each line of code in the DOCX. Now the content is the one of the
+LF source. A `<<plantuml>>` diagram, a formula without `math-source-v1` and
+presenter notes already dropped it. Only sources with CRLF line endings
+change. A line with more than one `\r` before its `\n` (`x\r\r\n`) loses all
+of them, so that `fmt`, which writes LF, reads back what it wrote.
+
+**This is a behavior change.** A source that ends in one or more `\r` with no
+`\n` after them, also one that otherwise uses only LF, loses them, as in
+CommonMark. Up to v2.62.0 they stayed at the end of the last line: in a
+block read verbatim they were part of its content, and `fmt`, which writes a
+`\n` after the last line of a block, wrote `\r\n`, so formatting its own
+output again gave a different text. A source that does not end in `\r` does
+not change.
 
 #### Frontmatter Schema
 ```yaml

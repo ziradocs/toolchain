@@ -17,11 +17,16 @@ func TestToLF(t *testing.T) {
 		{"a\r\nb", "a\nb"},
 		{"\r\n\r\n", "\n\n"},
 		{"  \r\n", "  \n"},
-		// Un "\r" que no va antes de un "\n" no es final de línea.
+		// Un "\r" en medio de una línea no es final de línea.
 		{"a\rb\rc", "a\rb\rc"},
 		{"a\rb\r\nc", "a\rb\nc"},
-		{"a\nb\r", "a\nb\r"},
-		{"a\r\nb\r", "a\nb\r"},
+		// La racha de "\r" del final del archivo es su final de línea.
+		{"a\nb\r", "a\nb"},
+		{"a\r\nb\r", "a\nb"},
+		{"a\nb\r\r", "a\nb"},
+		{"a\n\r", "a\n"},
+		{"\r", ""},
+		{"a\rb\r", "a\rb"},
 		// Todos los "\r" antes del "\n", para que sea idempotente.
 		{"x\r\r\ny", "x\ny"},
 	}
@@ -39,9 +44,9 @@ func TestToLF(t *testing.T) {
 	}
 }
 
-// Una fuente sin "\r\n" queda igual.
-func TestToLFWithoutCRLF(t *testing.T) {
-	s := strings.Repeat("línea\n", 100) + "a\rb\r"
+// Una fuente sin "\r\n" ni "\r" al final queda igual.
+func TestToLFWithoutLineEndingCR(t *testing.T) {
+	s := strings.Repeat("línea\n", 100) + "a\rb"
 	if got := ToLF(s); got != s {
 		t.Fatalf("ToLF cambió una fuente sin CRLF: %q", got)
 	}

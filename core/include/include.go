@@ -900,7 +900,7 @@ func openInclude(line, incPath, baseDir string, read ReadFunc, visited map[strin
 func readLF(read ReadFunc) ReadFunc {
 	return func(path string) ([]byte, error) {
 		data, err := read(path)
-		if err != nil || !bytes.Contains(data, []byte("\r\n")) {
+		if err != nil || !bytes.Contains(data, []byte("\r\n")) && !bytes.HasSuffix(data, []byte("\r")) {
 			return data, err
 		}
 		return []byte(lineend.ToLF(string(data))), nil
