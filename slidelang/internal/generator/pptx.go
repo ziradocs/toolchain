@@ -166,7 +166,10 @@ func (g *Generator) generatePPTX(astNode *ast.AST, outputDir string, opts Genera
 	}
 
 	for i := range astNode.ContentBlocks {
-		g.pptxAddSlide(p, &astNode.ContentBlocks[i], opts, variables, kroki, rich, watermark, hasWatermark)
+		// Las {{variables}} se sustituyen antes de medir y escribir el
+		// texto, campo por campo como el HTML (ver pptx_variables.go).
+		block := pptxBlockWithVariables(&astNode.ContentBlocks[i], variables)
+		g.pptxAddSlide(p, block, opts, variables, kroki, rich, watermark, hasWatermark)
 	}
 
 	outputPath := filepath.Join(outputDir, resolveOutputFilename(astNode, "pptx"))
@@ -1639,9 +1642,14 @@ func (g *Generator) pptxAddMap(s *pptx.Slide, elem *ast.MapElement, cursorY int,
 	}
 
 	config := renderer.BuildMapConfig(elem, variables)
+	// pptxBlockWithVariables no toca el mapa, para que BuildMapConfig lo
+	// sustituya una sola vez; el título que va debajo de la imagen se
+	// sustituye acá, como el HTML (ProcessVariables sobre elem.Title), en
+	// una línea (ver pptx_variables.go).
+	title := renderer.ProcessVariables(elem.Title, pptxFlatVariables(variables))
 	data, err := renderer.RenderMapNativePNG(context.Background(), config, 1200, 800)
 	if err == nil {
-		return g.pptxAddRasterPNG(s, data, elem.Title, cursorY)
+		return g.pptxAddRasterPNG(s, data, title, cursorY)
 	}
 	g.logger.Warn("PPTX: native map render failed, trying Chromium: %v", err)
 
@@ -1655,7 +1663,7 @@ func (g *Generator) pptxAddMap(s *pptx.Slide, elem *ast.MapElement, cursorY int,
 		g.logger.Warn("PPTX: map render failed: %v", err)
 		return g.pptxAddText(s, "[Map failed to render]", cursorY)
 	}
-	return g.pptxAddRasterPNG(s, data, elem.Title, cursorY)
+	return g.pptxAddRasterPNG(s, data, title, cursorY)
 }
 
 func (g *Generator) pptxAddMath(s *pptx.Slide, elem *ast.MathElement, cursorY int, opts GeneratorOptions, rich *pptxRichContext) int {
