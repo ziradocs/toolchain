@@ -688,17 +688,3 @@ func checklistItemsWithVariables(items []ast.ChecklistItem, f func(string) strin
 	}
 	return out
 }
-
-// docxColumnLines son las líneas de una columna cruda de grid con sus
-// {{variables}} sustituidas: prose para un párrafo, heading (con los saltos
-// de línea de un valor como espacio) para una línea que es un encabezado.
-type docxColumnLines struct {
-	prose, heading []string
-}
-
-func (g *DOCXGenerator) gridColumnLines(content string) docxColumnLines {
-	return docxColumnLines{
-		prose:   docxProseLines(content, g.variables, docxLayoutLines),
-		heading: docxProseLines(content, flatVariables(g.variables), docxLayoutLines),
-	}
-}

@@ -952,9 +952,10 @@ func splitPageNumberFormat(format string) []pageNumberPart {
 
 // gridColumnHeading{HTML,MD}{2,3,4}Pattern replican exactamente los patrones
 // que renderText usa (en orden: HTML primero, luego Markdown) para decidir
-// si una línea de columna de grid se renderiza con un estilo Heading2/3/4
-// real de Word. Deben permanecer en sync con renderText — de lo contrario
-// el TOC estático (collectHeadings) y el campo TOC real de Word (que
+// si un encabezado de una columna tipada de grid (un TextElement con Level o
+// con HTML crudo, ver columnTextIsProse) se renderiza con un estilo
+// Heading2/3/4 real de Word. Deben permanecer en sync con renderText; de lo
+// contrario el TOC estático (collectHeadings) y el campo TOC real de Word (que
 // autodetecta cualquier párrafo Heading1-3 al refrescar el campo con F9)
 // divergen (issue #88).
 var (
@@ -1049,7 +1050,6 @@ func (g *DOCXGenerator) elementHeadingEntries(elem ast.Element) []TOCEntry {
 		c := *e
 		c.Columns = make([]ast.ColumnElement, len(e.Columns))
 		for i, column := range e.Columns {
-			column.Content = strings.Join(docxProseLines(column.Content, flatVariables(g.variables), docxLayoutLines), "\n")
 			if column.Elements != nil {
 				nested := make([]ast.Element, len(column.Elements))
 				for k, n := range column.Elements {
@@ -1174,69 +1174,21 @@ func (g *DOCXGenerator) headingEntriesOf(elem ast.Element) []TOCEntry {
 		}
 
 	case *ast.GridElement:
-		// renderGrid (ver más abajo) renderiza column.Content
-		// línea por línea vía renderText, que sí crea estilos de
-		// heading reales de Word para líneas "## "/"### "/"#### "
-		// (o sus equivalentes HTML) dentro de una columna de grid
-		// (issue #56). collectHeadings nunca recorría
-		// GridElement.Columns, así que esos headings quedaban
-		// fuera del TOC estático aunque el campo TOC real de Word
-		// sí los detecta al refrescarse — issue #88.
+		// Solo un encabezado de verdad de una columna tipada entra al TOC
+		// estático: renderGrid escribe cada línea de una columna cruda y
+		// cada texto sin Level de una tipada como párrafo aunque diga
+		// "### x" (issue #562, columnTextIsProse), y el TOC no puede
+		// listar lo que el cuerpo no escribe como encabezado (issue #88).
+		// Lo que queda es un TextElement con Level o con HTML crudo, como
+		// el que arma un --filter, que renderColumnElement sigue
+		// escribiendo como encabezado.
 		for _, column := range typedElem.Columns {
-			for _, line := range strings.Split(column.Content, "\n") {
-				// renderGrid (más abajo) solo usa TrimSpace para
-				// decidir si una línea está en blanco — el texto
-				// que realmente le pasa a renderText es la línea
-				// SIN recortar, y los patrones de heading de
-				// renderText están anclados con "^" (no toleran
-				// espacio inicial). Si aquí se hiciera el match
-				// contra la línea recortada, una línea de columna
-				// indentada (parseColumn preserva la indentación
-				// original, ver core/elements/grid.go)
-				// se agregaría al TOC como heading aunque
-				// renderGrid la renderice como párrafo plano —
-				// exactamente la divergencia TOC/render que este
-				// fix busca eliminar (issue #88). Por eso se hace
-				// match contra `line` tal cual, no contra su
-				// versión recortada.
-				if strings.TrimSpace(line) == "" {
-					continue
-				}
-
-				for _, hp := range gridColumnHeadingPatterns {
-					m := hp.pattern.FindStringSubmatch(line)
-					if m == nil {
-						continue
-					}
-					// docxStripHeadingMarkup (issue #63 code review
-					// finding #1): m[1] puede traer markup ya
-					// renderizado cuando vino de un
-					// gridColumnHeadingHTML*Pattern.
-					title := docxStripHeadingMarkup(m[1])
-					entries = append(entries, TOCEntry{
-						Title:      title,
-						Level:      hp.level,
-						BookmarkID: sanitizeBookmarkID(title),
-					})
-					break
-				}
-			}
-
-			// Columna tipada (issue #373, docs/portable-typed-columns.md):
-			// column.Content viene vacío y el contenido real está en
-			// column.Elements. renderGrid (más abajo) renderiza cada
-			// elemento anidado vía g.renderElement, que para un
-			// TextElement pasa por renderText — el mismo camino que
-			// promueve una línea "## "/"### "/"#### " a heading real
-			// de Word. Sin este bloque, un TextElement anidado con ese
-			// contenido literal (el diseño NO tipa headings dentro de
-			// columnas: ver "Headings" en el doc de diseño) saldría
-			// como heading en el documento pero invisible para el TOC
-			// estático, la misma divergencia que el bloque de arriba
-			// corrige para column.Content.
 			for _, nested := range column.Elements {
 				textElem, ok := nested.(*ast.TextElement)
 				if !ok {
+					continue
+				}
+				if _, prose := columnTextIsProse(textElem); prose {
 					continue
 				}
 				line := textElem.Content
@@ -4605,30 +4557,25 @@ func (g *DOCXGenerator) renderGrid(doc domain.Document, elem *ast.GridElement) e
 
 		// Renderizar el contenido de la columna con indentación. Una columna
 		// cruda (<<column>>/::: column, parseColumn en core/elements/grid.go)
-		// solo puebla column.Content — cada línea se procesa como un
-		// TextElement independiente, reusando renderText para que un
-		// "## "/"### " dentro de una columna siga detectándose como heading
-		// (issue #56). Antes de ese fix, iterar Elements aquí siempre estaba
-		// vacío y las columnas de un grid en DOCX renderizaban sin texto.
+		// solo puebla column.Content, y cada línea no vacía es un párrafo.
+		// Una línea "## x" o "### x" (o un <h3> escrito en la fuente) es
+		// texto, como en el HTML, que escribe la columna como prosa, y como
+		// en el AST, donde no es un encabezado ni lleva id (issue #562).
+		// Antes el DOCX la volvía un encabezado de Word con su marcador, y
+		// ese marcador tomaba el id derivado del texto sin pasar por la
+		// cuenta de ids únicos: un vínculo #notas llegaba a la columna en el
+		// Word y al encabezado de afuera en el HTML.
 		originalSpacing := g.style.TextSpaceAfter
 		g.style.TextSpaceAfter = fmt.Sprintf("%dpt", g.parseSize(g.style.TextSpaceAfter)/2)
 
-		//
-		// Si una línea es un encabezado lo dice la fuente sin sustituir; las
-		// {{variables}} se sustituyen en cada línea (docxProseLines), así que
-		// un valor con un salto de línea no parte la línea.
-		substituted := g.gridColumnLines(column.Content)
+		// Las {{variables}} se sustituyen en cada línea (docxProseLines), así
+		// que un valor con un salto de línea no parte la línea.
+		prose := docxProseLines(column.Content, g.variables, docxLayoutLines)
 		for i, line := range strings.Split(column.Content, "\n") {
 			if strings.TrimSpace(line) == "" {
 				continue
 			}
-			var err error
-			if docxTextIsHeading(line) {
-				err = g.renderText(doc, ast.NewTextElement(column.GetPosition(), substituted.heading[i]))
-			} else {
-				err = g.renderParagraph(doc, substituted.prose[i])
-			}
-			if err != nil {
+			if err := g.renderParagraph(doc, prose[i]); err != nil {
 				g.style.TextSpaceAfter = originalSpacing
 				return err
 			}
@@ -4642,8 +4589,10 @@ func (g *DOCXGenerator) renderGrid(doc domain.Document, elem *ast.GridElement) e
 		// sección (g.renderElement), para que una tabla/imagen/chart dentro
 		// de una columna salga igual que fuera de ella — algo que una
 		// columna cruda, por ser texto sin parsear, nunca pudo representar.
+		// Un TextElement sin Level es un párrafo aunque diga "### x"
+		// (renderColumnElement).
 		for _, nested := range column.Elements {
-			if err := g.renderElement(doc, nested); err != nil {
+			if err := g.renderColumnElement(doc, nested); err != nil {
 				g.style.TextSpaceAfter = originalSpacing
 				return err
 			}
@@ -4684,6 +4633,38 @@ func (g *DOCXGenerator) renderGrid(doc domain.Document, elem *ast.GridElement) e
 	}
 
 	return nil
+}
+
+// columnTextIsProse dice si elem, un elemento de una columna tipada de grid,
+// es un TextElement que el HTML escribe como párrafo: sin Level y sin HTML
+// crudo. En una columna un "### x" no es un encabezado tipado (ver "Typed
+// columns" en core/spec/language-specification.md): el parser lo deja como
+// texto, el HTML lo escribe como <p>### x</p> y no entra a la cuenta de ids
+// únicos. Un encabezado de verdad (Level > 0, como el de un bloque ::: dentro
+// de la columna) sigue siendo encabezado.
+func columnTextIsProse(elem ast.Element) (*ast.TextElement, bool) {
+	text, ok := elem.(*ast.TextElement)
+	return text, ok && text.Level == 0 && !text.IsRawHTML
+}
+
+// renderColumnElement es renderElement para un elemento de una columna
+// tipada de grid: un texto sin Level es un párrafo aunque diga "### x"
+// (columnTextIsProse), con sus {{variables}} sustituidas como prosa. Fuera
+// de una columna, renderElement sigue escribiendo ese texto como encabezado,
+// que es lo que deja un --filter que arma un "### x" sin Level.
+func (g *DOCXGenerator) renderColumnElement(doc domain.Document, elem ast.Element) error {
+	text, ok := columnTextIsProse(elem)
+	if !ok {
+		return g.renderElement(doc, elem)
+	}
+	prevLine := g.renderLine
+	g.renderLine = text.GetPosition().Line
+	defer func() { g.renderLine = prevLine }()
+	content := text.Content
+	if len(g.variables) > 0 && strings.Contains(content, "{{") {
+		content = docxProseVariables(content, g.variables, docxLayoutLines)
+	}
+	return g.renderParagraph(doc, content)
 }
 
 // renderPlaceholder renderiza un placeholder de texto para elementos que fallaron
