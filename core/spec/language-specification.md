@@ -527,6 +527,19 @@ normalizer closes a `$$` block as the parser does, on the line as written: a
 line with spaces after `x $$` does not close it, a line with spaces after a
 bare `$$` does, and `$$$$` is an empty one-line formula.
 
+**Line endings.** The normalizer now recognizes the front matter of a
+source with CRLF line endings (`---\r`) as the parser does, so a CRLF source
+with front matter is normalized like its LF version. Up to v2.62.0 it did
+not see that front matter: the table rule could turn three or
+more of its `key: value` lines into a table at the top of the body (in a
+document that left the YAML invalid, an `Invalid YAML` error), the other
+rules read it as body, and the table rule did not see `math-source-v1`. With
+`math-source-v1`, the `\r` of a CRLF line that opens or closes a `$$` block is
+part of the line ending, as in a strict document: `k $$\r` closes the block
+like `k $$`, `$$x$$\r` is a one-line formula and `$$\r` opens one with no
+content. A line of the formula with text keeps its `\r` in the AST, and a
+blank line keeps none.
+
 **This is a behavior change.** A formula with these lines now reaches the
 AST, every output and `fmt` as written. Where the rewrite hid a problem,
 turning the formula into a table or letting it run on past its closing line,

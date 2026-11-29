@@ -226,13 +226,16 @@ func TestMathBlockLines(t *testing.T) {
 // Con math-source-v1, el parser abre y cierra un bloque $$ como parseLiteral:
 // sin recortar la línea, así que "$$ x $$  " abre un bloque de varias líneas y
 // "k $$  " no lo cierra, "$$   " sí, y "$$$$" es una fórmula vacía de una línea.
+// El "\r" de CRLF es del final de la línea: "k $$\r" cierra.
 func TestMathBlockLinesLiteral(t *testing.T) {
 	for _, tc := range []struct{ name, lines, legacy, literal string }{
 		{"one-line formula with trailing spaces", "$$ x $$  \na\nb\n$$", "x...", "xxxx"},
 		{"closing line with trailing spaces", "$$\na\nb $$  \nc\n$$", "xxx..", "xxxxx"},
 		{"bare closing line with trailing spaces", "$$\na\n$$   \nc", "xxx.", "xxx."},
 		{"$$$$", "$$$$\na\nb $$\nc", "xxx.", "x..."},
-		{"CRLF closing line", "$$\r\na\r\nb $$\r\nc\r\n$$\r", "xxx..", "xxxxx"},
+		{"CRLF closing line", "$$\r\na\r\nb $$\r\nc\r\n$$\r", "xxx..", "xxx.."},
+		{"CRLF one-line formula", "$$x$$\r\na\r\nb $$\r", "x..", "x.."},
+		{"CRLF closing line with spaces", "$$\r\na\r\nb $$  \r\nc\r\n$$\r", "xxx..", "xxxxx"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lines := strings.Split(tc.lines, "\n")

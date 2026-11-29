@@ -377,8 +377,9 @@ func specialBlockLines(lines []string) []bool {
 //     no, sigue hasta la primera línea que termine en "$$", inclusive, o
 //     hasta un "---", que no es de la fórmula, o hasta el final. Con
 //     math-source-v1 (literal) el parser no recorta la línea antes de buscar
-//     el "$$" de cierre, y "$$$$" es una fórmula vacía de una línea
-//     (MathParser.parseLiteral); la regla hace lo mismo.
+//     el "$$" de cierre (solo le quita el "\r" de CRLF), y "$$$$" es una
+//     fórmula vacía de una línea (MathParser.parseLiteral); la regla hace lo
+//     mismo.
 //   - "~~~math" (tres o más ~) abre una fórmula que cierra el primer fence
 //     de ~, al menos tan largo, inclusive. Sin cierre no es fórmula. El
 //     fence de ``` ya lo salta specialBlockLines.
@@ -683,7 +684,8 @@ func isThematicBreak(line string) bool {
 // MathParser.parseDollarForm o, con math-source-v1, parseLiteral.
 func closeDollarMath(lines []string, start int, literal bool) int {
 	if literal {
-		rest := strings.TrimPrefix(strings.TrimLeft(lines[start], " \t"), "$$")
+		// parseLiteral: el "\r" de CRLF es del final de la línea.
+		rest := strings.TrimSuffix(strings.TrimPrefix(strings.TrimLeft(lines[start], " \t"), "$$"), "\r")
 		if strings.HasSuffix(rest, "$$") && len(rest) >= 2 {
 			return start
 		}
@@ -697,7 +699,7 @@ func closeDollarMath(lines []string, start int, literal bool) int {
 			break
 		}
 		end = j
-		if literal && (line == "$$" || strings.HasSuffix(lines[j], "$$")) || !literal && strings.HasSuffix(line, "$$") {
+		if literal && (line == "$$" || strings.HasSuffix(strings.TrimSuffix(lines[j], "\r"), "$$")) || !literal && strings.HasSuffix(line, "$$") {
 			break
 		}
 	}

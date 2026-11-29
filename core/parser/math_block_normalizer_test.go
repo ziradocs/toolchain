@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/util"
 )
 
@@ -210,4 +211,41 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// Un documento con math-source-v1 y CRLF compila como su versión LF: con el
+// front matter reconocido en "---\r", la regla de tablas y MathParser cierran
+// el bloque en "k2: 2 $$\r" igual que en "k2: 2 $$". Antes el parser no lo
+// cerraba y daba "literal math requires a closing delimiter" (#566). Las
+// líneas con texto de la fórmula conservan su "\r".
+func TestLiteralMathCRLFMatchesLF(t *testing.T) {
+	const lf = "---\nast_capabilities:\n  - math-source-v1\n---\n# Action Items\n$$\nk0: 0\nk1: 1\nk2: 2 $$\n\nTexto.\n$$\ny\n$$\n"
+	parse := func(src string) ([]string, []string) {
+		doc, diags := New(util.NewNoop()).ParseDocument(src, "d.md")
+		var errs []string
+		for _, d := range diags {
+			if d.Severity == diagnostics.Error {
+				errs = append(errs, d.Message)
+			}
+		}
+		if doc == nil {
+			t.Fatalf("parse failed: %v", diags)
+		}
+		formulas, _ := formulasAndTables(doc)
+		return formulas, errs
+	}
+	want, errs := parse(lf)
+	if len(errs) != 0 {
+		t.Fatalf("LF: errors %q", errs)
+	}
+	got, errs := parse(strings.ReplaceAll(lf, "\n", "\r\n"))
+	if len(errs) != 0 {
+		t.Fatalf("CRLF: errors %q", errs)
+	}
+	for i := range got {
+		got[i] = strings.ReplaceAll(got[i], "\r", "")
+	}
+	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Errorf("CRLF formulas %q, want the LF ones %q", got, want)
+	}
 }
