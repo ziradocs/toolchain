@@ -17,6 +17,7 @@ import (
 	"go.ziradocs.com/core/v2/parser"
 	"go.ziradocs.com/core/v2/renderer"
 	"go.ziradocs.com/core/v2/util"
+	"go.ziradocs.com/core/v2/xref"
 )
 
 // documentAnchors devuelve, en orden de documento, el id de cada sección y
@@ -44,9 +45,16 @@ func parseForFormat(t *testing.T, src string) *ast.AST {
 	return doc
 }
 
+// headingAnchorsOf parsea src y lo numera (xref.Transform), como hace
+// doclang antes de dibujar: el id de cada sección cuenta solo las etiquetas
+// numeradas (issue #554).
 func headingAnchorsOf(t *testing.T, src string) []string {
 	t.Helper()
-	return documentAnchors(parseForFormat(t, src))
+	doc, err := xref.Transform(parseForFormat(t, src))
+	if err != nil {
+		t.Fatalf("xref: %v\n%s", err, src)
+	}
+	return documentAnchors(doc)
 }
 
 var strictIDLine = regexp.MustCompile(`(?m)^\s*id: (\S+)$`)
@@ -413,9 +421,9 @@ func TestFormatDocumentXrefLabelCollisionsRoundTrip(t *testing.T) {
 	}
 }
 
-// Un AST de antes de #554 (llegado por JSON) trae el encabezado con el id de
-// la etiqueta. fmt no lo declara: como con el id repetido de un AST de antes
-// de #267, el reparseo le da su sufijo.
+// Un AST llegado por JSON trae el encabezado con el id de la etiqueta (uno
+// de antes de #554). fmt no lo declara: como con el id repetido de un AST de
+// antes de #267, el reparseo le da su sufijo.
 func TestFormatDocumentDecodedPre554AST(t *testing.T) {
 	old := parseForFormat(t, "# Doc\n\n## Eq Euler\n\n<<math>>\nx = 1\nlabel: \"eq:euler\"\n<<end>>\n")
 	h := old.ContentBlocks[0].Elements[0].(*ast.TextElement)
@@ -510,5 +518,37 @@ func TestFormatDocumentStrictKeepsAuthorIDDerivedPastLabel(t *testing.T) {
 				t.Errorf("id: escritos = %v, want %v\n%s", got, tc.want, out)
 			}
 		})
+	}
+}
+
+// Límite conocido (revisión de #554): por JSON no llega la marca de un `id:`
+// del autor (HeadingAnchorDeclared es `json:"-"`), así que un `id:` igual al
+// id de una etiqueta no se distingue del id repetido de un AST de antes de
+// #554. fmt no lo escribe y el reparseo le da sufijo, aunque el AST sea de
+// después de este cambio. Formateando la fuente, el `id:` se conserva.
+func TestFormatDocumentStrictDecodedAuthorIDEqualToLabel(t *testing.T) {
+	const src = "---\nmode: strict\n---\n\nSECTION \"Doc\"\n\n  TABLE\n    headers: [\"A\"]\n    rows: [\n      [\"1\"]\n    ]\n    label: notas\n\n" +
+		"SECTION \"Notas\"\n  level: 2\n  id: notas\n"
+	direct := formatTwice(t, src, formatter.FormatDocumentStrict)
+	if got := declaredIDs(direct); !reflect.DeepEqual(got, []string{"notas"}) {
+		t.Fatalf("id: escritos desde la fuente = %v, want [notas]", got)
+	}
+	raw, err := json.Marshal(parseForFormat(t, src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := ast.DecodeAST(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := formatter.FormatDocumentStrict(decoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := declaredIDs(out); len(got) > 0 {
+		t.Errorf("id: escritos por JSON = %v, want ninguno (el límite cambió: actualiza la spec)", got)
+	}
+	if got, want := headingAnchorsOf(t, out), []string{"doc", "notas-2"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("ids tras formatear por JSON = %v, want %v", got, want)
 	}
 }

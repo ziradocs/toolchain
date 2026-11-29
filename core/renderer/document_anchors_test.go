@@ -261,3 +261,83 @@ SECTION "Eq X"
 		}
 	}
 }
+
+// documentHeadingIDs devuelve, en orden de documento, el id de cada sección
+// (renderer.DocumentSectionAnchors) y el de cada encabezado de nivel 2-6 del
+// HTML, que son los <hN id> del cuerpo.
+func documentHeadingIDs(t *testing.T, doc *ast.AST) []string {
+	t.Helper()
+	html := renderer.GenerateDocumentHTML(doc, renderer.DocumentHTMLOptions{}, renderer.NewDefaultRenderContext())
+	var ids []string
+	for _, m := range htmlHeadingID.FindAllStringSubmatch(html, -1) {
+		ids = append(ids, m[1])
+	}
+	return ids
+}
+
+// firstMath es la primera ecuación del primer bloque que tenga una.
+func firstMath(t *testing.T, doc *ast.AST) *ast.MathElement {
+	t.Helper()
+	for _, block := range doc.ContentBlocks {
+		for _, el := range block.Elements {
+			if m, ok := el.(*ast.MathElement); ok {
+				return m
+			}
+		}
+	}
+	t.Fatal("sin ecuación")
+	return nil
+}
+
+// Revisión de #554, P2: un --filter corre después de xref.Transform. El
+// renderer reserva para las secciones solo las etiquetas numeradas, las que
+// el HTML dibuja con id. Una etiqueta que el filtro agrega sin número no
+// lleva id, así que las secciones quedan como sin ella; si el filtro le pone
+// número, el objeto lleva id y la sección cede el suyo. Una etiqueta que el
+// filtro quita ya no se reserva para las secciones, pero el parser ya la
+// había reservado para los encabezados de nivel 2-6, que viven en el AST:
+// es el límite que describe la spec.
+func TestDocumentSectionAnchorsCountOnlyNumberedLabels(t *testing.T) {
+	parse := func(src string) *ast.AST {
+		doc, diags := parser.New(util.NewNoop()).ParseDocument(src, "d.doclang")
+		for _, d := range diags {
+			if d.IsError() {
+				t.Fatalf("parse error: %v", d)
+			}
+		}
+		doc, err := xref.Transform(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	const added = "---\ntitle: Sonda\n---\n\n# Notas\n\n<<math>>\nx = 1\n<<end>>\n\n## Notas\n\n# Eq\n\n## Notas\n"
+
+	t.Run("etiqueta agregada sin número", func(t *testing.T) {
+		doc := parse(added)
+		firstMath(t, doc).Label = "notas"
+		if got, want := documentHeadingIDs(t, doc), []string{"notas", "notas-2", "eq", "notas-3"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("ids = %v, want %v (los de sin etiqueta)", got, want)
+		}
+	})
+	t.Run("etiqueta agregada con número", func(t *testing.T) {
+		doc := parse(added)
+		m := firstMath(t, doc)
+		m.Label, m.Number = "notas", 1
+		html := renderer.GenerateDocumentHTML(doc, renderer.DocumentHTMLOptions{}, renderer.NewDefaultRenderContext())
+		if got, want := documentHeadingIDs(t, doc), []string{"notas-4", "notas-2", "eq", "notas-3"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("ids = %v, want %v", got, want)
+		}
+		if n := strings.Count(html, `id="notas"`); n != 1 {
+			t.Errorf("id=\"notas\" aparece %d veces, want 1 (la ecuación)", n)
+		}
+	})
+	t.Run("etiqueta quitada", func(t *testing.T) {
+		doc := parse("---\ntitle: Sonda\n---\n\n# Eq Euler\n\n## Eq Euler\n\n<<math>>\nx = 1\nlabel: \"eq:euler\"\n<<end>>\n")
+		m := firstMath(t, doc)
+		m.Label, m.Number = "", 0
+		if got, want := documentHeadingIDs(t, doc), []string{"eq-euler", "eq-euler-3"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("ids = %v, want %v", got, want)
+		}
+	})
+}

@@ -40,7 +40,7 @@ func referenceAnchorPlan(doc *ast.AST) documentAnchorPlan {
 	// Los ids de las etiquetas de referencia cruzada se reservan como un
 	// `id:` del autor que nada quita (issue #554).
 	labels := map[string]bool{}
-	for _, id := range anchors.DocumentLabelAnchors(doc) {
+	for _, id := range anchors.DocumentLabelAnchors(doc, false) {
 		labels[id] = true
 	}
 
@@ -61,7 +61,7 @@ func referenceAnchorPlan(doc *ast.AST) documentAnchorPlan {
 				set.Reserve(h.id)
 			}
 		}
-		for _, id := range anchors.DocumentLabelAnchors(doc) {
+		for _, id := range anchors.DocumentLabelAnchors(doc, false) {
 			set.Reserve(id)
 		}
 		got = make([]string, len(headings))

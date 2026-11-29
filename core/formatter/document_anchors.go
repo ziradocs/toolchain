@@ -46,9 +46,13 @@ type planHeading struct {
 //     derivaría.
 //  2. Un encabezado que la cuenta no reproduce también se declara, salvo que
 //     su anchor ya lo tenga un encabezado o una sección anterior, o una
-//     etiqueta: es el id repetido de un AST anterior a #267 o a #554 (llegado
-//     por JSON), y se deja que el reparseo lo desduplique, como hace el flex
-//     legado.
+//     etiqueta: es el id repetido de un AST llegado por JSON, y se deja que
+//     el reparseo lo desduplique, como hace el flex legado. Por JSON no
+//     llegan las marcas de `id:` del autor (son `json:"-"`), así que en un
+//     AST así el `id:` del autor igual al id de una etiqueta (o a uno
+//     anterior, si es un encabezado de nivel 2-6) tampoco se distingue de un
+//     id repetido: se pierde, y el reparseo le da su sufijo. Ningún comando
+//     de la CLI formatea un AST por JSON; es un límite de esta API.
 //  3. Un `id:` del autor que la cuenta derivaría igual en su lugar se omite,
 //     como siempre hizo `doclang fmt` con un `id:` derivable, salvo que la
 //     cuenta lo derive solo porque una etiqueta ocupa un lugar anterior de su
@@ -126,7 +130,7 @@ func documentAnchorPass(doc *ast.AST, headings []planHeading, sectionBases []str
 	// que cualquier encabezado (issue #554), y nada lo quita: no es una
 	// reserva pendiente que un `id:` omitido pueda liberar.
 	labels := map[string]bool{}
-	for _, id := range anchors.DocumentLabelAnchors(doc) {
+	for _, id := range anchors.DocumentLabelAnchors(doc, false) {
 		t.used[id]++
 		labels[id] = true
 	}
@@ -157,9 +161,10 @@ func documentAnchorPass(doc *ast.AST, headings []planHeading, sectionBases []str
 				assigned[h.id] = true
 				return
 			}
-			// Un encabezado derivado con el id de una etiqueta es el de un AST
-			// anterior a #554 (llegado por JSON): como el id repetido del
-			// paso 2, se deja que el reparseo le dé su sufijo.
+			// Un encabezado no declarado con el id de una etiqueta solo llega
+			// por JSON (un AST de antes de #554, o uno cuyo `id:` del autor
+			// perdió su marca en el camino): como el id repetido del paso 2,
+			// se deja que el reparseo le dé su sufijo.
 			if h.id == "" || t.derive(h.base, false) == h.id || assigned[h.id] || labels[h.id] {
 				assigned[t.unique(h.base)] = true
 				return

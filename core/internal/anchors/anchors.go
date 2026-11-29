@@ -106,22 +106,28 @@ func DocumentBase(derived string) string {
 // renderer para las secciones y el formatter para decidir qué `id:`
 // escribir) reservan estos ids antes que cualquier encabezado derivado, como
 // un `id:` del autor: un encabezado cuyo id coincidiría con una etiqueta
-// toma el primer sufijo libre, y el \ref siempre llega a su objeto. Cuenta
-// la etiqueta aunque la numeración todavía no haya corrido (el parser va
-// antes que xref.Transform), para que las tres cuentas den lo mismo.
-func DocumentLabelAnchors(doc *ast.AST) []string {
+// toma el primer sufijo libre, y el \ref siempre llega a su objeto.
+//
+// numbered dice cuáles cuentan. El parser y el formatter, que van antes que
+// xref.Transform, cuentan toda etiqueta (numbered false). El renderer cuenta
+// solo la que xref numeró (Number > 0, numbered true), que es la única a la
+// que el HTML le pone id: una etiqueta que un --filter agrega después de la
+// numeración no lleva id y no le quita el suyo a ninguna sección. Sin
+// filtros, xref numera toda etiqueta, así que las dos cuentas ven las
+// mismas.
+func DocumentLabelAnchors(doc *ast.AST, numbered bool) []string {
 	var out []string
 	_ = ast.Walk(doc, func(n ast.Node) error {
-		label := ""
+		label, number := "", 0
 		switch e := n.(type) {
 		case *ast.ImageElement:
-			label = e.Label
+			label, number = e.Label, e.Number
 		case *ast.TableElement:
-			label = e.Label
+			label, number = e.Label, e.Number
 		case *ast.MathElement:
-			label = e.Label
+			label, number = e.Label, e.Number
 		}
-		if label == "" {
+		if label == "" || (numbered && number <= 0) {
 			return nil
 		}
 		if id := xref.AnchorID(label); id != "" {

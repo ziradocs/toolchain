@@ -49,7 +49,7 @@ func assignDocumentAnchors(doc *ast.AST) {
 			set.Reserve(t.HeadingAnchor)
 		}
 	})
-	for _, id := range anchors.DocumentLabelAnchors(doc) {
+	for _, id := range anchors.DocumentLabelAnchors(doc, false) {
 		set.Reserve(id)
 	}
 	sections := renderer.DocumentSectionAnchorBases(doc, true)

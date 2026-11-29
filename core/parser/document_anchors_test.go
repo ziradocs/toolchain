@@ -19,7 +19,9 @@ import (
 
 // documentIDs devuelve, en orden de documento, el id de cada encabezado que
 // DocLang dibuja: el de cada sección (renderer.DocumentSectionAnchors) y el
-// de cada encabezado de nivel 2-6 que el parser dejó en el AST.
+// de cada encabezado de nivel 2-6 que el parser dejó en el AST. Numera el
+// documento (xref.Transform) antes de pedir los ids de sección, como doclang:
+// el renderer solo cuenta las etiquetas numeradas (issue #554).
 func documentIDs(t *testing.T, src string) ([]string, *ast.AST) {
 	t.Helper()
 	doc, diags := New(util.NewNoop()).ParseDocument(src, "")
@@ -27,6 +29,10 @@ func documentIDs(t *testing.T, src string) ([]string, *ast.AST) {
 		if d.IsError() {
 			t.Fatalf("parse error: %v", d)
 		}
+	}
+	doc, err := xref.Transform(doc)
+	if err != nil {
+		t.Fatalf("xref: %v", err)
 	}
 	sections := renderer.DocumentSectionAnchors(doc, true)
 	var ids []string
