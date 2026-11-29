@@ -141,7 +141,8 @@ func strictSection(title string, props ...string) string {
 
 // En strict, un `id:` del autor gana: no se renombra y ningún encabezado
 // derivado, antes o después, se queda con él. Dos `id:` iguales del autor se
-// quedan como están y sin diagnóstico, igual que antes de #267.
+// quedan como están y sin diagnóstico del parser, igual que antes de #267 (el
+// linter avisa con ANCHOR003).
 func TestDocumentHeadingIDsStrictExplicit(t *testing.T) {
 	for _, tc := range []struct {
 		name string

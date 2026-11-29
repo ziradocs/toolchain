@@ -77,6 +77,15 @@ document: a repeated title (counting level-1 sections too) takes `-2`, `-3`, …
 and a title with no usable characters gets `seccion`. An `id:` is never renamed,
 and no derived anchor takes it.
 
+A `label:` keeps its anchor too (lowercased, every run outside `[a-z0-9-]` turned
+into `-`: `eq:euler` gives `eq-euler`), and no derived anchor takes it either. Since
+neither an `id:` nor a label moves, a few anchors can still be drawn twice. The
+document builds, and the linter warns on the second element: `ANCHOR001` when an
+`id:` equals a label's anchor, `ANCHOR002` when two labels give the same anchor
+(`fig:a` and `Fig: A!`), `ANCHOR003` when two `id:` values are equal, and
+`ANCHOR004` when a label has no character for an anchor (`label: 日本`, drawn as
+`id=""`). Change the `id:` or the `label:` so every anchor is unique.
+
 `seccion` counts like any other anchor: `SECTION "日本語"` followed by a level-2
 `SECTION "Seccion"` gives `seccion` and `seccion-2`, and `"日本語"`, `"Привет"`,
 `"Sección 2"` give `seccion`, `seccion-2` and `seccion-2-2`. A link to `#seccion`

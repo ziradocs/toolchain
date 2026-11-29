@@ -26,14 +26,14 @@ import (
 // Un `id:` del autor (strict, HeadingAnchorDeclared) no se renombra: se
 // reserva ANTES de repartir los demás, para que ningún encabezado derivado,
 // anterior o posterior, choque con él. Dos `id:` iguales del autor se quedan
-// como están, igual que antes de este cambio.
+// como están, igual que antes de este cambio (el linter avisa con ANCHOR003).
 //
 // El id de cada etiqueta de referencia cruzada (`label: "eq:euler"` da
 // eq-euler, anchors.DocumentLabelAnchors) se reserva igual (issue #554):
 // antes, un `## Eq Euler` y esa ecuación compartían id="eq-euler" y el \ref
 // llegaba al encabezado. Ahora el encabezado toma eq-euler-2. Un `id:` del
 // autor igual al id de una etiqueta se queda como está: los dos están
-// declarados y ninguno se renombra.
+// declarados y ninguno se renombra (el linter avisa con ANCHOR001).
 //
 // El título de sección no tiene campo de id en el AST: el renderer lo vuelve
 // a calcular con renderer.DocumentSectionAnchors, reservando primero los ids

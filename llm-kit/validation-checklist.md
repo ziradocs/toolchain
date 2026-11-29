@@ -248,6 +248,11 @@ list is not ZiraDocs-only:
   identical element parsers, so `TABLE003`, `CODEGROUP001/002`, `IMG001`,
   `LINK001`, `CODE001`, `CHART001/003/004` and `SPECIAL001` fire on `.doclang` exactly
   as they do on `.slidelang`. A mismatched table row is an error in both.
+- **Anchors.** `ANCHOR001` to `ANCHOR004` warn when a `.doclang` would draw an
+  anchor twice (a strict `id:` equal to a label's anchor, two labels with the
+  same anchor, two equal `id:` values) or a label has no character for an
+  anchor. On a `.slidelang` only `ANCHOR001` runs: a label whose anchor is a
+  heading's sends its `\ref` to that heading.
 - **Sections 2, 5 and 6 don't meaningfully apply.** The strict-mode rules
   never fire (DocLang ignores `mode:`), and the per-layout schemas are
   written for slides: `doclang build` and `doclang mcp` lint with the
