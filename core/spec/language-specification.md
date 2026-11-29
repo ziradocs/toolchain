@@ -78,16 +78,18 @@ compile with CRLF). The `\r` reached the `<pre>` of the HTML and, as `&#xD;`,
 the end of each line of code in the DOCX. Now the content is the one of the
 LF source. A `<<plantuml>>` diagram, a formula without `math-source-v1` and
 presenter notes already dropped it. Only sources with CRLF line endings
-change. A line with more than one `\r` before its `\n` (`x\r\r\n`) loses all
-of them, so that `fmt`, which writes LF, reads back what it wrote.
+change, and sources that end in `\r` (next paragraph). A line with more than
+one `\r` before its `\n` (`x\r\r\n`) loses all of them, so that `fmt`, which
+writes LF, reads back what it wrote.
 
 **This is a behavior change.** A source that ends in one or more `\r` with no
 `\n` after them, also one that otherwise uses only LF, loses them, as in
 CommonMark. Up to v2.62.0 they stayed at the end of the last line: in a
-block read verbatim they were part of its content, and `fmt`, which writes a
-`\n` after the last line of a block, wrote `\r\n`, so formatting its own
-output again gave a different text. A source that does not end in `\r` does
-not change.
+block read verbatim they were part of its content, and `fmt` wrote them with
+it: before the `\n` it adds after that line (a `<<mermaid>>`, an untyped
+column, a `:::code-group`, a fence), or as the last characters of the file
+(a `CODE`). Now that content is the one of the source without them, and `fmt`
+does not write them. A source that does not end in `\r` does not change.
 
 #### Frontmatter Schema
 ```yaml

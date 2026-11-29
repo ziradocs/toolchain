@@ -6,29 +6,44 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
-	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/parser"
 )
 
-// linkedCoreReadsCRLFAsLF dice si el core enlazado lee los finales de línea
-// CRLF como LF también en el contenido de un bloque de código. Hasta core
-// v2.62.0 cada línea conservaba su "\r"; contra ese core (el publicado, en el
-// job build-test de CI) la prueba de abajo se salta, y contra el core del
-// árbol o uno publicado con el arreglo corre.
-func linkedCoreReadsCRLFAsLF() bool {
-	doc, _ := parser.New(nil).ParseDocument("# A\r\n\r\n```\r\nx\r\ny\r\n```\r\n", "")
-	if doc == nil || len(doc.ContentBlocks) == 0 {
+// publishedCoreVersion es la versión del core enlazado si es un módulo
+// publicado (del caché de módulos, como en el job build-test de CI), o "" si
+// es el del árbol (go.work, como en workspace-integration). No sale de
+// debug.ReadBuildInfo: en un binario de prueba esa información no trae las
+// dependencias. Sale de la ruta del código de parser.New, que en el caché de
+// módulos lleva "go.ziradocs.com/core/v2@vX.Y.Z", también con -trimpath.
+func publishedCoreVersion() string {
+	pc := reflect.ValueOf(parser.New).Pointer()
+	file, _ := runtime.FuncForPC(pc).FileLine(pc)
+	if m := publishedCorePath.FindStringSubmatch(filepath.ToSlash(file)); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+var publishedCorePath = regexp.MustCompile(`go\.ziradocs\.com/core/v2@(v([0-9]+)\.([0-9]+)\.[0-9]+[^/]*)/`)
+
+// coreWithoutCRLFFix dice si version (de publishedCoreVersion) es un core
+// publicado sin el arreglo: hasta v2.62.x cada línea de un bloque de código
+// de una fuente CRLF conservaba su "\r". El arreglo sale en v2.63.0.
+func coreWithoutCRLFFix(version string) bool {
+	m := publishedCorePath.FindStringSubmatch("go.ziradocs.com/core/v2@" + version + "/")
+	if version == "" || m == nil {
 		return false
 	}
-	for _, el := range doc.ContentBlocks[0].Elements {
-		if code, ok := el.(*ast.CodeElement); ok {
-			return code.Content == "x\ny"
-		}
-	}
-	return false
+	major, _ := strconv.Atoi(m[2])
+	minor, _ := strconv.Atoi(m[3])
+	return major < 2 || major == 2 && minor < 63
 }
 
 // Un documento con CRLF da un DOCX sin ningún "&#xD;": el "\r" de cada línea
@@ -37,8 +52,10 @@ func linkedCoreReadsCRLFAsLF() bool {
 // su <w:t>, en flex y en strict, y también el texto de un <<column>> sin
 // typed. El DOCX es el mismo que el de la versión LF.
 func TestBuild_CRLFDocxHasNoCarriageReturns(t *testing.T) {
-	if !linkedCoreReadsCRLFAsLF() {
-		t.Skip("el core enlazado todavía conserva el \\r de CRLF en el contenido del código")
+	// Contra el core del árbol corre siempre, para que falle si el arreglo
+	// se rompe; contra un core publicado anterior al arreglo se salta.
+	if v := publishedCoreVersion(); coreWithoutCRLFFix(v) {
+		t.Skipf("el core publicado enlazado (%s) es anterior al arreglo y conserva el \\r de CRLF", v)
 	}
 	const flex = "---\ntitle: T\n---\n\n# Código\n\n```go\nx := 1\n\ny := 2\n```\n\n" +
 		":::code-group\n```go\na := 1\n```\n```python\nb = 2\n```\n:::\n\nFin.\n"
@@ -69,5 +86,21 @@ func TestBuild_CRLFDocxHasNoCarriageReturns(t *testing.T) {
 				t.Errorf("el DOCX de la fuente CRLF difiere del de LF")
 			}
 		})
+	}
+}
+
+func TestCoreWithoutCRLFFix(t *testing.T) {
+	for v, want := range map[string]bool{
+		"":                                      false, // core del árbol
+		"v2.62.0":                               true,
+		"v2.62.1":                               true,
+		"v2.1.1":                                true,
+		"v2.63.0":                               false,
+		"v2.63.0-0.20261201000000-0123456789ab": false,
+		"v2.64.2":                               false,
+	} {
+		if got := coreWithoutCRLFFix(v); got != want {
+			t.Errorf("coreWithoutCRLFFix(%q) = %v, want %v", v, got, want)
+		}
 	}
 }

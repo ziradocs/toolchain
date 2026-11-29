@@ -493,10 +493,13 @@ func TestCRLF_LoneCRIsNotALineEnding(t *testing.T) {
 
 // Un archivo que termina en "\r", sin "\n" después, con CRLF o con LF en el
 // resto: esa racha de "\r" es el final de línea del archivo, así que el AST
-// es el del archivo sin ella y fmt es idempotente. Antes el "\r" se quedaba
-// en la última línea del bloque; fmt la escribía seguida de "\n" y al releer
-// ese "\r\n" era un CRLF, así que la segunda pasada de fmt (o fmt --check
-// después de fmt --write) daba otro texto.
+// es el del archivo sin ella y fmt es idempotente. Hasta v2.62.0 el "\r" se
+// quedaba en el contenido del último bloque. Con la primera versión de
+// lineend.ToLF, que lo dejaba, fmt escribía esa línea seguida de "\n" y al
+// releer ese "\r\n" era un CRLF: la segunda pasada de fmt (o fmt --check
+// después de fmt --write) daba otro texto en un <<mermaid>>, una columna sin
+// typed, un :::code-group o una cerca sin cerrar. Un CODE al final ya era
+// idempotente, porque fmt no le agrega "\n"; la prueba lo cubre por el AST.
 func TestCRLF_TrailingCRAtEndOfFile(t *testing.T) {
 	const sp = "---\nmode: strict\n---\nSLIDE content\n  title: \"S\"\n"
 	const sd = "---\nmode: strict\n---\nSECTION \"A\"\n"
