@@ -13,7 +13,7 @@ import (
 // ProcessContent es la API unificada para procesar contenido con un modo
 // específico. dialect declara cuál de los dos DSLs se está parseando; ver
 // base.Dialect y el doc comment de ProcessWithDetection.
-func ProcessContent(content string, mode ContentMode, dialect base.Dialect, log util.Logger) (string, ProcessingReport) {
+func ProcessContent(content string, mode ContentMode, dialect base.Dialect, mathSource bool, log util.Logger) (string, ProcessingReport) {
 	factory := NewFactory(log)
 
 	var processor *Processor
@@ -32,7 +32,7 @@ func ProcessContent(content string, mode ContentMode, dialect base.Dialect, log 
 		processor = factory.ForFlexMode()
 	}
 
-	return processor.setDialect(dialect).Process(content)
+	return processor.setDialect(dialect).setMathSource(mathSource).Process(content)
 }
 
 // ProcessContentByString procesa contenido usando un string de modo.

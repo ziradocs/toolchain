@@ -300,11 +300,20 @@ func (p *MathParser) parseLiteral(ctx *ParseContext, start int, dollar bool) *Pa
 	if dollar {
 		opening := strings.TrimLeft(rawOpen, " \t")
 		rest := strings.TrimPrefix(opening, "$$")
-		if strings.HasSuffix(rest, "$$") && len(rest) >= 2 {
-			return &ParseResult{Element: ast.NewMathElement(ctx.Position(start), strings.TrimSuffix(rest, "$$")), ConsumedLines: 1}
+		// Con CRLF, el "\r" es del final de la línea, no de su texto: "$$\r"
+		// abre el bloque sin contenido y "$$x$$\r" es una fórmula de una línea,
+		// como en LF. Lo que sigue al "$$" es la primera línea de la fórmula:
+		// con texto conserva su "\r", y en blanco ("$$  \r") no lo conserva,
+		// como cualquier línea en blanco.
+		text := strings.TrimSuffix(rest, "\r")
+		if strings.HasSuffix(text, "$$") && len(text) >= 2 {
+			return &ParseResult{Element: ast.NewMathElement(ctx.Position(start), strings.TrimSuffix(text, "$$")), ConsumedLines: 1}
 		}
-		if rest != "" {
+		switch {
+		case strings.TrimSpace(text) != "":
 			body = append(body, rest)
+		case text != "":
+			body = append(body, text)
 		}
 	}
 	var parseErr error
@@ -337,12 +346,19 @@ func (p *MathParser) parseLiteral(ctx *ParseContext, start int, dollar bool) *Pa
 				label = value
 			}
 			meta.read(key, i, i)
-		} else if dollar && strings.HasSuffix(line, "$$") {
-			body = append(body, strings.TrimSuffix(line, "$$"))
+		} else if text := strings.TrimSuffix(line, "\r"); dollar && strings.HasSuffix(text, "$$") {
+			// "k $$\r" cierra el bloque como "k $$" en LF: lo que sigue al
+			// "$$" es el final de la línea, no texto de la fórmula.
+			body = append(body, strings.TrimSuffix(text, "$$"))
 			consumed++
 			closed = true
 			break
 		} else {
+			if strings.TrimSpace(line) == "" {
+				// Una línea en blanco queda como en LF, sin "\r", igual que
+				// en DocumentStrictParser.
+				line = strings.TrimSuffix(line, "\r")
+			}
 			body = append(body, line)
 		}
 		consumed++

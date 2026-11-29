@@ -477,6 +477,89 @@ in three shapes:
   | h | i
   ```
 
+Up to v2.62.0 the same rule, where the normalizer runs in full, also
+rewrote the lines of a block formula: three or more lines that start with `|`
+and have two pipes (`|a| = 1`), or that are `key: value` or tab-separated,
+became a Markdown table with a header and a separator inside the formula. It
+happened in a `$$ … $$` block, a `~~~math` fence and a `<<math>>` block with
+a blank line in it. With legacy math, `fmt` then failed with `legacy math
+cannot preserve whitespace`, and when the rewritten line was the one that
+closes the `$$` block, the formula ran on to the next `---` or the end of the
+file. The normalizer now leaves a formula as written where the parser reads
+one, that is, where the formula starts an element:
+
+```
+# Notas
+
+$$
+|a| = 1
+|b| = 2
+|c| = 3
+$$
+```
+
+Three places where the parser reads a formula still get the old conversion:
+a `::: column typed`; in a document, a `$$` right below a `# ` heading, a
+`---` or a `***` that follows a paragraph line with no blank line in
+between; and, in a document, a `$$` right below a line of seven or more `#`
+and text (`####### siete`), which a document reads as a level-6 heading. In
+a presentation those lines are text of a paragraph, and the `$$` is not a
+formula there; the normalizer does not know the dialect.
+
+Where the parser does not read a formula, the normalizer converts the lines
+as before: a `$$` or `~~~math` line right below a paragraph line (a line of
+text, a `key: value` line, `#1 en ventas`, `##Resumen`, `***Nota:***`) is
+text of that paragraph, and a `$$` in the body of a `:::` block, a grid
+column included, is not a formula. The normalizer follows the parser's
+headings and breaks to the letter: a heading needs a space after its `#`
+characters and text after it, a thematic break is three or more `*` or `_`
+and nothing else, and only `## `, `### ` to `###### `, a list that starts at
+1 and the lines that open another element cut a paragraph in both dialects.
+A `:::` block ends where the parser ends it, also when its `:::` comes right
+after the `<<end>>` of a `<<chart>>`, `<<mermaid>>` or `<<math>>` in it, and an
+unclosed `:::note` ends at `---`.
+
+Where a formula is the first candidate, the run still ends there, so a list
+further down stays as written. A run of rows that goes on, with no blank line,
+into a formula now ends before the first line of the formula, and with fewer
+than three rows above it there is no table. With `math-source-v1` the
+normalizer closes a `$$` block as the parser does, on the line as written: a
+line with spaces after `x $$` does not close it, a line with spaces after a
+bare `$$` does, and `$$$$` is an empty one-line formula.
+
+**Line endings.** The normalizer now recognizes the front matter of a
+source with CRLF line endings (`---\r`) as the parser does, so a CRLF source
+with front matter is normalized like its LF version. Up to v2.62.0 it did
+not see that front matter: the table rule could turn three or more of its
+`key: value` lines into a table at the top of the body (in a document that
+left the YAML invalid, an `Invalid YAML` error), the other rules read it as
+body, and the table rule did not see `math-source-v1`.
+
+With `math-source-v1`, a formula in a CRLF source reads like its LF version:
+the `\r` of a line that opens or closes a `$$` block is part of the
+line ending, so `k $$\r` closes the block like `k $$`, `$$x$$\r` is a
+one-line formula and `$$\r` opens one with no content. A line of the formula
+with text keeps its `\r` in the AST, and a blank line keeps none, in a `$$`
+block (also the text after an opening `$$` that has only spaces, `$$  \r`)
+and in a `<<math>>` block, in flex and in strict.
+
+**This is a behavior change.** With `math-source-v1` and CRLF, the AST of a
+formula with a blank line in it changes: the `<<math>>` of a strict
+presentation with `x`, a blank line and `y` was `"x\r\n\r\ny\r"` and is now
+`"x\r\n\ny\r"`, and the same holds for a flex `<<math>>` or `$$` block. Up
+to v2.62.0 a `$$` block that opened with `$$\r` also began with a `"\r"`
+line, a closing line like `k $$\r` did not close the block, and `$$x$$\r`
+was not a one-line formula.
+
+**This is a behavior change.** A formula with these lines now reaches the
+AST, every output and `fmt` as written. Where the rewrite hid a problem,
+turning the formula into a table or letting it run on past its closing line,
+the source now reads as written, and one that built or formatted can fail:
+an empty slide that the formula used to swallow, a later `$$` line that now
+opens a formula with no close (`literal math requires a closing delimiter`
+with `math-source-v1`), or, in `fmt`, a legacy formula with a blank line in
+it or a grid in a document, which `fmt` already could not write.
+
 **This is a behavior change.** Flex and a `:::` block used to skip every line
 with `---`, `:--`, `--:` or `:-:` in it as a separator, so the cells of
 `| 2019 | --- |` did not reach the AST (with a `TABLE008` warning). Strict read

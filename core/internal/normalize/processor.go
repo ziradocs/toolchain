@@ -36,6 +36,13 @@ func (c ProcessorConfig) WithDialect(d base.Dialect) ProcessorConfig {
 	return c
 }
 
+// WithMathSource devuelve una copia de la config declarando si la fuente usa
+// math-source-v1 (ver normalizer.Config.MathSource).
+func (c ProcessorConfig) WithMathSource(mathSource bool) ProcessorConfig {
+	c.NormalizationConfig.MathSource = mathSource
+	return c
+}
+
 // ProcessingReport contiene el reporte completo del procesamiento AI
 type ProcessingReport struct {
 	// Información general
@@ -97,6 +104,16 @@ func NewProcessor(config ProcessorConfig, log util.Logger) *Processor {
 // internos del Processor.
 func (p *Processor) setDialect(d base.Dialect) *Processor {
 	p.config = p.config.WithDialect(d)
+	if p.normalizer != nil {
+		p.normalizer = normalizer.NewNormalizer(p.config.NormalizationConfig, p.logger)
+	}
+	return p
+}
+
+// setMathSource es setDialect para normalizer.Config.MathSource: muta el
+// receptor y reconstruye su normalizador.
+func (p *Processor) setMathSource(mathSource bool) *Processor {
+	p.config = p.config.WithMathSource(mathSource)
 	if p.normalizer != nil {
 		p.normalizer = normalizer.NewNormalizer(p.config.NormalizationConfig, p.logger)
 	}

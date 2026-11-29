@@ -34,6 +34,11 @@ type Config struct {
 	// previo a que este campo existiera; los dos parsers lo declaran. Ver
 	// base.Dialect para por qué el dialecto se pasa en vez de adivinarse.
 	Dialect base.Dialect
+	// MathSource dice si la fuente declara math-source-v1: el parser lee
+	// entonces un bloque $$ con el cierre literal (MathParser.parseLiteral).
+	// Las reglas que saltan fórmulas lo necesitan cuando normalizan solo el
+	// cuerpo, sin el frontmatter que lo declara.
+	MathSource bool
 }
 
 // Normalizer es el pipeline principal de normalización
@@ -62,6 +67,11 @@ func NewNormalizer(config Config, log util.Logger) *Normalizer {
 
 	// Descartar las reglas cuya premisa no vale para este dialecto
 	normalizer.rules = base.FilterByDialect(normalizer.rules, config.Dialect)
+	for _, rule := range normalizer.rules {
+		if r, ok := rule.(interface{ SetMathSource(bool) }); ok {
+			r.SetMathSource(config.MathSource)
+		}
+	}
 
 	// Ordenar reglas por prioridad
 	sort.Slice(normalizer.rules, func(i, j int) bool {

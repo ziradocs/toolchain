@@ -13,14 +13,17 @@ func NewDocumentAnalyzer() *DocumentAnalyzer {
 	return &DocumentAnalyzer{}
 }
 
-// SkipFrontmatter retorna el índice donde continuar después del frontmatter
+// SkipFrontmatter retorna el índice donde continuar después del frontmatter.
+// Reconoce los delimitadores como FrontMatterParser (core/parser), que
+// compara cada línea sin espacios en los extremos: también "---\r" en una
+// fuente con CRLF.
 func (da *DocumentAnalyzer) SkipFrontmatter(lines []string) int {
-	if len(lines) == 0 || lines[0] != "---" {
+	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
 		return 0
 	}
 
 	for i := 1; i < len(lines); i++ {
-		if lines[i] == "---" {
+		if strings.TrimSpace(lines[i]) == "---" {
 			return i + 1 // Después del cierre
 		}
 	}

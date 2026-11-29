@@ -352,7 +352,7 @@ func (p *Parser) Parse(content string, filePath string) (*ast.AST, []diagnostics
 			processedBodyContent = bodyContent
 		} else {
 			// AI deshabilitado, aplicar normalización básica manual
-			processedBodyContent = p.applyBasicNormalization(bodyContent)
+			processedBodyContent = p.applyBasicNormalization(bodyContent, ast.SourceDeclaresCapability(frontMatter, ast.MathSourceCapability))
 		}
 		if processedBodyContent != bodyContent {
 			normalizationModified = true
@@ -375,7 +375,7 @@ func (p *Parser) Parse(content string, filePath string) (*ast.AST, []diagnostics
 			p.logger.Debug("PARSE", "Saltando normalización completa (ya aplicada en pre-procesamiento)")
 		} else {
 			// AI deshabilitado, aplicar normalización completa manual
-			processedBodyContent = p.applyFullNormalization(bodyContent)
+			processedBodyContent = p.applyFullNormalization(bodyContent, ast.SourceDeclaresCapability(frontMatter, ast.MathSourceCapability))
 		}
 		if processedBodyContent != bodyContent {
 			normalizationModified = true
@@ -391,7 +391,7 @@ func (p *Parser) Parse(content string, filePath string) (*ast.AST, []diagnostics
 	case "auto":
 		// Modo automático: detecta si es AI y aplica el procesamiento apropiado
 		// Si ya hubo pre-procesamiento, usamos ese resultado
-		autoParser := p.createAutoParser(bodyContent, bodyOffset, preProcessReport)
+		autoParser := p.createAutoParser(bodyContent, bodyOffset, preProcessReport, ast.SourceDeclaresCapability(frontMatter, ast.MathSourceCapability))
 		autoParser.nestedListTypes = sourceNestedListTypes(frontMatter)
 		autoParser.listStart = ast.SourceDeclaresCapability(frontMatter, ast.ListStartCapability)
 		autoParser.mathSource = ast.SourceDeclaresCapability(frontMatter, ast.MathSourceCapability)
@@ -412,7 +412,7 @@ func (p *Parser) Parse(content string, filePath string) (*ast.AST, []diagnostics
 				Source:   "parser",
 			}
 			allDiagnostics = append(allDiagnostics, aiDiag)
-			autoParser := p.createAutoParser(bodyContent, bodyOffset, preProcessReport)
+			autoParser := p.createAutoParser(bodyContent, bodyOffset, preProcessReport, ast.SourceDeclaresCapability(frontMatter, ast.MathSourceCapability))
 			autoParser.nestedListTypes = sourceNestedListTypes(frontMatter)
 			autoParser.listStart = ast.SourceDeclaresCapability(frontMatter, ast.ListStartCapability)
 			autoParser.mathSource = ast.SourceDeclaresCapability(frontMatter, ast.MathSourceCapability)
@@ -443,7 +443,9 @@ func (p *Parser) Parse(content string, filePath string) (*ast.AST, []diagnostics
 }
 
 // createAutoParser crea un parser automático que detecta si es contenido generado por IA
-func (p *Parser) createAutoParser(bodyContent string, bodyOffset int, preProcessReport *normalize.ProcessingReport) *FlexParser {
+// mathSource es si el frontmatter declara math-source-v1: el cuerpo se
+// normaliza sin él (ver normalizer.Config.MathSource).
+func (p *Parser) createAutoParser(bodyContent string, bodyOffset int, preProcessReport *normalize.ProcessingReport, mathSource bool) *FlexParser {
 	// Si ya hubo pre-procesamiento AI, usamos ese resultado
 	if preProcessReport != nil && preProcessReport.WasModified {
 		p.logger.Debug("PARSE", "Auto-detección: usando contenido ya pre-procesado - %s", preProcessReport.Summary())
@@ -455,7 +457,7 @@ func (p *Parser) createAutoParser(bodyContent string, bodyOffset int, preProcess
 
 			if detectionResult.Detected {
 				// Si es AI, aplicar procesamiento completo usando la nueva API
-				processed, report := normalize.ProcessContent(bodyContent, normalize.ContentModeFull, base.DialectSlides, p.logger)
+				processed, report := normalize.ProcessContent(bodyContent, normalize.ContentModeFull, base.DialectSlides, mathSource, p.logger)
 
 				if report.WasModified {
 					bodyContent = processed
@@ -474,7 +476,7 @@ func (p *Parser) createAutoParser(bodyContent string, bodyOffset int, preProcess
 }
 
 // applyBasicNormalization aplica normalización básica (para modo flex)
-func (p *Parser) applyBasicNormalization(content string) string {
+func (p *Parser) applyBasicNormalization(content string, mathSource bool) string {
 	p.logger.Debug("PARSE", "=== APLICANDO NORMALIZACIÓN BÁSICA (FLEX) ===")
 
 	// Configuración para normalización básica
@@ -484,6 +486,7 @@ func (p *Parser) applyBasicNormalization(content string) string {
 		SkipRules:        []string{"frontmatter"}, // Saltar reglas de frontmatter ya que estamos procesando solo body content
 		BodyOnly:         true,                    // Indicar que estamos procesando solo el cuerpo
 		Dialect:          base.DialectSlides,      // este parser es el de slidelang
+		MathSource:       mathSource,
 	}
 
 	norm := normalizer.NewNormalizer(config, p.logger)
@@ -501,7 +504,7 @@ func (p *Parser) applyBasicNormalization(content string) string {
 }
 
 // applyFullNormalization aplica normalización completa (para modo flex-full, alias deprecado flex-ai)
-func (p *Parser) applyFullNormalization(content string) string {
+func (p *Parser) applyFullNormalization(content string, mathSource bool) string {
 	p.logger.Debug("PARSE", "=== APLICANDO NORMALIZACIÓN COMPLETA (FLEX-AI) ===")
 
 	// Configuración para normalización completa
@@ -510,6 +513,7 @@ func (p *Parser) applyFullNormalization(content string) string {
 		EnableTransforms: true,                    // Sí queremos aplicar todas las transformaciones
 		SkipRules:        []string{"frontmatter"}, // Saltar reglas de frontmatter ya que estamos procesando solo body content
 		Dialect:          base.DialectSlides,      // este parser es el de slidelang
+		MathSource:       mathSource,
 	}
 	norm := normalizer.NewNormalizer(config, p.logger)
 	normalized, report := norm.Normalize(content)
