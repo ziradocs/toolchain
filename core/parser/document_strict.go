@@ -125,7 +125,13 @@ func (p *DocumentStrictParser) Parse() (*ast.AST, []diagnostics.Diagnostic) {
 		// jerarquía se declara con `level:`, no con espacios — y decirlo
 		// explícitamente evita que el error salga como "propiedad
 		// desconocida" desde el cuerpo del bloque anterior.
-		if raw != trimmed {
+		//
+		// El "\r" de un final de línea CRLF no es sangría ni texto (issue
+		// #561): sin quitarlo, todo SECTION de un archivo CRLF caía acá. Se
+		// quita solo ese, no los espacios del final, que siguen siendo este
+		// error como en LF. El resto del dialecto ya tolera el "\r" porque
+		// compara líneas recortadas, igual que el de presentaciones.
+		if strings.TrimSuffix(raw, "\r") != trimmed {
 			p.addError(fmt.Sprintf(
 				"%s must start at column 1: nesting is declared with `level:`, not with indentation",
 				sectionKeyword))

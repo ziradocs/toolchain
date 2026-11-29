@@ -708,6 +708,18 @@ open a section.
 **Normalization never runs on a strict document**, in either dialect. That is the property
 the mode exists to provide: what you read is what gets parsed.
 
+**Line endings.** A strict document, like a strict presentation, may end its lines with LF,
+CRLF or a mix of both, also in a file it `@include`s. The `\r` before a line's `\n` is not
+indentation: a `SECTION` at column 1 followed by CRLF is at column 1, and diagnostics carry
+the same line and column as in the LF file. Trailing spaces are not part of the line ending,
+so a `SECTION "A"` line ending in spaces is the same error with LF and with CRLF. What is
+read verbatim keeps the `\r` of each of its lines in the AST, as a strict presentation's
+`CODE` does: the content of a `CODE` block, of each block of a `:::code-group`, of a
+`<<mermaid>>` diagram and of a `<<math>>` block, and the text of an untyped `<<column>>`. A
+`<<plantuml>>` diagram drops it. `doclang fmt` (with or without `--strict`) writes LF, like
+`slidelang fmt`, except on those verbatim lines, which keep the `\r` they had. A lone `\r` with no `\n` after it is not a line ending: a file that uses only `\r`
+is a single line, so its front matter is not recognized and it is not read as strict.
+
 ### Flex Mode Grammar
 
 Flex mode extends CommonMark Markdown with SlideLang-specific elements:
