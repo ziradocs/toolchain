@@ -364,3 +364,85 @@ func TestDocxHTMLVariablesMatchesCore(t *testing.T) {
 		check(b.String())
 	}
 }
+
+// Un valor con backticks en un encabezado no forma code spans: rebuildHeading
+// los marca mientras corre el Markdown inline y después los devuelve, como
+// core. El encabezado y su entrada del TOC dicen a`b`c, sin ninguna marca de
+// uso privado en document.xml.
+func TestDOCXVariablesHeadingBacktickValue(t *testing.T) {
+	src := "---\ntitle: T\nvariables:\n  s: \"a`b`c\"\n  a: ZZ\n---\n\n# Uno\n\n## Sub {{s}} fin\n\n## Head ![a {{a}}](falta.png)\n"
+	xml, _ := generateDocxFromSource(t, src, GeneratorOptions{TOC: true})
+	paras := docxStyledTexts(xml)
+	if !hasParagraph(paras, "Heading2: Sub a`b`c fin") || !strings.Contains(paras[2], "Sub a`b`c fin") {
+		t.Errorf("backtick value in a heading: %q", paras)
+	}
+	for _, r := range xml {
+		if r >= 0xE000 && r <= 0xF8FF {
+			t.Fatalf("private-use mark %U left in document.xml", r)
+		}
+	}
+	// El alt de la imagen del encabezado sale de la fuente ya sustituida.
+	if !strings.Contains(strings.Join(paras, "|"), "a ZZ") {
+		t.Errorf("heading image alt without its variable: %q", paras)
+	}
+}
+
+// El salto de línea de un valor vuelve como salto de línea de Word también
+// cuando al encabezado le sigue Markdown (el texto antes de una etiqueta).
+func TestDOCXVariablesHeadingBreakBeforeMarkup(t *testing.T) {
+	src := "---\ntitle: T\nvariables:\n  v: |\n    Calle 1\n  a: ZZ\n---\n\n# Uno\n\n## Sub {{v}} **fin**\n"
+	xml, _ := generateDocxFromSource(t, src, GeneratorOptions{})
+	if paras := docxStyledTexts(xml); !hasParagraph(paras, "Heading2: Sub Calle 1\n fin") {
+		t.Errorf("paragraphs = %q", paras)
+	}
+}
+
+// Dentro de una etiqueta (el alt de una imagen que sí se inserta) el salto de
+// línea de un valor es un espacio, como en el HTML: la descripción de la
+// imagen dice "uno dos".
+func TestDOCXVariablesHeadingNewlineInsideTag(t *testing.T) {
+	dir := t.TempDir()
+	writePNGs(t, dir, "p.png")
+	src := "---\ntitle: T\nvariables:\n  n: \"uno\\ndos\"\n---\n\n# Uno\n\n## Ver ![{{n}}](p.png) fin\n"
+	out := filepath.Join(t.TempDir(), "out.docx")
+	if err := New(newTestLogger()).Generate(parseDocLang(t, src), out, GeneratorOptions{Format: "docx", AssetRoot: dir, SourceDir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	xml := docxDocumentXML(t, out)
+	if !strings.Contains(xml, `descr="uno dos"`) {
+		t.Errorf("image description: %q", regexp.MustCompile(`descr="[^"]*"`).FindAllString(xml, -1))
+	}
+	// Sin alt, el marcador de una imagen que no está nombra su fuente, que sale
+	// del src del HTML del encabezado: el salto de línea del valor es un
+	// espacio ahí, no un salto de línea de Word.
+	missing, _ := generateDocxFromSource(t, "---\ntitle: T\nvariables:\n  n: \"uno\\ndos\"\n---\n\n# Uno\n\n## Ver ![](<falta {{n}}.png>) fin\n", GeneratorOptions{})
+	var heading string
+	for _, p := range docxStyledTexts(missing) {
+		if strings.HasPrefix(p, "Heading2: ") {
+			heading = p
+		}
+	}
+	if !strings.Contains(heading, "falta uno dos.png") || strings.Contains(heading, "\n") {
+		t.Errorf("missing image marker in the heading: %q", heading)
+	}
+}
+
+// Una línea "## x" de una columna cruda de grid y un TextElement sin Level con
+// "## x" (como lo deja un --filter) son encabezados, con sus variables: lo
+// decide la forma de la fuente (docxTextIsHeading).
+func TestDOCXVariablesLevellessHeadings(t *testing.T) {
+	src := "---\ntitle: T\nvariables:\n  v: ZZ\n---\n\n# Uno\n\n::: grid\n::: column\nCol {{v}}\n## ColH {{v}}\n:::\n::: column\nB\n:::\n:::\n"
+	doc := parseDocLang(t, src)
+	doc.ContentBlocks[len(doc.ContentBlocks)-1].Elements = append(doc.ContentBlocks[len(doc.ContentBlocks)-1].Elements,
+		ast.NewTextElement(diagnostics.NewPosition(30, 1), "### Hecho {{v}}"))
+	output := filepath.Join(t.TempDir(), "out.docx")
+	if err := New(newTestLogger()).Generate(doc, output, GeneratorOptions{Format: "docx"}); err != nil {
+		t.Fatal(err)
+	}
+	paras := docxStyledTexts(docxDocumentXML(t, output))
+	for _, want := range []string{"Heading2: ColH ZZ", "Heading3: Hecho ZZ", "Col ZZ"} {
+		if !hasParagraph(paras, want) {
+			t.Errorf("missing %q in %q", want, paras)
+		}
+	}
+}
