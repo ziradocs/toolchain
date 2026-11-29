@@ -102,6 +102,7 @@ func (p *DocumentStrictParser) Parse() (*ast.AST, []diagnostics.Diagnostic) {
 			p.lineOffset = stripped
 		}
 	}
+	blankCRLFLines(p.lines)
 
 	for p.currentLine < len(p.lines) {
 		raw := p.lines[p.currentLine]
@@ -125,7 +126,13 @@ func (p *DocumentStrictParser) Parse() (*ast.AST, []diagnostics.Diagnostic) {
 		// jerarquía se declara con `level:`, no con espacios — y decirlo
 		// explícitamente evita que el error salga como "propiedad
 		// desconocida" desde el cuerpo del bloque anterior.
-		if raw != trimmed {
+		//
+		// El "\r" de un final de línea CRLF no es sangría ni texto (issue
+		// #561): sin quitarlo, todo SECTION de un archivo CRLF caía acá. Se
+		// quita solo ese, no los espacios del final, que siguen siendo este
+		// error como en LF. El resto del dialecto ya tolera el "\r" porque
+		// compara líneas recortadas, igual que el de presentaciones.
+		if strings.TrimSuffix(raw, "\r") != trimmed {
 			p.addError(fmt.Sprintf(
 				"%s must start at column 1: nesting is declared with `level:`, not with indentation",
 				sectionKeyword))
@@ -140,6 +147,22 @@ func (p *DocumentStrictParser) Parse() (*ast.AST, []diagnostics.Diagnostic) {
 	promoteUnclosedSpecialBlocks(p.diagnostics)
 	p.diagnostics = append(p.diagnostics, padShortTableRows(astNode)...)
 	return astNode, p.diagnostics
+}
+
+// blankCRLFLines deja una línea en blanco de un archivo CRLF igual que en LF:
+// le quita el "\r" a una línea que solo tiene espacios, tabs y ese "\r". El
+// parser lee el "\r" de una línea con texto como parte de ella y lo tolera
+// porque compara líneas recortadas; lo que se lee tal cual (un CODE, un
+// :::code-group, un <<column>> sin typed, un <<math>> con math-source-v1)
+// conserva ese "\r". Una línea en blanco, en cambio, se conservaba como "\r"
+// en un code-group, una columna sin typed o un math, y fmt la escribía con
+// sangría y "\r" (issue #561). Un archivo LF no tiene "\r" que quitar.
+func blankCRLFLines(lines []string) {
+	for i, line := range lines {
+		if strings.HasSuffix(line, "\r") && strings.TrimSpace(line) == "" {
+			lines[i] = strings.TrimSuffix(line, "\r")
+		}
+	}
 }
 
 // promoteUnclosedSpecialBlocks sube a error el SPECIAL002 de un ":::" sin
