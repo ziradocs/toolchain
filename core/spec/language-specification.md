@@ -926,6 +926,43 @@ languages (Handlebars, Jinja, Go templates) use `{{ }}` themselves. DocLang is
 meant to turn it on for every output; to show a variable's value next to a
 command there, write it outside the code.
 
+**How a value that is not text is written.** A value under `variables:` is
+written the same way in every output (HTML, PDF, DOCX, the `*HTML` fields of
+the AST) and in the id derived from a section title, with or without
+`--filter`, whose JSON round trip used to change it:
+
+- A number is written as JSON writes it, which is JavaScript's `String(n)`: an
+  integer with all its digits (`1000000`), a decimal in the shortest form that
+  reads back as the same value, without an exponent from 1e-6 up to 1e21
+  (`0.00001`, `2.5`) and with one outside that range (`1.5e-7`, `1e+21`). A
+  decimal with no fractional part is written as an integer (`1000000.0` is
+  `1000000`), and `-0.0` is `0`. `.nan`, `.inf` and `-.inf`, which JSON cannot
+  carry (a build with `--filter` fails on them), are written `NaN`, `+Inf` and
+  `-Inf`. An integer beyond ±2^53 keeps all its digits through `--filter`; a
+  consumer that reads the AST's JSON into a double-precision number (JavaScript's
+  `JSON.parse`) does not.
+- A boolean is `true` or `false`.
+- An unquoted YAML date is text from the moment the front matter is parsed: a
+  date alone is written as the author wrote it (`2026-01-01`), and a date with a
+  time in RFC 3339 (`2026-01-01T10:30:00-05:00`; `2026-01-01 10:30:00`, which has
+  no zone, is UTC: `2026-01-01T10:30:00Z`). The AST's `frontMatter.variables`
+  carries that string. A quoted date is a string and is written as is.
+- A list is written `[a b c]` and a map `map[a:1 b:2]` with its keys sorted, each
+  value written by these rules. A null value is written `<nil>`.
+
+Changed by issue #560, in DocLang and SlideLang. Without `--filter`, an
+unquoted date was written `2026-01-01 00:00:00 +0000 UTC`, a decimal below 1e-4
+or a float with seven or more integer digits with an exponent (`1e-05`,
+`1e+06`), and `-0.0` as `-0`. With `--filter`, an integer with seven or more
+digits was also written with an exponent (`1e+06`), and a date in RFC 3339
+(`2026-01-01T00:00:00Z`). The text of a section title that uses such a variable
+changes accordingly, and so does its id: a link written against the old id
+(`#n-1000000-1e-05-2026-01-01-000000-0000-utc`) no longer reaches it. The id of
+a heading of level 2 to 6 comes from its text before substitution and does not
+change. `fmt` now writes an unquoted date of `variables:` quoted
+(`d: "2026-01-01"`, before `d: 2026-01-01T00:00:00Z`), which reads back as the
+same string.
+
 **Supported Filters:**
 - `currency:code` - Format as currency
 - `date:format` - Date formatting

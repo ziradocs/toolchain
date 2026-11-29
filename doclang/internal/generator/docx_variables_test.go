@@ -98,7 +98,7 @@ const docxVariablesFixture = docxVariablesFrontMatter + "# Resumen {{cliente}}\n
 	"# Anexo {{title}}\n\nMás texto de {{title}}.\n"
 
 const docxVariablesInlined = docxVariablesFrontMatter + "# Resumen ACME\n\n" +
-	"Texto de Informe para ACME por 1500 el 2026-01-15 00:00:00 +0000 UTC, con `{{title}}` literal. Ver [el anexo](#anexo-informe).\n\n" +
+	"Texto de Informe para ACME por 1500 el @FECHA@, con `{{title}}` literal. Ver [el anexo](#anexo-informe).\n\n" +
 	"```go\nx := \"{{title}}\"\n```\n\n" +
 	"## Nivel 2 Informe y `{{title}}`\n\n### Nivel 3 ACME\n\n#### Nivel 4 Ana\n\n##### Nivel 5 2026-11-28\n\n###### Nivel 6 1500\n\n" +
 	"- Item ACME\n  - Sub Informe con `{{title}}`\n- Otro **Ana**\n\n1. Orden 1500\n\n" +
@@ -113,6 +113,19 @@ const docxVariablesInlined = docxVariablesFrontMatter + "# Resumen ACME\n\n" +
 	"<<quiz>>\nquestion: \"¿Quién firma Informe?\"\noptions: [\"Ana\", \"Otro\"]\nanswer: 0\nexplanation: \"Lo firma Ana.\"\n<<end>>\n\n" +
 	"# Anexo Informe\n\nMás texto de Informe.\n"
 
+// docxFecha es como escribe {{fecha}} (una fecha sin comillas) el core con el
+// que se compila: 2026-01-15 desde el issue #560, y con el formato de
+// time.Time ("2026-01-15 00:00:00 +0000 UTC") en un core publicado anterior.
+func docxFecha(t *testing.T) string {
+	return fmt.Sprintf("%v", parseDocLang(t, docxVariablesFrontMatter+"# T\n").FrontMatter.BuildVariables()["fecha"])
+}
+
+// docxVariablesInlinedFor es docxVariablesInlined con la fecha que escribe el
+// core con el que se compila.
+func docxVariablesInlinedFor(t *testing.T) string {
+	return strings.ReplaceAll(docxVariablesInlined, "@FECHA@", docxFecha(t))
+}
+
 // docxVariablesOpts: TOC y numeración (el TOC estático repite los
 // encabezados) y sin Chromium (la ecuación sale como marcador con su pie).
 func docxVariablesOpts(t *testing.T) GeneratorOptions {
@@ -126,7 +139,7 @@ func docxVariablesOpts(t *testing.T) GeneratorOptions {
 // decía {{title}} en todos esos lugares.
 func TestDOCXVariablesMatchInlinedValues(t *testing.T) {
 	got, _ := generateDocxFromSource(t, docxVariablesFixture, docxVariablesOpts(t))
-	want, _ := generateDocxFromSource(t, docxVariablesInlined, docxVariablesOpts(t))
+	want, _ := generateDocxFromSource(t, docxVariablesInlinedFor(t), docxVariablesOpts(t))
 	if got != want {
 		t.Errorf("document.xml with {{variables}} differs from the one with the values written in:\n%s\nwant:\n%s", docxVisibleText(got), docxVisibleText(want))
 	}
@@ -137,7 +150,7 @@ func TestDOCXVariablesMatchInlinedValues(t *testing.T) {
 	if n := strings.Count(text, "{{"); n != 8 {
 		t.Errorf("want 8 literal {{…}} (all of them code), got %d:\n%s", n, text)
 	}
-	for _, want := range []string{"1. Anexo Informe", "Nivel 6 1500", "2026-01-15 00:00:00 +0000 UTC", "Más texto de Informe.", "Diagrama de ACME", "Video de ACME", "Columna de ACME", "Col Informe", "Tipada de Ana."} {
+	for _, want := range []string{"1. Anexo Informe", "Nivel 6 1500", "el " + docxFecha(t) + ",", "Más texto de Informe.", "Diagrama de ACME", "Video de ACME", "Columna de ACME", "Col Informe", "Tipada de Ana."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q:\n%s", want, text)
 		}
@@ -149,7 +162,7 @@ func TestDOCXVariablesMatchInlinedValues(t *testing.T) {
 func TestDOCXVariablesTypedHeadings(t *testing.T) {
 	typed := strings.Replace(docxVariablesFixture, "variables:\n", "ast_capabilities: [typed-headings-v1]\nvariables:\n", 1)
 	got, _ := generateDocxFromSource(t, typed, docxVariablesOpts(t))
-	want, _ := generateDocxFromSource(t, docxVariablesInlined, docxVariablesOpts(t))
+	want, _ := generateDocxFromSource(t, docxVariablesInlinedFor(t), docxVariablesOpts(t))
 	if got != want {
 		t.Errorf("typed headings: document.xml differs from the inlined one:\n%s\nwant:\n%s", docxVisibleText(got), docxVisibleText(want))
 	}
