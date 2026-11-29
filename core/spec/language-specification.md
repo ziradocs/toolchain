@@ -53,6 +53,32 @@ presentation ::= frontmatter? slide+
 frontmatter  ::= "---" yaml_content "---"
 ```
 
+#### Line endings
+
+A source, presentation or document, in any mode, may end its lines with LF,
+CRLF or a mix of both, and so may a file it `@include`s. A line ends at `\n`,
+and every `\r` right before that `\n` is part of the line ending, not of the
+line: a CRLF source reads like its LF version, with the same AST, the same
+positions (line and column) and the same diagnostics. That holds for what is
+read verbatim too: the content of a code block (a fence or a `CODE`), of each
+block of a `:::code-group`, of a `<<mermaid>>` or `<<plantuml>>` diagram, of a
+formula (`$$`, `~~~math` or `<<math>>`, with or without `math-source-v1`), the
+text of an untyped column and presenter notes. `fmt` writes LF.
+
+A `\r` that is not right before a `\n` is not a line ending: a file that uses
+only `\r` is a single line, so its front matter is not recognized, and a `\r`
+in the middle of a line, or at the end of the last line with no `\n` after
+it, stays in its line.
+
+**This is a behavior change.** Up to v2.62.0, in a CRLF source each line with
+text of those verbatim blocks kept its `\r` in the AST, in a presentation and
+in a flex document (a strict document did not compile with CRLF). The `\r`
+reached the `<pre>` of the HTML and, as `&#xD;`, the end of each line of code
+in the DOCX. Now the content is the one of the LF source. Only sources with
+CRLF line endings change. A line with more than one `\r` before its `\n`
+(`x\r\r\n`) loses all of them, so that `fmt`, which writes LF, reads back what
+it wrote.
+
 #### Frontmatter Schema
 ```yaml
 mode: "strict" | "flex" | "flex-full" | "auto"  # "flex-ai" is a deprecated alias for "flex-full"
@@ -538,18 +564,17 @@ body, and the table rule did not see `math-source-v1`.
 With `math-source-v1`, a formula in a CRLF source reads like its LF version:
 the `\r` of a line that opens or closes a `$$` block is part of the
 line ending, so `k $$\r` closes the block like `k $$`, `$$x$$\r` is a
-one-line formula and `$$\r` opens one with no content. A line of the formula
-with text keeps its `\r` in the AST, and a blank line keeps none, in a `$$`
-block (also the text after an opening `$$` that has only spaces, `$$  \r`)
-and in a `<<math>>` block, in flex and in strict.
+one-line formula and `$$\r` opens one with no content. No line of the
+formula keeps its `\r` in the AST, in a `$$` block or in a `<<math>>` block,
+in flex and in strict (see Line endings under Common Elements).
 
 **This is a behavior change.** With `math-source-v1` and CRLF, the AST of a
-formula with a blank line in it changes: the `<<math>>` of a strict
-presentation with `x`, a blank line and `y` was `"x\r\n\r\ny\r"` and is now
-`"x\r\n\ny\r"`, and the same holds for a flex `<<math>>` or `$$` block. Up
-to v2.62.0 a `$$` block that opened with `$$\r` also began with a `"\r"`
-line, a closing line like `k $$\r` did not close the block, and `$$x$$\r`
-was not a one-line formula.
+formula changes: the `<<math>>` of a strict presentation with `x`, a blank
+line and `y` was `"x\r\n\r\ny\r"` and is now `"x\n\ny"`, the one of its LF
+version, and the same holds for a flex `<<math>>` or `$$` block. Up to v2.62.0
+a `$$` block that opened with `$$\r` also began with a `"\r"` line, a closing
+line like `k $$\r` did not close the block, and `$$x$$\r` was not a one-line
+formula.
 
 **This is a behavior change.** A formula with these lines now reaches the
 AST, every output and `fmt` as written. Where the rewrite hid a problem,
@@ -878,22 +903,15 @@ open a section.
 the mode exists to provide: what you read is what gets parsed.
 
 **Line endings.** A strict document, like a strict presentation, may end its lines with LF,
-CRLF or a mix of both, also in a file it `@include`s. The `\r` before a line's `\n` is not
-indentation: a `SECTION` at column 1 followed by CRLF is at column 1, and diagnostics carry
-the same line and column as in the LF file. Trailing spaces are not part of the line ending,
-so a `SECTION "A"` line ending in spaces is the same error with LF and with CRLF.
-
-What is read verbatim keeps, in the AST, the `\r` of each of its lines that has text, as a
-strict presentation's `CODE` does: the content of a `CODE` block, of each block of a
-`:::code-group` and of a `<<mermaid>>` diagram, the text of an untyped `<<column>>`, and,
-with `ast_capabilities: [math-source-v1]`, the content of a `<<math>>` block. Without that
-capability a `<<math>>` block drops the `\r`, and so does a `<<plantuml>>` diagram. A blank
-line, with or without indentation, is the same as in the LF file: it keeps no `\r`.
-`doclang fmt` (with or without `--strict`) writes LF, like `slidelang fmt`, except on those
-verbatim lines with text, which keep the `\r` they had.
-
-A lone `\r` with no `\n` after it is not a line ending: a file that uses only `\r` is a
-single line, so its front matter is not recognized and it is not read as strict.
+CRLF or a mix of both, also in a file it `@include`s, and reads like its LF version (see
+Line endings under Common Elements). The `\r` before a line's `\n` is not indentation: a
+`SECTION` at column 1 followed by CRLF is at column 1, and diagnostics carry the same line
+and column as in the LF file. Trailing spaces are not part of the line ending, so a
+`SECTION "A"` line ending in spaces is the same error with LF and with CRLF. What is read
+verbatim (a `CODE` block, a `:::code-group`, a diagram, a `<<math>>` block, the text of an
+untyped `<<column>>`) has the content of the LF file, with no `\r`, and `doclang fmt` (with
+or without `--strict`) writes LF, like `slidelang fmt`. A file that uses only `\r` is a single
+line, so its front matter is not recognized and it is not read as strict.
 
 ### Flex Mode Grammar
 

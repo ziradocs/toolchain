@@ -11,6 +11,7 @@ import (
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/internal/elements"
+	"go.ziradocs.com/core/v2/internal/lineend"
 	"go.ziradocs.com/core/v2/util"
 )
 
@@ -54,11 +55,13 @@ type DocumentStrictParser struct {
 
 // NewDocumentStrictParser crea el parser. log == nil degrada a Noop, mismo
 // criterio que NewStrictParser (es API exportada; un caller externo pasando
-// nil no debe panicar en el primer log).
+// nil no debe panicar en el primer log). Los finales de línea se leen como
+// LF (lineend.ToLF, ver Parser.ParseDocument).
 func NewDocumentStrictParser(input string, log util.Logger) *DocumentStrictParser {
 	if log == nil {
 		log = util.NewNoop()
 	}
+	input = lineend.ToLF(input)
 	return &DocumentStrictParser{
 		strictBody: strictBody{
 			lines:  strings.Split(input, "\n"),
@@ -130,8 +133,9 @@ func (p *DocumentStrictParser) Parse() (*ast.AST, []diagnostics.Diagnostic) {
 		// El "\r" de un final de línea CRLF no es sangría ni texto (issue
 		// #561): sin quitarlo, todo SECTION de un archivo CRLF caía acá. Se
 		// quita solo ese, no los espacios del final, que siguen siendo este
-		// error como en LF. El resto del dialecto ya tolera el "\r" porque
-		// compara líneas recortadas, igual que el de presentaciones.
+		// error como en LF. Desde que NewDocumentStrictParser lee los finales
+		// de línea como LF (lineend.ToLF), solo queda un "\r" al final de la
+		// última línea sin "\n", que se sigue leyendo como antes.
 		if strings.TrimSuffix(raw, "\r") != trimmed {
 			p.addError(fmt.Sprintf(
 				"%s must start at column 1: nesting is declared with `level:`, not with indentation",
@@ -157,6 +161,11 @@ func (p *DocumentStrictParser) Parse() (*ast.AST, []diagnostics.Diagnostic) {
 // conserva ese "\r". Una línea en blanco, en cambio, se conservaba como "\r"
 // en un code-group, una columna sin typed o un math, y fmt la escribía con
 // sangría y "\r" (issue #561). Un archivo LF no tiene "\r" que quitar.
+//
+// Desde que NewDocumentStrictParser lee los finales de línea como LF
+// (lineend.ToLF), ninguna línea termina en el "\r" de un CRLF: esto solo
+// toca una última línea en blanco que termina en un "\r" sin "\n" después, y
+// se queda para que esa fuente se lea como antes.
 func blankCRLFLines(lines []string) {
 	for i, line := range lines {
 		if strings.HasSuffix(line, "\r") && strings.TrimSpace(line) == "" {

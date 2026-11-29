@@ -9,6 +9,7 @@ import (
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
+	"go.ziradocs.com/core/v2/internal/lineend"
 	"go.ziradocs.com/core/v2/internal/normalize"
 	"go.ziradocs.com/core/v2/internal/normalize/normalizer"
 	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
@@ -92,8 +93,13 @@ func (p *Parser) EnableAIProcessing() {
 // igual que en Parse), salvo en strict, donde no corre en ningún caso: un
 // documento que declara el dialecto auditable no puede ser reescrito antes
 // de leerse.
+//
+// Los finales de línea se leen como LF antes que nada (lineend.ToLF): con
+// CRLF el documento es el de su versión LF, también lo que se lee tal cual.
+// No es normalización del contenido, así que corre también en strict.
 func (p *Parser) ParseDocument(content string, filePath string) (*ast.AST, []diagnostics.Diagnostic) {
 	var allDiagnostics []diagnostics.Diagnostic
+	content = lineend.ToLF(content)
 	content = normalizeDocumentStart(content)
 	content, nodeIDs, lineMap, identityDiags := stripNodeIDDirectives(content)
 	normalizationModified := false
@@ -228,8 +234,12 @@ func sourceNestedListTypes(fm *ast.FrontMatterNode) bool {
 	return false
 }
 
+// Parse parsea una PRESENTACIÓN (`.slidelang`). Como en ParseDocument, los
+// finales de línea se leen como LF antes que nada (lineend.ToLF), en todos
+// los modos.
 func (p *Parser) Parse(content string, filePath string) (*ast.AST, []diagnostics.Diagnostic) {
 	var allDiagnostics []diagnostics.Diagnostic
+	content = lineend.ToLF(content)
 	content, nodeIDs, lineMap, identityDiags := stripNodeIDDirectives(content)
 	normalizationModified := false
 

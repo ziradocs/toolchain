@@ -11,6 +11,7 @@ import (
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/internal/elements"
+	"go.ziradocs.com/core/v2/internal/lineend"
 	"go.ziradocs.com/core/v2/layouts"
 	"go.ziradocs.com/core/v2/util"
 )
@@ -156,13 +157,14 @@ func NewStrictParser(input string, log util.Logger) *StrictParser {
 // para pasarle el cuerpo (frontmatter ya separado) sin que las posiciones
 // resultantes vuelvan a contar desde 1 (#245). NewStrictParser es el caso
 // lineOffset=0: sigue siendo API pública de core (ver core/doc.go), así que
-// conserva su firma y comportamiento.
+// conserva su firma y comportamiento. Los finales de línea se leen como LF
+// (lineend.ToLF, ver Parser.Parse), también con NewStrictParser.
 func newStrictBodyParser(input string, lineOffset int, log util.Logger) *StrictParser {
 	if log == nil {
 		log = util.NewNoop()
 	}
 	return &StrictParser{strictBody{
-		lines:         strings.Split(input, "\n"),
+		lines:         strings.Split(lineend.ToLF(input), "\n"),
 		logger:        log,
 		lineOffset:    lineOffset,
 		slideHeadings: true,

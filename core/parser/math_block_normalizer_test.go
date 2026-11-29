@@ -217,7 +217,7 @@ func contains(list []string, s string) bool {
 // front matter reconocido en "---\r", la regla de tablas y MathParser cierran
 // el bloque en "k2: 2 $$\r" igual que en "k2: 2 $$". Antes el parser no lo
 // cerraba y daba "literal math requires a closing delimiter" (#566). Las
-// líneas con texto de la fórmula conservan su "\r".
+// fórmulas son las de LF: ninguna línea conserva el "\r" del CRLF.
 func TestLiteralMathCRLFMatchesLF(t *testing.T) {
 	const lf = "---\nast_capabilities:\n  - math-source-v1\n---\n# Action Items\n$$\nk0: 0\nk1: 1\nk2: 2 $$\n\nTexto.\n$$\ny\n$$\n"
 	parse := func(src string) ([]string, []string) {
@@ -241,9 +241,6 @@ func TestLiteralMathCRLFMatchesLF(t *testing.T) {
 	got, errs := parse(strings.ReplaceAll(lf, "\n", "\r\n"))
 	if len(errs) != 0 {
 		t.Fatalf("CRLF: errors %q", errs)
-	}
-	for i := range got {
-		got[i] = strings.ReplaceAll(got[i], "\r", "")
 	}
 	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
 		t.Errorf("CRLF formulas %q, want the LF ones %q", got, want)

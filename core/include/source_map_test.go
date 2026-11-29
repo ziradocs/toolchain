@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"go.ziradocs.com/core/v2/diagnostics"
+	"go.ziradocs.com/core/v2/internal/lineend"
 	"go.ziradocs.com/core/v2/parser"
 	"go.ziradocs.com/core/v2/util"
 )
@@ -253,7 +254,9 @@ func checkSourceMapWith(t *testing.T, name, root string, files map[string]string
 			t.Errorf("%s: line %d -> %v, unknown file", name, i+1, o)
 			continue
 		}
-		sl := strings.Split(src, "\n")
+		// La línea expandida es la de su origen sin los "\r" de su final de
+		// línea (lineend.ToLF).
+		sl := strings.Split(lineend.ToLF(src), "\n")
 		if o.Line < 1 || o.Line > len(sl) {
 			t.Errorf("%s: line %d %q -> %v, out of range", name, i+1, l, o)
 			continue
@@ -274,7 +277,9 @@ func checkSourceMapWith(t *testing.T, name, root string, files map[string]string
 // anidado, CRLF, sin frontmatter y un include de solo frontmatter.
 func sourceMapCorpus(t *testing.T) (map[string]string, map[string]string) {
 	a, bf, fm, only := abs(t, "/base/a.doclang"), abs(t, "/base/b.doclang"), abs(t, "/base/fm.yaml"), abs(t, "/base/solo.doclang")
+	c := abs(t, "/base/c.doclang")
 	files := map[string]string{
+		c:    "---\r\nt: x\r\n---\r\n  TEXT\r\n    from c\r\n  CODE text\r\n    in code\r\n",
 		a:    "---\nt: x\n---\n  TEXT\n    from a\n  CODE text\n    @include b.doclang\n    in code\n  @include b.doclang\n  TEXT\n    after b",
 		bf:   "---\n---\n  TEXT\n    from b\n",
 		fm:   "title: \"T\"",
@@ -285,6 +290,8 @@ func sourceMapCorpus(t *testing.T) (map[string]string, map[string]string) {
 		"flex":         "---\nmode: flex\n---\n# A\n\n```\n@include b.doclang\n```\n\n@include a.doclang\nend",
 		"nofm":         "# A\n@include a.doclang\n```\n@include b.doclang\n```",
 		"crlf":         "---\r\nmode: strict\r\n---\r\nSECTION \"A\"\r\n@include b.doclang\r\n  TEXT\r\n    z\r\n",
+		"crlf-include": "---\nmode: strict\n---\nSECTION \"A\"\n@include c.doclang\n  TEXT\n    z\n",
+		"crlf-both":    "---\r\nmode: strict\r\n---\r\nSECTION \"A\"\r\n@include c.doclang\r\n  TEXT\r\n    z\r\n",
 		"solo":         "# A\n@include solo.doclang\n@include a.doclang\n",
 		"ends-include": "# A\n@include b.doclang",
 	}

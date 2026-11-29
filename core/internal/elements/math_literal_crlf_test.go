@@ -15,6 +15,11 @@ import (
 // abre sin contenido), una línea con texto conserva su "\r" y una línea en
 // blanco no lo conserva. Antes "k: 5 $$\r" no cerraba y el documento daba
 // "literal math requires a closing delimiter" (#566).
+//
+// Las entradas del parser ya leen los finales de línea como LF
+// (lineend.ToLF), así que a MathParser solo le llega un "\r" al final de una
+// línea si es el último del archivo, sin "\n" después. Esta prueba fija lo
+// que MathParser hace con él por su cuenta.
 func TestMathParserLiteralCRLF(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
