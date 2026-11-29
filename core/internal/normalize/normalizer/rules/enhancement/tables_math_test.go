@@ -200,6 +200,9 @@ func TestMathBlockLines(t *testing.T) {
 		{"after underscored text", "___Importante___ x\n$$\nx\n$$", "...."},
 		{"after a thematic break", "* * *\n$$\nx\n$$", ".xxx"},
 		{"after a three-digit number", "100. x\n$$\nx\n$$", "...."},
+		// Un documento lee "####### siete" como encabezado de nivel 6; una
+		// presentación, como texto. La regla no sabe el dialecto.
+		{"after seven #", "####### siete\n$$\nx\n$$", "...."},
 		{"after a list that starts at 01 in a paragraph", "a\n01. b\n$$\nx\n$$", "..xxx"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -274,9 +277,14 @@ func TestTablesRule_Apply_FollowsLiteralMath(t *testing.T) {
 	for name, body := range map[string]string{
 		"one-line formula with trailing spaces": "$$ x $$  \nk0: 1\nk1: 2\nk2: 3\n$$\n",
 		"closing line with trailing spaces":     "$$\nk0: 1\nk1: 2\nk2: 3 $$  \n\nTexto.\na: 1\nb: 2\nc: 3\n$$\n",
+		"CRLF":                                  "CRLF",
 	} {
 		t.Run(name, func(t *testing.T) {
 			input := fm + body
+			if body == "CRLF" {
+				// Con CRLF, el frontmatter cierra en "---\r" (#566).
+				input = strings.ReplaceAll(fm+"$$ x $$  \nk0: 1\nk1: 2\nk2: 3\n$$\n", "\n", "\r\n")
+			}
 			got, err := rule.Apply(input)
 			if err != nil {
 				t.Fatalf("Apply() error = %v", err)

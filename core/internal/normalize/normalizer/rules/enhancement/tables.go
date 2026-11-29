@@ -394,7 +394,9 @@ func specialBlockLines(lines []string) []bool {
 // texto o una tabla para el parser, no una fórmula. Donde no es seguro qué
 // lee el parser, la regla también convierte como antes: después de un "# ",
 // un "---" o un "***" pegados a un párrafo (en una presentación siguen el
-// párrafo, en un documento no), en una columna "::: column typed" (que sí lee
+// párrafo, en un documento no), después de una línea de siete "#" o más con
+// texto (un documento la lee como encabezado de nivel 6, una presentación como
+// texto), en una columna "::: column typed" (que sí lee
 // fórmulas), después de un ":::" que no cierra su bloque y justo después de
 // un "<<end>>" (lo que sigue a una etiqueta hasta la línea vacía es un bloque
 // especial).

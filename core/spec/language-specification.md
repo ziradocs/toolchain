@@ -498,11 +498,13 @@ $$
 $$
 ```
 
-Two places where the parser reads a formula still get the old conversion:
-a `::: column typed`, and, in a document, a `$$` right below a `# ` heading,
-a `---` or a `***` that follows a paragraph line with no blank line in
-between (in a presentation those lines go on with the paragraph, and the
-`$$` is not a formula there; the normalizer does not know the dialect).
+Three places where the parser reads a formula still get the old conversion:
+a `::: column typed`; in a document, a `$$` right below a `# ` heading, a
+`---` or a `***` that follows a paragraph line with no blank line in
+between; and, in a document, a `$$` right below a line of seven or more `#`
+and text (`####### siete`), which a document reads as a level-6 heading. In
+a presentation those lines are text of a paragraph, and the `$$` is not a
+formula there; the normalizer does not know the dialect.
 
 Where the parser does not read a formula, the normalizer converts the lines
 as before: a `$$` or `~~~math` line right below a paragraph line (a line of
