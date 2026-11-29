@@ -275,8 +275,11 @@ func (fm *FrontMatterNode) BuildVariables() map[string]interface{} {
 	// lee FrontMatter.Variables["lang"] directamente (poblado por el
 	// parser si el autor lo declara dentro de `variables:`), no este mapa.
 
+	// Cada valor que no es texto va escrito como texto (issue #560): "%v"
+	// de un float64 o de un time.Time cambiaba con la ida y vuelta por JSON
+	// de --filter. Ver variableText.
 	for k, v := range fm.Variables {
-		variables[k] = v
+		variables[k] = variableText(v)
 	}
 
 	return variables

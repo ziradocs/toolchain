@@ -4,6 +4,7 @@
 package ast
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 )
@@ -180,12 +181,45 @@ func (c *ColumnElement) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// frontMatterAlias es FrontMatterNode sin UnmarshalJSON, para decodificarlo
+// con la reflexión estándar desde FrontMatterNode.UnmarshalJSON (los números
+// de variables: ver variable_text.go).
+type frontMatterAlias FrontMatterNode
+
+// UnmarshalJSON decodifica el front matter y vuelve a leer los números de
+// variables sin pasar por float64 (issue #560): un entero sale int64 (o
+// uint64) con todos sus dígitos y un decimal float64, y -0 sale 0. Con la
+// reflexión estándar todos quedaban en float64, y un entero de más de 2^53
+// perdía dígitos: el mismo documento escribía otro número después de un
+// --filter, también en un filtro Go que lee el AST con json.Unmarshal. Solo
+// vuelve a leer cuando hay un float64 entre las variables.
+func (fm *FrontMatterNode) UnmarshalJSON(data []byte) error {
+	if err := json.Unmarshal(data, (*frontMatterAlias)(fm)); err != nil {
+		return err
+	}
+	if !hasFloat(fm.Variables) {
+		return nil
+	}
+	var probe struct {
+		Variables map[string]interface{} `json:"variables"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&probe); err != nil {
+		return err
+	}
+	for k, v := range probe.Variables {
+		fm.Variables[k] = jsonNumbers(v)
+	}
+	return nil
+}
+
 // DecodeAST decodifica un *AST completo desde JSON. encoding/json invoca
 // automáticamente ContentBlock.UnmarshalJSON para cada elemento de
 // AST.ContentBlocks (es un []ContentBlock, no []Element, así que el propio
 // AST no necesita su propio UnmarshalJSON custom); FrontMatterNode no es
-// polimórfico (Variables es un map plano) y se decodifica con reflexión
-// estándar.
+// polimórfico (Variables es un map plano): su UnmarshalJSON solo vuelve a
+// leer los números de Variables sin pasar por float64 (issue #560).
 func DecodeAST(data []byte) (*AST, error) {
 	if err := ValidateRawTableContract(data); err != nil {
 		return nil, fmt.Errorf("decoding AST contract: %w", err)

@@ -1116,6 +1116,67 @@ languages (Handlebars, Jinja, Go templates) use `{{ }}` themselves. DocLang is
 meant to turn it on for every output; to show a variable's value next to a
 command there, write it outside the code.
 
+**How a value that is not text is written.** A value under `variables:` is
+written the same way in every output (HTML, PDF, DOCX, the `*HTML` fields of
+the AST) and in the id derived from a section title, with or without
+`--filter`, whose JSON round trip used to change it:
+
+- A number is written as JSON writes it, which is JavaScript's `String(n)`: an
+  integer with all its digits (`1000000`), a decimal in the shortest form that
+  reads back as the same value, without an exponent from 1e-6 up to 1e21
+  (`0.00001`, `2.5`) and with one outside that range (`1.5e-7`, `1e+21`). A
+  decimal with no fractional part is written as an integer (`1000000.0` is
+  `1000000`), and `-0.0` is `0`, also in the AST's `frontMatter.variables`.
+  `.nan`, `.inf` and `-.inf`, which JSON cannot carry (a build with `--filter`
+  fails on them), are written `NaN`, `+Inf` and `-Inf`.
+- "All its digits" holds for an integer within the range of a 64-bit integer
+  (signed, or unsigned for a positive one). YAML reads a larger one as a decimal,
+  so `99999999999999999999` is written `100000000000000000000`. An integer
+  beyond ±2^53 keeps all its digits through `--filter` only if the filter does
+  not lose them: a filter that reads the AST's JSON into a double-precision
+  number (JavaScript's `JSON.parse`, Node) rounds it, and so does any consumer
+  of the JSON that does the same. The core's own JSON reader
+  (`FrontMatterNode`'s `UnmarshalJSON`, used by `json.Unmarshal` and by a Go
+  filter linked to the core) keeps them.
+- A boolean is `true` or `false`.
+- An unquoted YAML date is text from the moment the front matter is parsed, in
+  any list or map and behind an alias, as a value or as a map key. A date alone
+  is written as the author wrote it (`2026-01-01`, `2026-1-1`). A date with a
+  time is written in RFC 3339 with its fraction only when it has one, the form
+  Go calls `RFC3339Nano`, so it is normalized: `T` between date and time (a
+  space becomes `T`), two-digit hours, minutes and seconds
+  (`T1:2:3Z` becomes `T01:02:03Z`), the fraction without trailing zeros
+  (`.500Z` becomes `.5Z`, `.000Z` is dropped), a zero offset as `Z`
+  (`+00:00` becomes `Z`) and a time without a zone as UTC
+  (`2026-01-01 10:30:00` becomes `2026-01-01T10:30:00Z`). The AST's
+  `frontMatter.variables` carries that string. A quoted date is a string and is
+  written as is, except one tagged `!!timestamp` (`!!timestamp "2026-01-01
+  10:00:00"`), which is a date and follows these rules. The text no longer
+  depends on the time zone of the process: before, with `TZ=America/Mexico_City`,
+  `2026-01-01T10:30:00-06:00` was written `2026-01-01 10:30:00 -0600 CST`.
+- A list is written `[a b c]` and a map `map[a:1 b:2]` with its keys sorted, each
+  value written by these rules. A null value is written `<nil>`.
+
+Changed by issue #560, in DocLang and SlideLang. Without `--filter`, an
+unquoted date was written `2026-01-01 00:00:00 +0000 UTC`, a decimal below 1e-4
+or a float with seven or more integer digits with an exponent (`1e-05`,
+`1e+06`), and `-0.0` as `-0`. With `--filter`, an integer with seven or more
+digits was also written with an exponent (`1e+06`), and a date in RFC 3339
+(`2026-01-01T00:00:00Z`). The text of a section title that uses such a variable
+changes accordingly, and so does its id: a link written against the old id
+(`#n-1000000-1e-05-2026-01-01-000000-0000-utc`) no longer reaches it. The id of
+a heading of level 2 to 6 comes from its text before substitution and does not
+change. A map with a date as a key, which made a build with `--filter` fail
+(the key could not be serialized), now builds with and without it. `fmt` now
+writes an unquoted date of `variables:` quoted (`d: "2026-01-01"`, before
+`d: 2026-01-01T00:00:00Z`) and `-0.0` as `0`, and both read back the same.
+
+A source that went through `fmt` of core v2.62.0 or earlier carries the rewrite
+that version made: `d: 2026-01-01` became `d: 2026-01-01T00:00:00Z`. Both wrote
+`2026-01-01 00:00:00 +0000 UTC` before; now the original writes `2026-01-01`
+and the rewritten one `2026-01-01T00:00:00Z`, so their text and section ids
+differ. To get the date alone back, write it again as `2026-01-01`.
+
 **Supported Filters:**
 - `currency:code` - Format as currency
 - `date:format` - Date formatting

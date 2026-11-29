@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -24,23 +25,106 @@ type FrontMatterParser struct {
 }
 
 type rawFrontMatter struct {
-	ASTCapabilities yaml.Node              `yaml:"ast_capabilities"`
-	Mode            string                 `yaml:"mode"`
-	Title           string                 `yaml:"title"`
-	Author          string                 `yaml:"author"`
-	Date            string                 `yaml:"date"`
-	Theme           string                 `yaml:"theme"`
-	ThemeMode       string                 `yaml:"theme_mode"`
-	Lang            string                 `yaml:"lang"`
-	Numbering       *rawNumbering          `yaml:"numbering"`
-	TOC             *rawTOC                `yaml:"toc"`
-	Page            *rawPage               `yaml:"page"`
-	Watermark       *rawWatermark          `yaml:"watermark"`
-	Variables       map[string]interface{} `yaml:"variables"`
+	ASTCapabilities yaml.Node     `yaml:"ast_capabilities"`
+	Mode            string        `yaml:"mode"`
+	Title           string        `yaml:"title"`
+	Author          string        `yaml:"author"`
+	Date            string        `yaml:"date"`
+	Theme           string        `yaml:"theme"`
+	ThemeMode       string        `yaml:"theme_mode"`
+	Lang            string        `yaml:"lang"`
+	Numbering       *rawNumbering `yaml:"numbering"`
+	TOC             *rawTOC       `yaml:"toc"`
+	Page            *rawPage      `yaml:"page"`
+	Watermark       *rawWatermark `yaml:"watermark"`
+	Variables       rawVariables  `yaml:"variables"`
 	// Configuración de headers y footers
 	Header         *rawHeaderConfig            `yaml:"header"`
 	Footer         *rawFooterConfig            `yaml:"footer"`
 	LayoutDefaults map[string]*rawLayoutConfig `yaml:"layout_defaults"`
+}
+
+// rawVariables es `variables:` con cada fecha sin comillas guardada como texto
+// (issue #560). yaml.v3 la decodifica como time.Time: "%v" la escribía
+// "2026-01-01 00:00:00 +0000 UTC" en el HTML y en el id de su sección, y la
+// ida y vuelta por JSON de --filter la volvía la cadena RFC3339
+// "2026-01-01T00:00:00Z", así que el mismo documento decía otra cosa con
+// filtro. Como texto, la fecha se escribe igual en todas partes y llega igual
+// al JSON del AST. Ver datesAsText.
+type rawVariables map[string]interface{}
+
+func (v *rawVariables) UnmarshalYAML(value *yaml.Node) error {
+	var m map[string]interface{}
+	if err := datesAsText(value, map[*yaml.Node]*yaml.Node{}).Decode(&m); err != nil {
+		return err
+	}
+	for k, x := range m {
+		m[k] = positiveZero(x)
+	}
+	*v = m
+	return nil
+}
+
+// positiveZero es v con cada -0.0 vuelto 0. Se escribe 0 (ver variableText en
+// ast), y así el JSON del AST también dice 0 con filtro y sin filtro: un -0
+// vuelve del JSON como el entero 0. Sin esto, `fmt` escribía `-0` y en la
+// segunda pasada `0`.
+func positiveZero(v interface{}) interface{} {
+	switch x := v.(type) {
+	case float64:
+		if x == 0 {
+			return float64(0)
+		}
+	case []interface{}:
+		for i, e := range x {
+			x[i] = positiveZero(e)
+		}
+	case map[string]interface{}:
+		for k, e := range x {
+			x[k] = positiveZero(e)
+		}
+	case map[interface{}]interface{}:
+		for k, e := range x {
+			x[k] = positiveZero(e)
+		}
+	}
+	return v
+}
+
+// datesAsText es una copia de n con cada escalar !!timestamp (una fecha sin
+// comillas, en cualquier nivel de una lista o un mapa, también detrás de un
+// alias) vuelto !!str: la fecha sola como la escribió el autor (2026-01-01) y
+// una fecha con hora en RFC3339 (2026-01-01T10:30:00-05:00; sin zona es UTC,
+// 2026-01-01T10:30:00Z). Un escalar que yaml.v3 no lee como time.Time se queda
+// como está, y el decode falla igual que antes. seen lleva cada nodo ya
+// copiado, para que un alias apunte a la copia de su ancla.
+func datesAsText(n *yaml.Node, seen map[*yaml.Node]*yaml.Node) *yaml.Node {
+	if c, ok := seen[n]; ok {
+		return c
+	}
+	c := *n
+	seen[n] = &c
+	if n.Kind == yaml.ScalarNode && n.ShortTag() == "!!timestamp" {
+		var t time.Time
+		if err := n.Decode(&t); err == nil {
+			c.Tag = "!!str"
+			if !strings.ContainsAny(n.Value, "Tt \t") {
+				c.Value = n.Value
+			} else {
+				c.Value = t.Format(time.RFC3339Nano)
+			}
+		}
+	}
+	if n.Alias != nil {
+		c.Alias = datesAsText(n.Alias, seen)
+	}
+	if len(n.Content) > 0 {
+		c.Content = make([]*yaml.Node, len(n.Content))
+		for i, child := range n.Content {
+			c.Content[i] = datesAsText(child, seen)
+		}
+	}
+	return &c
 }
 
 // rawNumbering accepts either shape a document's `numbering:` key has ever
