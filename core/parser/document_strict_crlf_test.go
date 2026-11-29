@@ -227,32 +227,44 @@ func TestNewDocumentStrictParser_CRLF(t *testing.T) {
 
 // Con CRLF los errores de un documento roto salen en la misma línea y
 // columna, y con el mismo texto, que con LF. Un SECTION sangrado sigue
-// siendo un error, y un SECTION con espacios al final da el mismo error que
-// su versión LF (el arreglo solo toma el "\r" del final de línea).
+// siendo un error, y un SECTION seguido de espacios o de un tab también, con
+// LF y con CRLF: el arreglo solo quita el "\r" del final de línea.
 func TestStrictDocument_CRLFDiagnosticsMatchLF(t *testing.T) {
-	const broken = `---
-mode: strict
----
-
-SECTION "A"
-  level: 7
-  numbered: true
-
-  TEXXT
-    perdido
-
-  SECTION "Sangrado"
-
-SECTION "Espacios"
-  level: dos
-
-SECTION "Fin"
-  id: fin
-`
+	broken := "---\n" +
+		"mode: strict\n" +
+		"---\n" +
+		"\n" +
+		"SECTION \"A\"\n" + // 5
+		"  level: 7\n" +
+		"  numbered: true\n" +
+		"\n" +
+		"  TEXXT\n" +
+		"    perdido\n" +
+		"\n" +
+		"  SECTION \"Sangrado\"\n" + // 12
+		"\n" +
+		"SECTION \"Espacios\"  \n" + // 14: dos espacios al final
+		"  level: dos\n" +
+		"\n" +
+		"SECTION \"Tab\"\t\n" + // 17: un tab al final
+		"\n" +
+		"SECTION \"Fin\"\n" +
+		"  id: fin\n"
 	_, lfDiags := parser.New(util.NewNoop()).ParseDocument(broken, "d.doclang")
 	_, crlfDiags := parser.New(util.NewNoop()).ParseDocument(toCRLF(broken), "d.doclang")
 	if len(errorMessagesOf(lfDiags)) < 5 {
 		t.Fatalf("la fuente debe dar varios errores con LF, got %v", diagKeys(lfDiags))
+	}
+	for _, line := range []int{12, 14, 17} {
+		found := false
+		for _, d := range lfDiags {
+			if d.IsError() && d.Position.Line == line && strings.Contains(d.Message, "must start at column 1") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("con LF, la línea %d debe dar \"must start at column 1\", got %v", line, diagKeys(lfDiags))
+		}
 	}
 	if !reflect.DeepEqual(diagKeys(crlfDiags), diagKeys(lfDiags)) {
 		t.Errorf("con CRLF los diagnósticos difieren de LF:\n crlf %v\n   lf %v", diagKeys(crlfDiags), diagKeys(lfDiags))
@@ -330,4 +342,118 @@ func diagKeys(diags []diagnostics.Diagnostic) []diagKey {
 		out = append(out, diagKey{string(d.Severity), d.Message, d.Position.Line, d.Position.Column, d.RuleID})
 	}
 	return out
+}
+
+// Una línea en blanco dentro de lo que se lee tal cual queda igual que en LF:
+// sin el "\r" en el AST, y fmt la escribe vacía, sin sangría ni "\r". Antes
+// quedaba como "\r" en un :::code-group, un <<column>> sin typed y un
+// <<math>> con math-source-v1, y fmt la escribía como "  \r".
+func TestStrictDocument_CRLFBlankLinesInVerbatimBlocks(t *testing.T) {
+	const doc = `---
+mode: strict
+ast_capabilities: [math-source-v1]
+---
+
+SECTION "A"
+
+  CODE go
+    a
+
+    b
+
+  :::code-group
+  ` + "```go" + `
+  a
+
+  b
+  ` + "```" + `
+  :::
+
+  <<mermaid>>
+  graph TD
+
+    A --> B
+  <<end>>
+
+  <<math>>
+    x^2
+
+    + y
+  <<end>>
+
+  <<grid>>
+  <<column typed>>
+    CODE go
+      c
+
+      d
+  <<column>>
+  Prosa uno.
+
+  Prosa dos.
+  <<end>>
+`
+	// La misma fuente con las líneas en blanco sangradas.
+	indented := strings.NewReplacer("    a\n\n", "    a\n    \n", "  a\n\n  b", "  a\n  \n  b", "  Prosa uno.\n\n", "  Prosa uno.\n  \n").Replace(doc)
+	for name, lf := range map[string]string{"en blanco": doc, "en blanco con sangría": indented} {
+		t.Run(name, func(t *testing.T) {
+			want, wantDiags := parseDocumentJSON(t, lf)
+			if msgs := errorMessagesOf(wantDiags); len(msgs) > 0 {
+				t.Fatalf("la versión LF debe compilar: %v", msgs)
+			}
+			got, diags := parseDocumentJSON(t, toCRLF(lf))
+			if !reflect.DeepEqual(diagKeys(diags), diagKeys(wantDiags)) {
+				t.Fatalf("diagnósticos distintos a los de LF: %v", diagKeys(diags))
+			}
+			blankWithCR(t, got, "")
+			var seen []string
+			if got = stripCR(got, "", &seen).(map[string]any); !reflect.DeepEqual(got, want) {
+				t.Errorf("sin los \\r, el AST con CRLF difiere del de LF")
+			}
+			if len(seen) == 0 {
+				t.Errorf("las líneas con texto de lo que se lee tal cual deben conservar su \\r")
+			}
+
+			format := func(src string) string {
+				t.Helper()
+				d, _ := parser.New(util.NewNoop()).ParseDocument(src, "d.doclang")
+				out, err := formatter.FormatDocumentStrict(d)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return out
+			}
+			lfOut, crlfOut := format(lf), format(toCRLF(lf))
+			if strings.ReplaceAll(crlfOut, "\r", "") != lfOut {
+				t.Errorf("sin los \\r, fmt con CRLF difiere de fmt con LF:\n got %q\nwant %q", crlfOut, lfOut)
+			}
+			for i, line := range strings.Split(crlfOut, "\n") {
+				if strings.TrimSpace(line) == "" && line != "" {
+					t.Errorf("fmt línea %d: una línea en blanco sale como %q, con LF sale vacía", i+1, line)
+				}
+			}
+		})
+	}
+}
+
+// blankWithCR falla si una cadena del AST tiene una línea en blanco con "\r".
+func blankWithCR(t *testing.T, v any, path string) {
+	t.Helper()
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			blankWithCR(t, e, path+"."+k)
+		}
+	case []any:
+		for i, e := range x {
+			blankWithCR(t, e, path+"["+strconv.Itoa(i)+"]")
+		}
+	case string:
+		for _, line := range strings.Split(x, "\n") {
+			if strings.TrimSpace(line) == "" && strings.Contains(line, "\r") {
+				t.Errorf("%s: una línea en blanco conserva el \\r: %q", path, x)
+				return
+			}
+		}
+	}
 }

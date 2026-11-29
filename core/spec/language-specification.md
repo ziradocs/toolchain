@@ -712,13 +712,19 @@ the mode exists to provide: what you read is what gets parsed.
 CRLF or a mix of both, also in a file it `@include`s. The `\r` before a line's `\n` is not
 indentation: a `SECTION` at column 1 followed by CRLF is at column 1, and diagnostics carry
 the same line and column as in the LF file. Trailing spaces are not part of the line ending,
-so a `SECTION "A"` line ending in spaces is the same error with LF and with CRLF. What is
-read verbatim keeps the `\r` of each of its lines in the AST, as a strict presentation's
-`CODE` does: the content of a `CODE` block, of each block of a `:::code-group`, of a
-`<<mermaid>>` diagram and of a `<<math>>` block, and the text of an untyped `<<column>>`. A
-`<<plantuml>>` diagram drops it. `doclang fmt` (with or without `--strict`) writes LF, like
-`slidelang fmt`, except on those verbatim lines, which keep the `\r` they had. A lone `\r` with no `\n` after it is not a line ending: a file that uses only `\r`
-is a single line, so its front matter is not recognized and it is not read as strict.
+so a `SECTION "A"` line ending in spaces is the same error with LF and with CRLF.
+
+What is read verbatim keeps, in the AST, the `\r` of each of its lines that has text, as a
+strict presentation's `CODE` does: the content of a `CODE` block, of each block of a
+`:::code-group` and of a `<<mermaid>>` diagram, the text of an untyped `<<column>>`, and,
+with `ast_capabilities: [math-source-v1]`, the content of a `<<math>>` block. Without that
+capability a `<<math>>` block drops the `\r`, and so does a `<<plantuml>>` diagram. A blank
+line, with or without indentation, is the same as in the LF file: it keeps no `\r`.
+`doclang fmt` (with or without `--strict`) writes LF, like `slidelang fmt`, except on those
+verbatim lines with text, which keep the `\r` they had.
+
+A lone `\r` with no `\n` after it is not a line ending: a file that uses only `\r` is a
+single line, so its front matter is not recognized and it is not read as strict.
 
 ### Flex Mode Grammar
 
