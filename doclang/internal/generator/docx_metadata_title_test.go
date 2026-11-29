@@ -14,10 +14,9 @@ import (
 )
 
 // TestDOCXGenerator_PlainMarkdownTitle usa el AST que de verdad arma el
-// parser para un Markdown sin front matter: el primer `#` llega como
-// Heading de un bloque "title", no como Title. docxMetadataTitle solo leía
-// Title, así que el dc:title quedaba vacío (el <title> del HTML y el del PDF
-// ya salían bien, por DocumentTitle).
+// parser: el primer `#` llega como Heading de un bloque "title", no como
+// Title. El dc:title sigue la regla de DocumentTitle, la misma del <title>
+// del HTML y el /Title del PDF (issue #553).
 func TestDOCXGenerator_PlainMarkdownTitle(t *testing.T) {
 	for _, tc := range []struct {
 		name, src, fallback, want string
@@ -27,11 +26,19 @@ func TestDOCXGenerator_PlainMarkdownTitle(t *testing.T) {
 		{"texto antes del H1", "Intro.\n\n# Título\n\nTexto.\n", "", "Título"},
 		{"sin H1: el respaldo del caller", "## Solo dos\n\nTexto.\n", "notas", "notas"},
 		{"front matter gana", "---\ntitle: Del FM\n---\n\n# Otro\n\nTexto.\n", "notas", "Del FM"},
+		// Con front matter sin title: el respaldo del caller (el nombre del
+		// archivo en el pipeline), como sin front matter. Antes quedaba vacío.
+		{"front matter sin title ni H1: el respaldo", "---\nauthor: Equipo\n---\n\nTexto.\n\n## Sub\n\nMás.\n", "notas", "notas"},
+		{"front matter sin title: el H1", "---\nauthor: Equipo\n---\n\n# Setup\n\nTexto.\n", "notas", "Setup"},
+		// Strict: dos `SECTION ""` y después `SECTION "X"`. X es una sección
+		// numerada, no el título del documento, que no tiene `#` con texto.
+		// Antes el dc:title decía X; el <title> del HTML, "Document".
+		{"strict: una sección no es el título", "---\nmode: strict\n---\n\nSECTION \"\"\n\n  TEXT\n    a\n\nSECTION \"\"\n\n  TEXT\n    b\n\nSECTION \"X\"\n\n  TEXT\n    c\n", "notas", "notas"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			doc, _ := parser.New(newTestLogger()).ParseDocument(tc.src, "x.md")
-			if got := docxMetadataTitle(doc, tc.fallback); got != tc.want {
-				t.Fatalf("docxMetadataTitle = %q, want %q", got, tc.want)
+			if got := outputTitle(doc, tc.fallback); got != tc.want {
+				t.Fatalf("outputTitle = %q, want %q", got, tc.want)
 			}
 			output := filepath.Join(t.TempDir(), "out.docx")
 			if err := New(newTestLogger()).Generate(doc, output, GeneratorOptions{Format: "docx", Title: tc.fallback}); err != nil {

@@ -567,7 +567,7 @@ func Generate(log util.Logger, p *Prepared, inputFile string, opts GenerateOptio
 		TOC:               tocEnabled,
 		TOCDepth:          tocDepth,
 		Numbering:         numberingEnabled,
-		Title:             generator.DocumentTitle(doc, inputFile), // respaldo para Markdown sin frontmatter
+		Title:             generator.DocumentTitle(doc, inputFile), // title:, primer `#` o nombre del archivo (issue #553)
 		PageBreaks:        opts.PageBreaks,
 		Page:              pageConfig,         // page: front matter (size/margins), PDF only — see resolvePDFOptions
 		HeaderFooter:      headerFooterConfig, // header:/footer:/layout_defaults: front matter (issue #117)

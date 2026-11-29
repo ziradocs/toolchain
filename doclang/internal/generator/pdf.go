@@ -54,14 +54,9 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 	// 1. Generar HTML primero (con estilos optimizados para impresión)
 	p.logger.Info("PDF", "Generating HTML for PDF...")
 
-	title := ""
-	if doc.FrontMatter != nil && doc.FrontMatter.Title != "" {
-		title = doc.FrontMatter.Title
-	} else if opts.Title != "" {
-		// Documento sin frontmatter: el respaldo que resolvió el caller
-		// (DocumentTitle — primer `#` o nombre del archivo).
-		title = opts.Title
-	}
+	// El /Title (el <title> del HTML que imprime Chromium) y el encabezado
+	// corrido por defecto (ver DocumentTitle).
+	title := outputTitle(doc, opts.Title)
 
 	// variables alimenta la sustitución {{var}} de las zonas de texto del
 	// header/footer de Chromium (buildPDFHeaderTemplate/buildPDFFooterTemplate) —

@@ -143,9 +143,14 @@ func TestResolveDOCXThemeName(t *testing.T) {
 // primer `#`, y luego el bloque del H1. El texto inicial sale primero y sin
 // encabezado, el H1 sale una sola vez, y las propiedades del .docx toman
 // ese H1 como título.
+//
+// El bloque del H1 es el que arma el parser: BlockType "title" con el texto
+// en Heading (ver DocumentTitle), no un "content" con Title.
 func TestDOCXGenerator_NoFrontMatter_LeadingSectionAndTitleOnce(t *testing.T) {
-	doc := astSingleSection("", "Proyecto")
+	doc := astSingleSection("", "")
 	doc.FrontMatter = nil
+	doc.ContentBlocks[0].BlockType = "title"
+	doc.ContentBlocks[0].Heading = "Proyecto"
 	lead := ast.NewContentBlock(diagnostics.NewPosition(1, 1), "content")
 	lead.Elements = append(lead.Elements, ast.NewTextElement(diagnostics.NewPosition(1, 1), "Texto antes del título"))
 	doc.ContentBlocks = append([]ast.ContentBlock{*lead}, doc.ContentBlocks...)

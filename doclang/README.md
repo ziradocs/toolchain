@@ -33,8 +33,8 @@ Same element vocabulary, different document model — worth knowing before you w
   `strict` is the declarative dialect: `SECTION "Title"` blocks with indented elements,
   never rewritten by the normalizer. `doclang fmt --strict` transpiles flex to strict.
 - **Frontmatter is optional.** A plain Markdown file with no `---` block builds as is:
-  `FRONT003` and the slide layout rules don't run on documents. The output title comes
-  from the first `#` heading, or from the file name when there is none. Without
+  `FRONT003` and the slide layout rules don't run on documents. The output title follows
+  the rule in [Document title](#document-title). Without
   frontmatter, TOC and numbering stay off unless you pass `--toc`/`--numbering`.
 - **Nothing before the first `#` is dropped.** Text before the first `#` (or the whole file,
   if it only uses `##`/`###`) becomes a leading section with no heading, and `##`/`###`
@@ -210,6 +210,35 @@ Known limits, all in Pandoc too:
   differently, like `#accion` to `# Acción` (Pandoc: `acción`), does not resolve there, as
   before, and the Markdown does not declare it.
 - A heading written as raw text in a `::: grid` column is not counted.
+
+### Document title
+
+The title of a build is, in this order:
+
+1. `--title`, or the frontmatter `title:` when it is not empty or only spaces (`title: ""`,
+   `title: "   "` and no `title:` are the same), as written: `{{variables}}` in a `title:`
+   are not substituted in any of the surfaces below, as before;
+2. the text of the first top-level `#` heading, with the frontmatter `{{variables}}`
+   substituted as the body shows that heading. It can come after other text or from an
+   `@include`d file, but a `#` inside a `:::` block or a code block is not a section and does
+   not count. In strict it is the first level-1 `SECTION`, or the second one when the first is
+   `SECTION ""` followed by another level-1 `SECTION`, and only when its title is not empty:
+   `SECTION ""`, `SECTION "Y"` is titled Y, and `SECTION ""`, `SECTION ""`, `SECTION "X"` has no
+   title from its sections (X is a numbered section) and falls to the file name;
+3. the input file name without its extension;
+4. nothing, for an in-memory source (the MCP `preview` tool), whose `<title>` is then
+   `Document`.
+
+The rule is the same with or without frontmatter, and the same in every format: it goes to the
+`<title>` and the page-view header and footer in HTML, the document title (`/Title`) and the
+default running header in PDF, and the title property (`dc:title`) in DOCX. Only a declared title
+(`--title` or `title:`) is painted in the body: the DOCX title paragraph, `{{title}}` and the
+Markdown output's `title:` and `# title`. A `title:` of only spaces paints none of them,
+although `{{title}}` still reads it as written. A title taken from the first `#` is already in the
+body as that heading, and the file name only reaches the surfaces listed above (in HTML and PDF
+with the `page-view` theme, that includes the header of every page, and in HTML its footer).
+Neither changes a heading id. To title a temporary copy of a file (`/tmp/document.doclang`)
+after the real document, pass `--title`.
 
 ### Themes
 

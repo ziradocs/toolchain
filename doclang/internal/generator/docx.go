@@ -256,8 +256,9 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	doc := docx.NewDocument()
 	g.contentWidthIn, g.contentHeightIn = docxContentBoxInches(doc)
 
-	// Configurar metadata
-	if metaTitle := docxMetadataTitle(astDoc, opts.Title); metaTitle != "" || astDoc.FrontMatter != nil {
+	// Configurar metadata. El dc:title sigue la misma regla que el <title>
+	// del HTML y el /Title del PDF (ver DocumentTitle).
+	if metaTitle := outputTitle(astDoc, opts.Title); metaTitle != "" || astDoc.FrontMatter != nil {
 		meta := &domain.Metadata{Title: metaTitle}
 		if astDoc.FrontMatter != nil && astDoc.FrontMatter.Author != "" {
 			meta.Creator = astDoc.FrontMatter.Author
@@ -391,35 +392,6 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	return nil
 }
 
-// docxMetadataTitle es el título de las propiedades del .docx (dc:title): el
-// `title:` del front matter y, sin él, el texto del primer `#`. Sin front
-// matter, el orden es el de DocumentTitle (que también usan el <title> del
-// HTML y el del PDF) y después fallback (opts.Title: el que resolvió el
-// caller, p. ej. el nombre del archivo).
-//
-// El primer `#` de un Markdown simple no llega como block.Title sino como
-// block.Heading de un bloque "title" (ver DocumentTitle). Antes solo se leía
-// block.Title, así que un .md sin front matter salía sin título, y uno con
-// dos `#` tomaba el segundo.
-func docxMetadataTitle(astDoc *ast.AST, fallback string) string {
-	if astDoc.FrontMatter != nil && astDoc.FrontMatter.Title != "" {
-		return astDoc.FrontMatter.Title
-	}
-	for i := range astDoc.ContentBlocks {
-		block := &astDoc.ContentBlocks[i]
-		if block.BlockType == "title" && block.Heading != "" {
-			return block.Heading
-		}
-		if block.Title != "" {
-			return block.Title
-		}
-	}
-	if astDoc.FrontMatter == nil {
-		return fallback
-	}
-	return ""
-}
-
 // docxTOCTitles: título de la tabla de contenidos por idioma (subetiqueta
 // primaria de `lang:`). Sin idioma, o con uno que no está acá, sale el de
 // siempre, que es también el que pinta el HTML ("Tabla de Contenidos" en
@@ -479,7 +451,7 @@ type docxTitlePlan struct {
 // {{author}}` con title: "Informe {{author}}" también se eleva.
 func planDOCXTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string, variables map[string]interface{}) docxTitlePlan {
 	plan := docxTitlePlan{hoistedBlock: -1}
-	if astDoc.FrontMatter == nil || astDoc.FrontMatter.Title == "" {
+	if !declaredTitle(astDoc.FrontMatter) {
 		return plan
 	}
 	flat := flatVariables(variables)
@@ -553,7 +525,9 @@ func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatt
 		}
 	case plan.omitTitle:
 		// El mismo texto sale más abajo como Heading1 de su sección.
-	case fm.Title != "":
+	case declaredTitle(fm):
+		// Un title: de puros espacios no se pinta: sería un párrafo en
+		// blanco (ver declaredTitle).
 		p, err := doc.AddParagraph()
 		if err != nil {
 			return err
@@ -634,7 +608,7 @@ func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatt
 	}
 
 	// Espacio después del frontmatter
-	if fm.Title != "" || fm.Author != "" || fm.Date != "" {
+	if declaredTitle(fm) || fm.Author != "" || fm.Date != "" {
 		p, err := doc.AddParagraph()
 		if err != nil {
 			return err
