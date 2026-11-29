@@ -181,20 +181,24 @@ func TestSpecialBlockLinesMatchesIsInSpecialBlock(t *testing.T) {
 	}
 }
 
-// La regla es lineal: 40 000 líneas sin frontmatter, con cercas y prosa, se
-// normalizan en un tiempo del orden de un parse. Antes cada línea recorría el
-// documento desde el principio.
+// La regla es lineal: 40 000 líneas sin frontmatter, con cercas y prosa o con
+// fórmulas sin cierre, se normalizan en un tiempo del orden de un parse. Antes
+// cada línea recorría el documento desde el principio.
 func TestTablesRuleIsLinear(t *testing.T) {
-	var b strings.Builder
-	for b.Len() < 40000*12 {
-		b.WriteString("Un párrafo.\n\n```js\nx\n```\n\n")
-	}
-	start := time.Now()
-	if _, err := NewTablesRule().Apply(b.String()); err != nil {
-		t.Fatal(err)
-	}
-	if d := time.Since(start); d > 2*time.Second {
-		t.Errorf("TablesRule.Apply took %v on %d bytes", d, b.Len())
+	// Las cercas, y fórmulas ~~~math sin cierre: cada una buscaba su cierre
+	// hasta el final del documento.
+	for _, chunk := range []string{"Un párrafo.\n\n```js\nx\n```\n\n", "~~~math\nx\n\n"} {
+		var b strings.Builder
+		for b.Len() < 40000*12 {
+			b.WriteString(chunk)
+		}
+		start := time.Now()
+		if _, err := NewTablesRule().Apply(b.String()); err != nil {
+			t.Fatal(err)
+		}
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("TablesRule.Apply took %v on %d bytes of %q", d, b.Len(), chunk)
+		}
 	}
 }
 
@@ -266,12 +270,10 @@ func TestTablesRule_Apply_KeepsLinesThatMakeNoTable(t *testing.T) {
 
 // La primera línea de una racha sí abre una tabla: tres filas de dos celdas
 // sin separador ni pipe de cierre se completan como antes. Una línea con un
-// solo pipe arriba no es de ninguna tabla, así que no cambia eso. Y un
-// bloque $$ tampoco es una tabla: la regla convierte ahí como en v2.61.0.
-// Que convierta dentro de una fórmula es un defecto aparte,
-// ziradocs/toolchain#557: quien lo arregle tiene que cambiar esa aserción.
-// Una línea separadora antes del encabezado, que el parser salta, tampoco
-// hace del encabezado una fila: la regla convierte en él como en v2.61.0.
+// solo pipe arriba no es de ninguna tabla, así que no cambia eso. Una línea
+// separadora antes del encabezado, que el parser salta, tampoco hace del
+// encabezado una fila: la regla convierte en él como en v2.61.0. Un bloque $$
+// no es una tabla ni una racha: ver TestTablesRule_Apply_LeavesFormulasAsWritten.
 func TestTablesRule_Apply_StillBuildsTablesAtTheStartOfARun(t *testing.T) {
 	rule := NewTablesRule()
 	for _, tc := range []struct{ input, want string }{
@@ -279,7 +281,6 @@ func TestTablesRule_Apply_StillBuildsTablesAtTheStartOfARun(t *testing.T) {
 		{"# S\n\n| ver-nota\n| a | b\n| c | d\n| e | f\n", "# S\n\n| ver-nota\n| a | b |\n|---|---|\n| c | d |\n| e | f |\n\n"},
 		{"# S\n\n|---|---|\n| A | B\n| a | b | c\n| d | e | f\n", "# S\n\n|---|---|\n| A | B |   |\n|---|---|---|\n| a | b | c |\n| d | e | f |\n\n"},
 		{"# S\n\n|-----|\n| A | B\n| a | b | c\n| d | e | f\n", "# S\n\n|-----|\n| A | B |   |\n|---|---|---|\n| a | b | c |\n| d | e | f |\n\n"},
-		{"# S\n\n$$\n|x-y| \\le 1\n|a| = 1\n|b| = 2\n|c| = 3\n$$\n", "# S\n\n$$\n|x-y| \\le 1\n| a | = 1 |\n|---|---|\n| b | = 2 |\n| c | = 3 |\n\n$$\n"},
 	} {
 		got, err := rule.Apply(tc.input)
 		if err != nil {

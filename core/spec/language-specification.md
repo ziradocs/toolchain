@@ -477,6 +477,47 @@ in three shapes:
   | h | i
   ```
 
+Up to v2.62.0 the same rule, where the normalizer runs in full, also
+rewrote the lines of a block formula: three or more lines that start with `|`
+and have two pipes (`|a| = 1`), or that are `key: value` or tab-separated,
+became a Markdown table with a header and a separator inside the formula. It
+happened in a `$$ … $$` block, a `~~~math` fence and a `<<math>>` block with
+a blank line in it. With legacy math, `fmt` then failed with `legacy math
+cannot preserve whitespace`, and when the rewritten line was the one that
+closes the `$$` block, the formula ran on to the next `---` or the end of the
+file. The normalizer now leaves a formula as written wherever the parser
+reads one, that is, where the formula starts an element:
+
+```
+# Notas
+
+$$
+|a| = 1
+|b| = 2
+|c| = 3
+$$
+```
+
+A `$$` or `~~~math` line right below a paragraph line is text of that
+paragraph, and a `$$` in the body of a `:::` block is not a formula (only a
+`::: column typed` reads formulas there); in both places the lines below it
+are converted as before. Where the formula is the first candidate, the run
+still ends there, so a list further down stays as written. Rows of a table
+run that go on, with no blank line, into a one-line formula (`$$ |a| = 1 $$`)
+now end before it, and with fewer than three rows above it there is no table.
+With `math-source-v1` the parser looks for the closing `$$` without trimming
+the line, so a closing line with spaces after its `$$` closes the block for
+the normalizer but not for the parser.
+
+**This is a behavior change.** A formula with these lines now reaches the
+AST, every output and `fmt` as written. Where the rewrite hid a problem,
+turning the formula into a table or letting it run on past its closing line,
+the source now reads as written, and one that built or formatted can fail:
+an empty slide that the formula used to swallow, a later `$$` line that now
+opens a formula with no close (`literal math requires a closing delimiter`
+with `math-source-v1`), or, in `fmt`, a legacy formula with a blank line in
+it or a grid in a document, which `fmt` already could not write.
+
 **This is a behavior change.** Flex and a `:::` block used to skip every line
 with `---`, `:--`, `--:` or `:-:` in it as a separator, so the cells of
 `| 2019 | --- |` did not reach the AST (with a `TABLE008` warning). Strict read
