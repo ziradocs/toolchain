@@ -617,8 +617,24 @@ for `<<mermaid>>` blocks. A `<!-- ... -->` line right below a list
 item ends the list, as in the parser, so a `$$` glued to it is text. And where
 the normalizer cannot tell whether the parser reads a formula (right below a
 tag, or below a `# `, `---` or `***` that follows a paragraph line), it still
-leaves the lines unmarked, but it no longer takes the closing line of that
-possible formula for the opening of another.
+leaves the lines unmarked, and the rules rewrite them as before. For the
+marking, that possible formula runs to its close in the text the rule leaves,
+so the closing line is not taken for the opening of another. A rewrite there
+can end it earlier: a `***` that becomes `---` ends it, and in the output the
+`$$` that closed it in the source opens another formula. `SeparatorsRule`
+also leaves unmarked a formula of its output that opens on a line of a
+possible formula of the source, like that one, and converts in it as before:
+the first separator it converts ends it. A moved `~~~math`, which a `---`
+does not end, is marked. Any other formula of the text a rule leaves is
+marked, also one that a rewrite above moves (a `## B` that becomes `**B**`,
+so that a later `$$` opens one, or a `***` that becomes `---` and ends a
+`:::note`), and the rule leaves it as written.
+
+The front matter can move too: a `***` on the first line becomes `---` and
+opens a front matter the source does not have, and a `***` inside one closes
+it earlier. When the front matter of a rule's output (or its
+`math-source-v1`) is not that of the source, the rule rewrites the source
+again with the marks read after the front matter of its output.
 
 **This is a behavior change.** A formula with these lines now reaches the
 AST, every output and `fmt` as written. Where a `***` used to end a formula

@@ -104,3 +104,17 @@ func TestHeadersRule_Apply_ChainOfHeadingsGluedToFormulas(t *testing.T) {
 		}
 	}
 }
+
+// Revisión de #579. Si "## B" pasa a "**B**", el "$$" de abajo queda en un
+// párrafo, "- a" lo corta y "$$ y" abre una fórmula que en la entrada no
+// abre ahí. A diferencia de SeparatorsRule (ver
+// base.RewriteSeparatorsOutsideFormulas), esa fórmula se marca: "**D**" quedaría
+// dentro de una fórmula de la salida.
+func TestHeadersRule_Apply_FormulaMovedByAConversionAbove(t *testing.T) {
+	runFormulaCases(t, NewHeadersRule(), map[string]formulaCase{
+		"moved formula": {
+			"## A\n\ntexto\n## B\n$$\n- a\n$$ y\n## D\nz $$\n",
+			"## A\n\ntexto\n**B**\n$$\n- a\n$$ y\n## D\nz $$\n",
+		},
+	})
+}
