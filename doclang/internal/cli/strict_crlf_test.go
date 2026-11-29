@@ -183,3 +183,67 @@ func TestFmt_StrictDocumentWithCRLF(t *testing.T) {
 		})
 	}
 }
+
+// Una línea en blanco dentro de un :::code-group o de un <<column>> sin typed
+// sale igual que con LF: el DOCX no lleva un <w:t>&#xD;</w:t> de más y fmt
+// la escribe vacía, sin sangría ni "\r".
+func TestBuild_StrictDocumentWithCRLFBlankLinesInVerbatimBlocks(t *testing.T) {
+	const lf = "---\nmode: strict\n---\n\nSECTION \"A\"\n\n" +
+		"  :::code-group\n  ```go\n  a\n\n  b\n  ```\n  :::\n\n" +
+		"  <<grid>>\n  <<column>>\n  Uno.\n\n  Dos.\n  <<column>>\n  Tres.\n  <<end>>\n"
+	crlf := strings.ReplaceAll(lf, "\n", "\r\n")
+	want, err := buildCRLF(t, map[string]string{"doc.doclang": lf}, "doc.doclang", "docx")
+	if err != nil {
+		t.Fatalf("la versión LF debe compilar: %v", err)
+	}
+	got, err := buildCRLF(t, map[string]string{"doc.doclang": crlf}, "doc.doclang", "docx")
+	if err != nil {
+		t.Fatalf("la versión CRLF debe compilar: %v", err)
+	}
+	if docxBody(t, got) != docxBody(t, want) {
+		t.Errorf("el cuerpo del DOCX con CRLF difiere del de LF")
+	}
+	raw := func(data []byte) string {
+		z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := z.Open("word/document.xml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		b, err := io.ReadAll(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if strings.Count(raw(got), "<w:t>&#xD;</w:t>") != strings.Count(raw(want), "<w:t>&#xD;</w:t>") {
+		t.Errorf("el DOCX con CRLF tiene una línea en blanco como <w:t>&#xD;</w:t>")
+	}
+
+	dir := t.TempDir()
+	in, out := filepath.Join(dir, "in.doclang"), filepath.Join(dir, "out.doclang")
+	if err := os.WriteFile(in, []byte(crlf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := NewFmtCommand()
+	cmd.SetArgs([]string{in, "--output", out})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	formatted, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, line := range strings.Split(string(formatted), "\n") {
+		if strings.TrimSpace(line) == "" && line != "" {
+			t.Errorf("fmt línea %d: una línea en blanco sale como %q", i+1, line)
+		}
+	}
+}
