@@ -368,6 +368,13 @@ type ElementData struct {
 	// renderMathElement ("(N)" only emitted when both are set).
 	MathLabel  string
 	MathNumber int
+	// LabelAnchor es el id que lleva una figura, una tabla o una ecuación
+	// con label: numerada (el mismo xref.AnchorID que el HTML de documentos
+	// y que el href="#…" de un \ref a ese label), y HasLabelAnchor dice si
+	// lo lleva. Sin él, un \ref de un deck llevaba a un #id que no existía.
+	// Un label sin caracteres para un id no lleva id.
+	LabelAnchor    string
+	HasLabelAnchor bool
 	// Quote data
 	Author string // Autor de la cita
 	// Image context data

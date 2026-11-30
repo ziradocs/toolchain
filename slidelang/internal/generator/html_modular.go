@@ -688,6 +688,12 @@ func (g *Generator) renderHTML(presentationConfig *PresentationConfig, htmlConte
 		// details de un build que no trae los handlers.
 		UtilitiesEnabled: !presentationConfig.Options.NoUtilities,
 	}, g.logger, presentationConfig.RenderContext)
+	// Una etiqueta con el id de un elemento del visor no le gana a ese
+	// elemento (ANCHOR005 avisa).
+	templateData.DropLabelAnchors(func(id string) bool {
+		_, reserved := templateBuilder.ViewerID(id)
+		return reserved
+	})
 
 	// motor-temas-v2.md §2.2: propagar los tokens de tema ya resueltos a
 	// literal (mermaid.js/charts.js/maps.js los leen del bloque de

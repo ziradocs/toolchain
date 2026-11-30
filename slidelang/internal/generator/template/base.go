@@ -465,11 +465,12 @@ func (tb *TemplateBuilder) buildHTMLBody() string {
 			{{if $slide.BleedImages}}
 			<div class="slidelang-slide-bleed">
 				{{range $slide.BleedImages}}
-				{{if .Source}}<img src="{{if .InlinedSource}}{{.InlinedSource}}{{else}}{{.Source}}{{end}}"
+				{{if .Source}}<img {{if .HasLabelAnchor}}id="{{.LabelAnchor}}" {{end}}src="{{if .InlinedSource}}{{.InlinedSource}}{{else}}{{.Source}}{{end}}"
 					 alt="{{.Alt}}"
 					 {{if .ImageTitle}}title="{{.ImageTitle}}"{{end}}
 					 {{if .ImageFit}}data-fit="{{.ImageFit}}"{{end}}
 					 {{if .ImageFocus}}style="object-position: {{.ImageFocus}};"{{end}}>
+				{{else if .HasLabelAnchor}}<span id="{{.LabelAnchor}}" class="slidelang-slide-bleed-anchor"></span>
 				{{end}}
 				{{end}}
 			</div>
@@ -708,13 +709,13 @@ func (tb *TemplateBuilder) GetElementTemplate() string {
                  {{if .ImageFit}}data-fit="{{.ImageFit}}"{{end}}
                  {{if .ImageBleed}}data-bleed="true"{{end}}>
                 {{if .Source}}
-                <img src="{{if .InlinedSource}}{{.InlinedSource}}{{else}}{{.Source}}{{end}}"
+                <img {{if .HasLabelAnchor}}id="{{.LabelAnchor}}" {{end}}src="{{if .InlinedSource}}{{.InlinedSource}}{{else}}{{.Source}}{{end}}"
                      alt="{{.Alt}}"
                      {{if .ImageTitle}}title="{{.ImageTitle}}"{{end}}
                      {{if not .SkipLazyLoad}}loading="lazy"{{end}}
                      {{if .ImageFocus}}style="object-position: {{.ImageFocus}};"{{end}}>
                 {{else}}
-                <div class="slidelang-image-blocked" role="img" aria-label="{{.Alt}}" style="padding:1em;text-align:center;color:#a94442;background:#f2dede;border:1px solid #ebccd1;border-radius:4px;">Image blocked for security</div>
+                <div {{if .HasLabelAnchor}}id="{{.LabelAnchor}}" {{end}}class="slidelang-image-blocked" role="img" aria-label="{{.Alt}}" style="padding:1em;text-align:center;color:#a94442;background:#f2dede;border:1px solid #ebccd1;border-radius:4px;">Image blocked for security</div>
                 {{end}}
                 {{if .Caption}}<div class="caption">{{.Caption}}</div>{{end}}
             </div>
@@ -737,7 +738,7 @@ func (tb *TemplateBuilder) GetElementTemplate() string {
                      core, para que doclang y slidelang no diverjan en el
                      HTML de una misma tabla con celdas reales. */}}
                 {{$lead := .CellsLeadIsHeader}}
-                <table>
+                <table{{if .HasLabelAnchor}} id="{{.LabelAnchor}}"{{end}}>
                     {{if $lead}}
                     <thead>
                         <tr>
@@ -768,7 +769,7 @@ func (tb *TemplateBuilder) GetElementTemplate() string {
                     </tbody>
                 </table>
                 {{else}}
-                <table>
+                <table{{if .HasLabelAnchor}} id="{{.LabelAnchor}}"{{end}}>
                     <thead>
                         <tr>
                             {{range .Headers}}
@@ -878,7 +879,7 @@ func (tb *TemplateBuilder) GetElementTemplate() string {
                  id="slidelang-element-math-{{.SlideIndex}}-{{.ElementID}}"
                  data-element-type="math"
                  data-slide="{{.SlideIndex}}">
-                <div class="slidelang-math-block">{{if .PreRenderedHTML}}{{.PreRenderedHTML}}{{else}}\[{{.Content}}\]{{end}}{{if and .MathLabel (gt .MathNumber 0)}} <span class="slidelang-math-number">({{.MathNumber}})</span>{{end}}</div>
+                <div class="slidelang-math-block"{{if .HasLabelAnchor}} id="{{.LabelAnchor}}"{{end}}>{{if .PreRenderedHTML}}{{.PreRenderedHTML}}{{else}}\[{{.Content}}\]{{end}}{{if and .MathLabel (gt .MathNumber 0)}} <span class="slidelang-math-number">({{.MathNumber}})</span>{{end}}</div>
                 {{if .Caption}}<div class="slidelang-math-caption">{{.Caption}}</div>{{end}}
             </div>
         {{else if eq .Type "chart"}}

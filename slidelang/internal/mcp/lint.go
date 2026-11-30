@@ -12,6 +12,7 @@ import (
 	"go.ziradocs.com/core/v2/linter"
 	"go.ziradocs.com/core/v2/util"
 	"go.ziradocs.com/slidelang/v2/internal/findings"
+	"go.ziradocs.com/slidelang/v2/internal/lintrules"
 )
 
 type lintInput struct {
@@ -74,7 +75,7 @@ func registerLintTool(server *sdkmcp.Server, logger util.Logger) {
 				res, resErr := errorResult(out)
 				return res, out, resErr
 			}
-			lintDiags := linter.New().WithPolicy(policy).LintUnfiltered(astNode)
+			lintDiags := linter.New().WithPolicy(policy).AddRule(lintrules.ViewerIDRule{}).LintUnfiltered(astNode)
 			lintDiags = findings.MergeParserFindings(astNode, parserFindings, lintDiags)
 			evaluated := findings.EvaluatePolicy(policy, parseDiags, lintDiags, astNode.FilePath, time.Now())
 			allDiags = append(append([]diagnostics.Diagnostic(nil), evaluated.ParserActive...), evaluated.LintActive...)

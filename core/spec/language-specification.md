@@ -1022,13 +1022,35 @@ heading and labeled object DocLang draws.
   and `eq-euler-2`. They stay unique.
 
 SlideLang heading anchors use the same suffix counting, with the `heading-` prefix, without
-reserving label anchors. A deck draws no `id` on a labeled object, so no anchor repeats there,
-but a label whose anchor is a heading's (`### Intro` and `label: "heading:intro"` both give
-`heading-intro`) sends its `\ref` to that heading, before or after it: `slidelang build` warns
-with `ANCHOR001` on the label, also when no `\ref` points at it yet. Only the headings a deck
-draws with an `id` count: those of the slide and of a grid column. A `### x` inside a `:::`
-block is drawn as text of the block, without `id`, so it does not count. `ANCHOR002` to
-`ANCHOR004` are document-only.
+reserving label anchors. A deck draws a numbered labeled object (a figure, a table or an
+equation whose label the cross-reference pass numbered) with the same `id` a document gives
+it: on the `<img>` (or the blocked-image marker), the `<table>` and the equation block. An image
+with `bleed: true` is drawn in the slide's background layer, and its `<img>` carries the `id`
+there (with no drawable source, an empty marker in that layer does). A label whose anchor is
+empty draws no `id`. A label whose anchor is an `id` the slide viewer uses for itself (the slide
+counter, a menu button such as `next-slide-btn`, or one it builds with a number, such as
+`slidelang-slide-2` or `slidelang-element-math-1-0`; the list is read from the viewer's own
+template and scripts) draws no `id` either, so the viewer keeps working: `slidelang build` warns
+with `ANCHOR005` on the label. Only one slide is shown at a time, so the viewer follows a
+link to an `id` on another slide (a `\ref`, or a link to a heading) by going to that slide and
+scrolling it to the target; a
+link to an `id` on the current slide, or to one that is on no slide, behaves as before. In the
+PDF the link goes to the page of that slide. Because headings do not reserve label anchors, a
+label whose anchor is a heading's (`### Intro` and `label: "heading:intro"` both give
+`heading-intro`) repeats that `id`, and a link reaches whichever comes first: `slidelang build`
+warns with `ANCHOR001` on the label, also when no `\ref` points at it yet. Two labels with the
+same anchor also repeat it, and the second `\ref` reaches the first object: `ANCHOR002`, on the
+second label. Only the headings a deck draws with an `id` count: those of the slide and of a
+grid column. A `### x` inside a `:::` block is drawn as text of the block, without `id`, so it
+does not count. A label whose anchor is empty gets `ANCHOR004`, with its own message, since a
+deck draws that object without an `id` rather than with `id=""`: its `\ref` links to `#`.
+`ANCHOR003` is document-only. The text of a `\ref` is the same
+as in a document (`Figura 1`, `Tabla 1`, `Ecuación 1`), while a deck shows a number only on
+the equation (`(1)`), not on the caption of a figure or a table. In PPTX a link, a `\ref`
+included, is written as its Markdown text, with no destination.
+
+Before, a deck drew no `id` on a labeled object, so a `\ref` linked to an `id` that was not in
+the HTML, and only reached something when a heading shared it.
 
 What makes two headings collide is their base anchor, not their text: `# Hola, Mundo`,
 `## Hola Mundo` and `## Hola-Mundo` all derive `hola-mundo` and become `hola-mundo`,
