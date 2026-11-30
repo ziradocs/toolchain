@@ -1072,9 +1072,12 @@ bookmark on the paragraph where that object starts: the paragraph of the equatio
 written only when a link points at the object. It is named `_Lbl<n>`, a hidden bookmark that
 cannot be a heading's `_Toc<n>`, and its `w:id` comes after those of the headings. When a heading
 and a label share an anchor, the link goes to whichever comes first in the document, as in the
-HTML. A link whose anchor is no heading's is also matched against a heading's derived anchor
-(`#Sección-Dos` reaches `seccion-dos`), but never against a label's anchor, which must be
-written exactly, as in the HTML. Before, a labeled object had no bookmark: such a link stayed
+HTML. As in a browser, a link's anchor is looked up as written and then percent-decoded
+(`#eq%2Deuler` and `#%65q-euler` reach `eq-euler`, a heading's or a label's, whichever comes
+first; a `%` not followed by two hex digits stays as it is, and a decoding that is not valid
+UTF-8 matches nothing). A link whose anchor is still no one's is also matched against a
+heading's derived anchor (`#Sección-Dos` reaches `seccion-dos`), but never against a label's
+anchor, which is not lowercased or transliterated, as in the HTML. Before, a labeled object had no bookmark: such a link stayed
 link-styled text with a warning, and when a heading shared that anchor it was a hyperlink to
 the heading. In Markdown, where a labeled object has no anchor
 either, a level 2-6 heading writes its new `{#id}`, and so does a section with `--toc`; a
