@@ -185,11 +185,19 @@ inside a `CODE` or a code fence, or a `SLIDE -> API: render` participant inside
 a `<<plantuml>>`, is part of the diagram or the code. One of those elements
 that does not reach its closer ends at the `slide_line`, like any other: a
 `<<plantuml>>` without `@enduml` too, so a `<tab>SLIDE -> API: render` line in
-it opens a slide, and a closer that belongs to the slide below (the `<<end>>`
-of a `<<chart>>` after an unclosed `<<math>>` or `<<grid>>`, the `@enduml` of
-the next `<<plantuml>>`, the `:::` of a block after an unclosed
-`:::code-group`) closes the element above and keeps that slide inside it, as
-before.
+it opens a slide.
+
+A closer after a `slide_line` belongs to the element above only if no element
+opened after that line reaches it. Read as the slide the `slide_line` opens, a
+`<<chart>>` with its `<<end>>` after an unclosed `<<math>>` or `<<grid>>`, the
+next `<<plantuml>>` with its `@enduml`, or a block with its `:::` after an
+unclosed `:::code-group`, owns that closer, so the element above ends at the
+`slide_line` and the slide below is read as it would be after a `SLIDE` at
+column 0. An element that opens after the `slide_line` and closes before the
+closer above (a `:::tip` inside a `:::note`, a `<<chart>>` inside a
+`:::note{typed}`) leaves that closer to the element above. Up to v2.63.0 the
+element above took the closer of the slide below and kept that slide inside
+it, with no diagnostic.
 
 Up to v2.62.0 only the column-0 form ended an element; a `slide_line` started
 the next slide only when no element took it first. A `QUOTE`, an `@notes`, an

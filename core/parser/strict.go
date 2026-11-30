@@ -685,8 +685,10 @@ func (p *strictBody) parseIndentedElements(
 //   - Uno con cuerpo delimitado (elements.DelimitedBody: CODE, <<mermaid>>,
 //     <<math>>, :::…) se lee primero con el límite de columna 0 solo, como
 //     siempre: una línea de su cuerpo que empieza con SLIDE es contenido. Si
-//     no cierra (ParseResult.Unclosed) y tomó una línea que el separador de
-//     láminas lee como SLIDE, se vuelve a leer con el límite de la lámina.
+//     tomó una línea que el separador de láminas lee como SLIDE y no cierra
+//     (ParseResult.Unclosed), o cierra con un cierre ajeno (closerOpenedAfter:
+//     el de un elemento que abre después de esa línea), se vuelve a leer con
+//     el límite de la lámina.
 //
 // Leer dos veces supone que Parse no cambia nada fuera de su resultado. Lo
 // único que un parser puede cambiar es la cuenta de anchors de encabezados,
@@ -698,12 +700,99 @@ func (p *strictBody) runElement(parser elements.ElementParser, ctx *elements.Par
 		closedCtx := *ctx
 		closedCtx.SlideBoundaries = false
 		result, keep := p.tryRead(parser, &closedCtx)
-		if !result.Unclosed || p.boundaryWithin(ctx, result.ConsumedLines) < 0 {
+		b := p.boundaryWithin(ctx, result.ConsumedLines)
+		if b < 0 || !result.Unclosed && !p.closerOpenedAfter(&closedCtx, b, p.currentLine+result.ConsumedLines) {
 			keep()
 			return result
 		}
 	}
 	return p.readElement(parser, ctx)
+}
+
+// closerOpenedAfter reporta si el cierre de un cuerpo delimitado que va de la
+// línea actual a end (exclusivo) es de otro elemento: el de uno que abre
+// después de la línea SLIDE b, como lo leería la lámina que el separador abre
+// en b. Un <<math>> sin <<end>> antes de un "\tSLIDE content" y de una lámina
+// con un <<chart>> cerrado tomaba el <<end>> del chart como suyo y se tragaba
+// la lámina; leído desde el <<chart>>, ese <<end>> es del chart.
+//
+// Cada elemento de cuerpo delimitado que abre entre b y end se lee con ctx (el
+// límite de columna 0) desde su línea. Si su cuerpo llega hasta la última
+// línea del de arriba, el cierre es de él: lo cierra, o es contenido suyo (un
+// <<plantuml>> sin @enduml toma el <<end>> como diagrama). Si termina antes,
+// se salta su cuerpo: lo que abre adentro no es de la lámina. Un cuerpo que
+// tiene su propio cierre después de la línea SLIDE (el "\tSLIDE -> API:
+// render" de un <<plantuml>> que sigue hasta su @enduml, el Go de gofmt en la
+// fence de un :::code-group) no tiene ningún elemento que lo reclame y sigue
+// siendo como antes.
+func (p *strictBody) closerOpenedAfter(ctx *elements.ParseContext, b, end int) bool {
+	// La última línea es el cierre mismo: no abre el elemento que lo reclama.
+	for i := b + 1; i < end-1; i++ {
+		parser := strictDelimitedOpener(strings.TrimSpace(p.lines[i]), p.slideHeadings)
+		if parser == nil {
+			continue
+		}
+		c := *ctx
+		c.CurrentLine = i
+		// Sobre una copia de los anchors, que nunca pasa al deck.
+		anchors := p.headingAnchors.Clone()
+		c.HeadingAnchor = anchors.Unique
+		r := parser.Parse(&c, i)
+		if r == nil || r.ConsumedLines <= 0 {
+			continue
+		}
+		if i+r.ConsumedLines >= end {
+			return true
+		}
+		i += r.ConsumedLines - 1
+	}
+	return false
+}
+
+// strictDelimitedOpener es el parser de cuerpo delimitado (DelimitedBody) con
+// el que parseIndentedElements leería la línea trimmed, en el mismo orden en
+// que despacha, o nil si esa línea no abre uno (una propiedad, un TEXT, un
+// IMAGE, un <<map>>…). Si cambia el orden de parseIndentedElements, cambia
+// acá.
+func strictDelimitedOpener(trimmed string, slideHeadings bool) elements.ElementParser {
+	if trimmed == "" || slideHeadings && startsSectionKeyword(trimmed) {
+		return nil
+	}
+	if _, _, ok := parseBlockPropertyLine(trimmed); ok {
+		return nil
+	}
+	switch {
+	case strings.HasPrefix(trimmed, "TEXT"), strings.HasPrefix(trimmed, "POINTS"):
+		return nil
+	case strings.HasPrefix(trimmed, "CODE"):
+		return &elements.CodeParser{}
+	case strings.HasPrefix(trimmed, "IMAGE"), strings.HasPrefix(trimmed, "TABLE"),
+		strings.HasPrefix(trimmed, "QUOTE"), strings.HasPrefix(trimmed, "CHECKLIST"):
+		return nil
+	case trimmed == ":::":
+		// Un ":::" solo cierra; no abre nada.
+		return nil
+	case strings.HasPrefix(trimmed, ":::code-group"):
+		return &elements.CodeGroupParser{}
+	case isFlexGridMarker(trimmed):
+		return nil
+	case strings.HasPrefix(trimmed, ":::"):
+		return &elements.SpecialBlockParser{}
+	}
+	for _, parser := range []elements.ElementParser{
+		&elements.MermaidParser{}, &elements.PlantUMLParser{}, &elements.ChartParser{},
+		&elements.MediaParser{}, &elements.MapParser{}, &elements.QuizParser{},
+		&elements.PollParser{}, &elements.MetricParser{}, &elements.GridParser{},
+		&elements.MathParser{},
+	} {
+		if canParseStrict(parser, trimmed) {
+			if _, delimited := parser.(elements.DelimitedBody); delimited {
+				return parser
+			}
+			return nil
+		}
+	}
+	return nil
 }
 
 // readElement lee el elemento con ctx. Si el resultado llega al límite de
