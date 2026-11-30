@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/internal/fence"
 	"go.ziradocs.com/core/v2/util"
 	"go.ziradocs.com/core/v2/xref"
 )
@@ -2891,10 +2892,11 @@ func renderGridElement(elem *ast.GridElement, variables map[string]interface{}, 
 }
 
 // columnSubtitlePattern es una línea "## x", "### x" o "#### x" de una
-// columna de grid, sin sangría: un subtítulo de columna. El grupo 1 es su
-// texto. Es la misma regla que el DOCX de doclang (columnSubtitlePattern en
+// columna de grid, sin sangría y con texto que no es solo espacios: un
+// subtítulo de columna. El grupo 1 es su texto. "###" seguido solo de
+// espacios es texto, como se escribió (antes daba un <strong> vacío). Es la misma regla que el DOCX de doclang (columnSubtitlePattern en
 // doclang/internal/generator/docx.go, issue #562).
-var columnSubtitlePattern = regexp.MustCompile(`^#{2,4} (.+)`)
+var columnSubtitlePattern = regexp.MustCompile(`^#{2,4} (.*\S.*)`)
 
 // renderColumnSubtitle escribe text, el texto de un subtítulo de columna sin
 // sus "#", como un párrafo en negritas: <p class="grid-column-subtitle">
@@ -2926,9 +2928,21 @@ func renderRawColumnContent(content string, variables map[string]interface{}) st
 		return ProcessTextWithVariablesAndMarkdownSecure(content, variables)
 	}
 	lines := strings.Split(content, "\n")
+	// Una línea dentro de una cerca de código (internal/fence) es código,
+	// nunca un subtítulo: el "## comentario" de un ```bash.
+	var code []bool
+	if strings.Contains(content, "```") || strings.Contains(content, "~~~") {
+		code = fence.Lines(lines, nil)
+	}
+	subtitle := func(i int) []string {
+		if code != nil && code[i] {
+			return nil
+		}
+		return columnSubtitlePattern.FindStringSubmatch(lines[i])
+	}
 	hasSubtitle := false
-	for _, line := range lines {
-		if columnSubtitlePattern.MatchString(line) {
+	for i := range lines {
+		if subtitle(i) != nil {
 			hasSubtitle = true
 			break
 		}
@@ -2950,8 +2964,8 @@ func renderRawColumnContent(content string, variables map[string]interface{}) st
 		}
 		chunk = nil
 	}
-	for _, line := range lines {
-		if m := columnSubtitlePattern.FindStringSubmatch(line); m != nil {
+	for i, line := range lines {
+		if m := subtitle(i); m != nil {
 			flush()
 			b.WriteString(renderColumnSubtitle(m[1], variables))
 			continue

@@ -4547,9 +4547,20 @@ func (g *DOCXGenerator) renderGrid(doc domain.Document, elem *ast.GridElement) e
 
 		// Las {{variables}} se sustituyen en cada línea (docxProseLines), así
 		// que un valor con un salto de línea no parte la línea.
+		// Una línea dentro de una cerca de código nunca es un subtítulo
+		// (columnFenceLines): el "## comentario" de un ```bash es código.
 		prose := docxProseLines(column.Content, g.variables, docxLayoutLines)
-		for i, line := range strings.Split(column.Content, "\n") {
+		columnLines := strings.Split(column.Content, "\n")
+		code := columnFenceLines(columnLines)
+		for i, line := range columnLines {
 			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			if code[i] {
+				if err := g.renderParagraph(doc, prose[i]); err != nil {
+					g.style.TextSpaceAfter = originalSpacing
+					return err
+				}
 				continue
 			}
 			if err := g.renderColumnLine(doc, line, prose[i]); err != nil {
@@ -4663,10 +4674,11 @@ func (g *DOCXGenerator) renderColumnElement(doc domain.Document, elem ast.Elemen
 }
 
 // columnSubtitlePattern es una línea "## x", "### x" o "#### x" de una
-// columna de grid: las mismas formas que el DOCX escribía antes como
+// columna de grid, con texto que no es solo espacios ("###   " es un párrafo
+// tal cual, como en el HTML): las mismas formas que el DOCX escribía antes como
 // encabezado de Word (docxLevelessHeadingPatterns, sin las de HTML). El grupo
 // 1 es el texto del subtítulo.
-var columnSubtitlePattern = regexp.MustCompile(`^#{2,4} (.+)`)
+var columnSubtitlePattern = regexp.MustCompile(`^#{2,4} (.*\S.*)`)
 
 // renderColumnLine escribe una línea de una columna de grid. source es la
 // línea de la fuente, que decide qué es, y text la misma línea con sus

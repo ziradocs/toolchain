@@ -295,3 +295,69 @@ func htmlHeadingIDs(t *testing.T, src string) []string {
 	}
 	return ids
 }
+
+// Una línea dentro de una cerca de código de una columna cruda es código,
+// nunca un subtítulo (columnFenceLines, la regla de cercas de core), y "###"
+// seguido solo de espacios es un párrafo tal cual, como en el HTML. Antes el
+// "## comentario" de un ```bash salía como subtítulo y "###   " como un
+// subtítulo vacío.
+func TestDOCXGridColumnFencedLinesAreNotSubtitles(t *testing.T) {
+	src := "# Uno\n\n::: grid\n::: column\n```bash\n## comentario\nls\n```\n````md\n```\n### x\n```\n````\n### Notas\n###   \n:::\n:::\n"
+	xml, _ := generateDocxFromSource(t, src, GeneratorOptions{})
+	var got []string
+	for _, p := range docxColumnParagraphs(xml) {
+		if p.style != "" {
+			continue
+		}
+		kind := "p"
+		if p.bold && p.keepNext {
+			kind = "sub"
+		}
+		got = append(got, kind+":"+strings.TrimSpace(p.text))
+	}
+	want := []string{"p:```bash", "p:## comentario", "p:ls", "p:```", "p:````md", "p:```", "p:### x", "p:```", "p:````", "sub:Notas", "p:###"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("column paragraphs\n got %q\nwant %q", got, want)
+	}
+}
+
+// columnFenceLines lee las cercas como internal/fence de core: los mismos
+// casos que TestEndAndLines de core, con el cierre corto.
+func TestColumnFenceLinesFollowsCoreRule(t *testing.T) {
+	for _, tc := range []struct {
+		src  string
+		want string // una marca por línea: c código, . no
+	}{
+		{"````md\n```\nx\n```\n````\ntexto", "ccccc."},
+		{"````js\nx\n```\ntexto", "ccc."},
+		{"```js\nx\ntexto", "ccc"},
+		{"~~~js\nx\ntexto", "..."},
+		{"~~~js\nx\n~~~~\ntexto", "ccc."},
+		{"````\na\n```\nt\n````\nb\n````", "ccc.ccc"},
+		{"````\na\n```\nt\n````md\nb\n````", "ccc.ccc"},
+		{"````md\n```js\nz\n```\n## x\n````\nt", "cccccc."},
+		{"````md\n```\nz\n```\n## x\n````\nt", "cccccc."},
+		{"````\na\n```\nt\n```python\nb\n```\nu\n````\nv", "ccc.ccc.cc"},
+		{"````\na\n```\nt\n```\nb\n```\nu\n````\nv", "ccc.ccc.cc"},
+		// Una ```` sin cierre propio que guarda un bloque completo cierra en el
+		// respaldo si llega a otra lámina y su cierre de CommonMark es de una
+		// pareja de más abajo (openCut); sin otra lámina en medio, o bien
+		// cerrada, sigue siendo CommonMark.
+		{"````md\n```py\nx\n```\n---\n````\nb\n````", "cccc.ccc"},
+		{"````md\n```py\nx\n```\n## Dos\n````md\nb\n````", "cccc.ccc"},
+		{"````md\n```py\nx\n```\nt\n````\nb\n````", "cccccc.c"},
+		{"````md\n```py\nx\n```\n````\nt\n````\nb\n````", "ccccc.ccc"},
+	} {
+		var got strings.Builder
+		for _, c := range columnFenceLines(strings.Split(tc.src, "\n")) {
+			if c {
+				got.WriteByte('c')
+			} else {
+				got.WriteByte('.')
+			}
+		}
+		if got.String() != tc.want {
+			t.Errorf("%q: %s, want %s", tc.src, got.String(), tc.want)
+		}
+	}
+}
