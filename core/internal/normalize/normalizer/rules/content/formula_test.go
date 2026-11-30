@@ -34,13 +34,16 @@ func runFormulaCases(t *testing.T, rule base.TransformRule, cases map[string]for
 func TestHeadersRule_Apply_LeavesFormulasAsWritten(t *testing.T) {
 	same := func(s string) formulaCase { return formulaCase{s, s} }
 	runFormulaCases(t, NewHeadersRule(), map[string]formulaCase{
-		"## in $$":                 same("## A\n\n$$\nq\n## B\n$$\n"),
-		"## in an unclosed $$":     same("## A\n\n$$\nq\n## B\n"),
-		"## in ~~~math":            same("## A\n\n~~~math\nq\n## B\n~~~\n"),
-		"## in <<math>>":           same("## A\n\n<<math>>\nq\n## B\n<<end>>\n"),
-		"## on the closing line":   same("## A\n\n$$\nq\n## B $$\n"),
-		"after the formula":        {"## A\n\n$$\nq\n$$\n\n## C\n", "## A\n\n$$\nq\n$$\n\n**C**\n"},
-		"$$ after a paragraph":     {"## A\n\nTexto\n$$\n## B\n$$\n", "## A\n\nTexto\n$$\n**B**\n$$\n"},
+		"## in $$":               same("## A\n\n$$\nq\n## B\n$$\n"),
+		"## in an unclosed $$":   same("## A\n\n$$\nq\n## B\n"),
+		"## in ~~~math":          same("## A\n\n~~~math\nq\n## B\n~~~\n"),
+		"## in <<math>>":         same("## A\n\n<<math>>\nq\n## B\n<<end>>\n"),
+		"## on the closing line": same("## A\n\n$$\nq\n## B $$\n"),
+		"after the formula":      {"## A\n\n$$\nq\n$$\n\n## C\n", "## A\n\n$$\nq\n$$\n\n**C**\n"},
+		// "## B" corta el párrafo y el "$$" de abajo abre una fórmula sin
+		// cierre: convertido, el "$$" quedaría en el párrafo y la fórmula
+		// desaparecería. Se queda (antes se convertía).
+		"$$ after a paragraph":     same("## A\n\nTexto\n$$\n## B\n$$\n"),
 		"second slide":             same("## A\n\nuno\n\n---\n\n## T\n\ndos\n\n$$\n## B\n$$\n"),
 		"CRLF":                     same("## A\r\n\r\n$$\r\nq\r\n## B\r\n$$\r\n"),
 		"with frontmatter":         same("---\ntitle: T\n---\n\n## A\n\n$$\nq\n## B\n$$\n"),
@@ -48,10 +51,10 @@ func TestHeadersRule_Apply_LeavesFormulasAsWritten(t *testing.T) {
 		"formula, then a heading":  {"## A\n\n$$\nq\n## B\n$$\n## C\n", "## A\n\n$$\nq\n## B\n$$\n**C**\n"},
 		"first ## in the formula":  same("$$\n## B\nq\n$$\n"),
 		"formula right after a ##": same("## A\n$$\n## B\n$$\n"),
-		// "## B" pasa a "**B**", así que el "$$" de la línea siguiente queda en
-		// un párrafo y no abre una fórmula: el parser lee "## C" como un
-		// encabezado más, y la regla lo convierte como antes.
-		"$$ left in a paragraph": {"## A\n\ntexto\n## B\n$$\n## C\n$$\n", "## A\n\ntexto\n**B**\n$$\n**C**\n$$\n"},
+		// "## B" pasaría a "**B**" y el "$$" de la línea siguiente quedaría en
+		// un párrafo: la fórmula de "## C" desaparecería. "## B" se queda, y
+		// "## C" es de la fórmula (antes se convertían los dos).
+		"$$ left in a paragraph": same("## A\n\ntexto\n## B\n$$\n## C\n$$\n"),
 	})
 }
 
@@ -80,41 +83,36 @@ func TestInlineHTMLTagsRule_Apply_LeavesFormulasAsWritten(t *testing.T) {
 	})
 }
 
-// Cada "## X" que pasa a "**X**" deja en un párrafo el "$$" de abajo, y el
-// "## " siguiente ya no es de una fórmula: la regla los convierte todos, como
-// antes, por largo que sea la cadena. Con un tope de vueltas fijo, a partir de
-// nueve eslabones dejaba uno sin convertir y convertía uno de su fórmula.
+// Cada "## X" está pegado a un "$$" que abre una fórmula: convertido en
+// "**X**", el "$$" quedaría en un párrafo y la fórmula desaparecería. Se
+// quedan todos, por largo que sea la cadena (antes se convertían todos).
 func TestHeadersRule_Apply_ChainOfHeadingsGluedToFormulas(t *testing.T) {
 	for _, n := range []int{3, 9, 40} {
-		var in, want strings.Builder
+		var in strings.Builder
 		in.WriteString("## A\n\ntexto\n")
-		want.WriteString("## A\n\ntexto\n")
 		for k := 1; k <= n; k++ {
 			fmt.Fprintf(&in, "## X%d\n$$\n", k)
-			fmt.Fprintf(&want, "**X%d**\n$$\n", k)
 		}
 		in.WriteString("fin\n")
-		want.WriteString("fin\n")
 		got, err := NewHeadersRule().Apply(in.String())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got != want.String() {
-			t.Errorf("%d links:\n%s\nwant\n%s", n, got, want.String())
+		if got != in.String() {
+			t.Errorf("%d links:\n%s\nwant it as written", n, got)
 		}
 	}
 }
 
 // Revisión de #579. Si "## B" pasa a "**B**", el "$$" de abajo queda en un
 // párrafo, "- a" lo corta y "$$ y" abre una fórmula que en la entrada no
-// abre ahí. A diferencia de SeparatorsRule (ver
-// base.RewriteSeparatorsOutsideFormulas), esa fórmula se marca: "**D**" quedaría
-// dentro de una fórmula de la salida.
+// abre ahí, con "## D" adentro. Ninguna reescritura cambia qué líneas son de
+// una fórmula: "## B" se queda, y "## D" es de la fórmula del "$$" de arriba.
 func TestHeadersRule_Apply_FormulaMovedByAConversionAbove(t *testing.T) {
+	same := func(s string) formulaCase { return formulaCase{s, s} }
 	runFormulaCases(t, NewHeadersRule(), map[string]formulaCase{
-		"moved formula": {
-			"## A\n\ntexto\n## B\n$$\n- a\n$$ y\n## D\nz $$\n",
-			"## A\n\ntexto\n**B**\n$$\n- a\n$$ y\n## D\nz $$\n",
-		},
+		"moved formula": same("## A\n\ntexto\n## B\n$$\n- a\n$$ y\n## D\nz $$\n"),
+		// Sin fórmula debajo, "## B" se convierte como siempre.
+		"no formula below": {"## A\n\ntexto\n## B\n- a\n", "## A\n\ntexto\n**B**\n- a\n"},
 	})
 }

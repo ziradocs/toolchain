@@ -14,6 +14,7 @@ import (
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
+	"go.ziradocs.com/core/v2/internal/elements"
 	"go.ziradocs.com/core/v2/internal/fence"
 	"go.ziradocs.com/core/v2/parser"
 	"go.ziradocs.com/core/v2/util"
@@ -492,9 +493,13 @@ func gate(lines []string, afterProse bool) (st openState, sure bool) {
 		case bodyMath:
 			if st.open == "$$" {
 				// Como parseDollarForm: cierra la línea que termina en $$, y
-				// una línea --- termina el bloque.
+				// una línea --- termina el bloque. Un "# " o un "## " lo
+				// terminan solo si no cierra más abajo, quizás en el documento
+				// que incluye: gate no está seguro.
 				if strings.HasSuffix(t, "$$") || t == "---" {
 					st = openState{kind: bodyNone, opener: -1}
+				} else if elements.FlexMathBoundary(t) {
+					sure = false
 				}
 			} else if len(t) >= len(st.open) && strings.Trim(t, st.open[:1]) == "" {
 				st = openState{kind: bodyNone, opener: -1}
@@ -553,10 +558,13 @@ func gate(lines []string, afterProse bool) (st openState, sure bool) {
 				continue
 			}
 		case strings.HasPrefix(t, "$$"):
-			rest := strings.TrimSpace(strings.TrimPrefix(t, "$$"))
-			if !strings.HasSuffix(rest, "$$") || rest == "$$" {
+			_, trailing, oneLine := elements.SplitDollarLine(strings.TrimSpace(strings.TrimPrefix(t, "$$")), false)
+			if !oneLine {
 				st = openState{kind: bodyMath, opener: i, open: "$$"}
 			}
+			// El texto después del "$$" que la cierra es un párrafo: un $$
+			// en la línea de abajo es texto.
+			prose = trailing != ""
 			if afterProse || blocks > 0 {
 				sure = false
 			}

@@ -404,7 +404,7 @@ func (p *FlexParser) parseContentBlock() *ast.ContentBlock {
 			p.addError(zeroConsumptionMessage(result.Element, nextLine))
 			p.currentLine++
 		} else if result.Element != nil {
-			block.Elements = append(block.Elements, result.Element)
+			block.Elements = append(block.Elements, result.Elements()...)
 			p.currentLine += result.ConsumedLines
 		} else if result.ConsumedLines > 0 {
 			// Even if no element was created, advance if lines were consumed

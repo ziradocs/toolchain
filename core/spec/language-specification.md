@@ -649,11 +649,12 @@ block, a ` ```mermaid ` fence, a `<<chart:>>` with JSON, a `<<chart:>>` or a
 `::::code-group` keep only the lines of the formula, and the rule rewrites
 the lines after the formula as before (a `::::code-group` there still opens
 the group). A chart or map block that runs on into a formula is formatted
-only up to it. When a rule rewrites a line right
-above a formula so that the parser no longer reads one there (a `## ` glued
-to a `$$` that becomes bold text), that rule rewrites the lines below as
-before, but a rule that ran earlier has already left them as written: a
-`***` there stays `***`, as if that rule were off.
+only up to it. Up to v2.63.0, when a rule rewrote a line right
+above a formula so that the parser no longer read one there (a `## ` glued
+to a `$$` that became bold text), that rule rewrote the lines below as
+before, but a rule that ran earlier had already left them as written: a
+`***` there stayed `***`, as if that rule were off. That line now stays as
+written (see below).
 
 `InlineHTMLTags`, `CodeGroupFormatter` and `MermaidFormatter` also run on
 sources the normalizer does not score, so there too a formula now keeps
@@ -672,19 +673,17 @@ below it, as before: the table rule, the inline HTML rule and the two rules
 for `<<mermaid>>` blocks. A `<!-- ... -->` line right below a list
 item ends the list, as in the parser, so a `$$` glued to it is text. And where
 the normalizer cannot tell whether the parser reads a formula (right below a
-tag, or below a `# `, `---` or `***` that follows a paragraph line), it still
-leaves the lines unmarked, and the rules rewrite them as before. For the
-marking, that possible formula runs to its close in the text the rule leaves,
-so the closing line is not taken for the opening of another. A rewrite there
-can end it earlier: a `***` that becomes `---` ends it, and in the output the
-`$$` that closed it in the source opens another formula. `SeparatorsRule`
-also leaves unmarked a formula of its output that opens on a line of a
-possible formula of the source, like that one, and converts in it as before:
-the first separator it converts ends it. A moved `~~~math`, which a `---`
-does not end, is marked. Any other formula of the text a rule leaves is
-marked, also one that a rewrite above moves (a `## B` that becomes `**B**`,
-so that a later `$$` opens one, or a `***` that becomes `---` and ends a
-`:::note`), and the rule leaves it as written.
+tag, or below a `# ` or `---` that follows a paragraph line), it still
+leaves the lines unmarked, and the rules rewrite them as before, as long as
+the rewrite does not move where that possible formula starts or ends (see
+below). For the marking, that possible formula runs to its close in the text
+the rule leaves, so the closing line is not taken for the opening of another.
+Up to v2.63.0 a rewrite there could end it earlier: a `***` that became `---`
+ended it, and in the output the `$$` that closed it in the source opened
+another formula; `SeparatorsRule` left that formula unmarked and converted in
+it, and any other formula that a rewrite above moved (a `## B` that became
+`**B**`, so that a later `$$` opened one, or a `***` that became `---` and
+ended a `:::note`) was marked. Those rewrites now stay as written.
 
 The front matter can move too: a `***` on the first line becomes `---` and
 opens a front matter the source does not have, and a `***` inside one closes
@@ -692,11 +691,50 @@ it earlier. When the front matter of a rule's output (or its
 `math-source-v1`) is not that of the source, the rule rewrites the source
 again with the marks read after the front matter of its output.
 
+What a rule rewrites in place no longer changes which lines are a formula.
+This holds for `SeparatorsRule`, `HeadersRule`, `TitleSubtitleRule`,
+`InlineHTMLTagsRule`, `GraphicsRule` and `ImagesRule`, which rewrite lines
+without adding or removing any. A line whose rewrite would make a line of the
+source that is not part of a formula part of one, or the other way round,
+stays as written, and so does one that would end up inside a formula of the
+output. A possible formula counts in both directions: its first and last
+lines do not move either. The cases, up to v2.63.0:
+
+- a `* * *` that became `---` closed an unclosed `::::` or `:::note`, and a
+  `$$` below it, text of the block in the source, opened a formula with no
+  close that took in the rest (`::::`, `* * *`, a blank line, `$$`, `Texto.`,
+  `- - -`, `1. x`: `build` passed and `fmt` failed);
+- a `***` that became `---` inside a possible formula ended it earlier, and
+  the `$$` that closed it in the source opened another formula, which ran on
+  to a later `y $$` and took in the paragraph between;
+- a `## B` glued to a `$$` that became `**B**` left the `$$` in a paragraph,
+  and the formula below disappeared (the exception described above);
+- a `***` on the first line that became `---` opened a front matter that took
+  in a formula below it.
+
+Where the rewrite does not move a formula, the rule rewrites as before. The
+other lines that the rule had left as written because it read them in a
+formula that the rewrite moved are rewritten again when that no longer moves
+one. A source where this takes more than a few dozen readings (thousands of
+`## X` glued to a `$$`) is left as written by that rule.
+
+The marking also follows the parser in three more places: a thematic break
+(`***`, `___`, `* * *`) right below a paragraph line ends the paragraph in
+both dialects, so a `$$` below it opens a formula (up to v2.63.0 that was a
+possible formula); a `~~~math` with no closing fence at the start of an
+element is dropped (`FLEX001`), so a `$$` right below it opens a formula; and
+a `<<math>>` right below a paragraph line opens one in both dialects.
+
+**This is a behavior change.** Where a rewrite moved a formula, the line it
+rewrote now reaches the AST, every output and `fmt` as written: a `***` or a
+`## B` instead of `---` or `**B**`, so a deck can get one more slide (the
+`## B` opens it) and a `***` stays a thematic break.
+
 **This is a behavior change.** A formula with these lines now reaches the
 AST, every output and `fmt` as written. Where a `***` used to end a formula
-early, the formula now runs to its own close or, with no close, to the next
-`---` or the end of the file, as the parser reads the source without the
-normalizer.
+early, the formula now runs to its own close or, with no close, to where an
+unclosed formula ends (see Math blocks), as the parser reads the source
+without the normalizer.
 
 **Line endings.** The normalizer now recognizes the front matter of a
 source with CRLF line endings (`---\r`) as the parser does, so a CRLF source
@@ -873,6 +911,7 @@ and quotes the earlier one.
 | `CHECKLIST002` | A strict `CHECKLIST` item with no text (`[ ]`) |
 | `QUOTE001` | An `AUTHOR:` or `SOURCE:` line of a strict `QUOTE` that a later one replaces |
 | `MATH001` | A `caption:` or `label:` line of a `<<math>>` block that a later one replaces |
+| `MATH002` | A flex `$$` or `<<math>>` block with no closing `$$` or `<<end>>`: it names where the formula ends (the next `# ` or `## ` heading, the next `---`, or the end of what contains it). Without `math-source-v1`; with it, the same block is the error `literal math requires a closing delimiter` |
 | `IMG005` | A line of a strict `IMAGE` body that is not `caption:`, `title:`, `label:`, `fit:`, `focus:`, `context:` or `bleed:` (for example `alt:`, `src:`, `width:`, `height:`), a line with no key, a `bleed:` that is not `true` or `false`, and one of those properties that a later one replaces |
 | `TABLE008` | A line of a `TABLE` body that is not a row or a property it reads, a `headers:` value that is not an array, a `rows:` row that does not end in `]`, that is not indented more than `rows:` or comes after a blank line, that is indented differently from the first row of its block, or that v2.58.0 did not read and does not fit the headers, a `caption:` or `label:` that a later one replaces; in a strict Markdown table a first row that does not end in `\|`, a row with no cells, a line right after the header read as the separator row only because it contains `---` and does not start and end with `\|` (`x --- y`) or does not have one cell per column, and a line of dashes with no `\|` (`---`, `:---:`) read as the separator row of a table with more than one column. In a Markdown table in flex or a `:::` block, a row with dashes in a cell, or a row of only dashes below the separator, that does not fit the table (a different number of cells than the header, or a first line that cannot be the header) and is skipped, as described above |
 | `TABLE008` (YAML) | The lines of a `cells:` or `tableRows:` block that the YAML reader leaves out without an error because they are indented less than the rows above them (a `---` at the key's indentation is one) |
@@ -1858,9 +1897,48 @@ GitLab render) is also an equation, in documents and in flex decks alike; neithe
 can carry `caption:` or `label:` metadata. The fence's info string must be exactly
 `math` (` ```mathematica ` is a code block). As in CommonMark, it closes on a line
 of the same fence character at least as long as the opening one. A fence that is
-never closed is not an equation: ` ``` ` stays a code block and `~~~` stays text.
+never closed is not an equation: ` ``` ` stays a code block, and a `~~~math`
+line at the start of an element is dropped with `FLEX001` (right below a
+paragraph line it is text of the paragraph).
 Formatters canonicalize block equations, the fence included, to the `<<math>>`
 form so that metadata is retained.
+
+A `$$` line that has another `$$` after the opening one is a one-line
+formula, closed by its last `$$`, and the text after that `$$` is read as if
+it started the line: almost always a paragraph, which goes on on the next
+lines like any paragraph up to a line that starts with `$$` (another
+formula). `$$E = mc^2$$.` is the formula `E = mc^2` followed by a paragraph
+`.`; `$$E = mc^2$$, donde` and the line below it are the formula and the
+paragraph `, donde …`; `$$a = b$$,` and `$$c = d$$.` on the next line are two
+formulas, each followed by its punctuation. Text that opens another element
+is that element (`$$x$$ - a` is a formula and a list), a `---` or `***` there
+is dropped, and a heading there (`$$x$$ ## B`) stays as text, which `fmt` of a
+document then writes back as a heading. This is how Markdown with math and MathJax read a
+`$$ … $$` in running text, and how browser-mode HTML already typeset that
+line when it was a paragraph. A line that is only `$$$$` without
+`math-source-v1` still opens a block, as before. With `math-source-v1` the line
+is read as written, like a closing line: it is a one-line formula only if it
+ends in `$$`, so `$$E = mc^2$$.` opens a block, which is an error with no
+close.
+
+A flex `$$` or `<<math>>` block that never reaches its close (a line ending in
+`$$`, a `<<end>>`) ends before the first `# ` or `## ` heading below it, which
+in a deck opens the next slide and in a document the next section or
+subsection (LaTeX has no such lines), or else at the next `---` or the end of
+what contains it, without the blank lines before that point, and gets the
+warning `MATH002` on its opening line. A block that reaches its close keeps
+every line up to it, headings included, as a strict body that reaches its
+close does: a close of a formula further down can not be told from the
+block's own. So an unclosed `$$` on one slide still runs on to a slide further
+down that has a formula, and stops at that formula's first line that ends in
+`$$`.
+
+**This is a behavior change.** Up to v2.63.0 the line had to end in `$$`:
+`$$E = mc^2$$.` opened a block with no close, and an unclosed block ran on to
+the next `---` or the end of the file with no diagnostic, so it took in every
+slide or section below it, and `fmt` then failed with `legacy math cannot
+preserve whitespace`. The AST of those sources changes: the formula, a new
+paragraph after it, and the slides or sections that were text of the formula.
 
 An equation can also carry an already-rendered image in the AST
 (`MathElement.image`, capability `math-image-v1`, schema 2.27.0). It has no

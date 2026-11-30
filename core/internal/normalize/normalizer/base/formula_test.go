@@ -198,9 +198,9 @@ func TestMathSourceFormulaMarks(t *testing.T) {
 	}
 }
 
-// RewriteOutsideFormulas vuelve a reescribir con las marcas de su salida
-// cuando lo reescrito cambia dónde empieza una fórmula: aquí, la línea "## B"
-// pasa a texto y el "$$" que la sigue queda en un párrafo.
+// RewriteOutsideFormulas no deja que lo reescrito cambie dónde empieza una
+// fórmula: aquí, la línea "## B" pasaría a texto y el "$$" que la sigue
+// quedaría en un párrafo.
 func TestRewriteOutsideFormulas(t *testing.T) {
 	lines := strings.Split("## B\n$$\n## C\n$$", "\n")
 	got, modified := (&MathSource{}).RewriteOutsideFormulas(lines, func(out []string, math func(int) bool) bool {
@@ -213,7 +213,23 @@ func TestRewriteOutsideFormulas(t *testing.T) {
 		}
 		return changed
 	})
-	if want := "**B**\n$$\n**C**\n$$"; !modified || strings.Join(got, "\n") != want {
+	// "## B" convertido dejaría el "$$" en un párrafo y la fórmula
+	// desaparecería: se queda, y "## C" es de la fórmula.
+	if want := "## B\n$$\n## C\n$$"; modified || strings.Join(got, "\n") != want {
+		t.Errorf("got %q (modified %v), want %q", strings.Join(got, "\n"), modified, want)
+	}
+	// Sin fórmula debajo, convierte como siempre.
+	got, modified = (&MathSource{}).RewriteOutsideFormulas(strings.Split("## B\ntexto\n## C", "\n"), func(out []string, math func(int) bool) bool {
+		changed := false
+		for i, l := range out {
+			if strings.HasPrefix(l, "## ") && !math(i) {
+				out[i] = "**" + l[3:] + "**"
+				changed = true
+			}
+		}
+		return changed
+	})
+	if want := "**B**\ntexto\n**C**"; !modified || strings.Join(got, "\n") != want {
 		t.Errorf("got %q (modified %v), want %q", strings.Join(got, "\n"), modified, want)
 	}
 	if strings.Join(lines, "\n") != "## B\n$$\n## C\n$$" {

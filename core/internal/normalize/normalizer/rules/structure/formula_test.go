@@ -40,9 +40,15 @@ func TestSeparatorsRule_Apply_LeavesFormulasAsWritten(t *testing.T) {
 func TestSeparatorsRule_Apply_ConvertsOutsideFormulas(t *testing.T) {
 	rule := &SeparatorsRule{}
 	for name, tc := range map[string]struct{ input, want string }{
-		"before and after a formula": {"***\n\n$$\nx\n$$\n\n___\n", "---\n\n$$\nx\n$$\n\n---\n"},
-		"$$ after a paragraph":       {"Texto\n$$\nx\n***\n$$\n", "Texto\n$$\nx\n---\n$$\n"},
-		"no formula":                 {"# S\n\n* * *\n\nmas\n", "# S\n\n---\n\nmas\n"},
+		// Los dos convertidos abren un frontmatter que se traga la fórmula
+		// (y que el parser rechaza: Invalid YAML). El primero se queda.
+		"before and after a formula": {"***\n\n$$\nx\n$$\n\n___\n", "***\n\n$$\nx\n$$\n\n---\n"},
+		// El "***" corta el párrafo en los dos dialectos y el último "$$"
+		// abre una fórmula; un "---" pegado al párrafo no lo corta en una
+		// presentación, y ahí la fórmula desaparecería. Se queda.
+		"$$ after a paragraph": {"Texto\n$$\nx\n***\n$$\n", "Texto\n$$\nx\n***\n$$\n"},
+		"$$ glued to text":     {"Texto\n$$\nx\n\n***\n", "Texto\n$$\nx\n\n---\n"},
+		"no formula":           {"# S\n\n* * *\n\nmas\n", "# S\n\n---\n\nmas\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := rule.Apply(tc.input)
@@ -87,32 +93,37 @@ func TestMarkdownSlideStructureRule_Apply_LeavesFormulasAsWritten(t *testing.T) 
 func TestSeparatorsRule_Apply_FormulaMovedByAConversionAbove(t *testing.T) {
 	rule := &SeparatorsRule{}
 	for name, tc := range map[string]struct{ input, want string }{
+		// Un documento lee aquí dos fórmulas, con el "***" y el "- - -"
+		// adentro; una presentación, un párrafo y otra fórmula. Convertir
+		// cualquiera de los dos cambia dónde termina una de las fórmulas en
+		// un dialecto: se quedan los dos (antes se convertían, y la segunda
+		// fórmula del documento quedaba cortada).
 		"below a # glued to a paragraph": {
 			"# S\n\nGRÁFICO: x\n\nTexto.\n# T\n$$\n***\n$$\n\n$$\nx\n- - -\ny\n$$\n\nfin\n",
-			"# S\n\nGRÁFICO: x\n\nTexto.\n# T\n$$\n---\n$$\n\n$$\nx\n---\ny\n$$\n\nfin\n",
+			"# S\n\nGRÁFICO: x\n\nTexto.\n# T\n$$\n***\n$$\n\n$$\nx\n- - -\ny\n$$\n\nfin\n",
 		},
 		"below a tag": {
 			"\n# S\n\n<<chart: bar>>\n$$\n***\n$$\n\n$$\nx\n- - -\ny\n$$\n\nfin\n",
-			"\n# S\n\n<<chart: bar>>\n$$\n---\n$$\n\n$$\nx\n---\ny\n$$\n\nfin\n",
+			"\n# S\n\n<<chart: bar>>\n$$\n***\n$$\n\n$$\nx\n- - -\ny\n$$\n\nfin\n",
 		},
-		// En la salida, el "$$" de "Más texto." abre una fórmula hasta el
-		// último "$$" si el "***" de abajo se queda; convertido, la termina
-		// antes. Las dos lecturas se sostienen; la regla toma la de antes.
+		// El primer "***" es de una posible fórmula: convertido, la termina
+		// antes y el "$$" que la cerraba abre otra. Se queda. El segundo no es
+		// de ninguna y se convierte.
 		"the moved formula is cut too": {
 			"Texto.\n# T\n$$\nx\n***\n$$\nMás texto.\n***\n\n$$\ny\n$$\n",
-			"Texto.\n# T\n$$\nx\n---\n$$\nMás texto.\n---\n\n$$\ny\n$$\n",
+			"Texto.\n# T\n$$\nx\n***\n$$\nMás texto.\n---\n\n$$\ny\n$$\n",
 		},
 		// Un "***" que pasa a "---" cierra el ":::note": en la salida el
-		// "$$" abre una fórmula, que no viene de una posible fórmula de la
-		// entrada, y se marca.
+		// "$$" abriría una fórmula que en la entrada es texto del bloque. Se
+		// queda (antes se convertía y la fórmula nueva se marcaba).
 		"a formula below a :::note that a conversion ends": {
 			":::note\nnota\n***\n$$\nx\n***\n$$\n",
-			":::note\nnota\n---\n$$\nx\n***\n$$\n",
+			":::note\nnota\n***\n$$\nx\n***\n$$\n",
 		},
-		// Un "---" no termina un ~~~math: la fórmula movida se marca.
+		// El "***" es de la posible fórmula $$: convertido, la termina antes.
 		"a moved ~~~math is marked": {
 			"Texto.\n# T\n$$\n***\n~~~math\nx\n***\n~~~\n",
-			"Texto.\n# T\n$$\n---\n~~~math\nx\n***\n~~~\n",
+			"Texto.\n# T\n$$\n***\n~~~math\nx\n***\n~~~\n",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -136,9 +147,13 @@ func TestSeparatorsRule_Apply_FormulaMovedByAConversionAbove(t *testing.T) {
 func TestSeparatorsRule_Apply_SeparatorOnTheFirstLine(t *testing.T) {
 	rule := &SeparatorsRule{}
 	for name, tc := range map[string]struct{ input, want string }{
+		// El "***" de la primera línea, convertido, abre un frontmatter que
+		// cierra el "---": el "$$" de abajo, que en la entrada sigue a un
+		// "---" pegado a un párrafo (una posible fórmula), abriría una fórmula
+		// segura. Se queda.
 		"front matter closed by a ---": {
 			"***\ntexto\n---\n$$\nx\n***\n$$\n",
-			"---\ntexto\n---\n$$\nx\n***\n$$\n",
+			"***\ntexto\n---\n$$\nx\n***\n$$\n",
 		},
 		"front matter closed by a converted ***": {
 			"***\ntexto\n___\n$$\nx\n***\n$$\n",
@@ -150,7 +165,7 @@ func TestSeparatorsRule_Apply_SeparatorOnTheFirstLine(t *testing.T) {
 		},
 		"CRLF": {
 			"***\r\ntexto\r\n---\r\n$$\r\nx\r\n***\r\n$$\r\n",
-			"---\ntexto\r\n---\r\n$$\r\nx\r\n***\r\n$$\r\n",
+			"***\r\ntexto\r\n---\r\n$$\r\nx\r\n***\r\n$$\r\n",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -162,5 +177,49 @@ func TestSeparatorsRule_Apply_SeparatorOnTheFirstLine(t *testing.T) {
 				t.Errorf("Apply() =\n%q\nwant\n%q", got, tc.want)
 			}
 		})
+	}
+}
+
+// Lo que SeparatorsRule convierte no cambia qué líneas son de una fórmula,
+// en ninguno de los dos dialectos: la línea que lo haría se queda como se
+// escribió (casos de la sonda de la revisión de #579).
+func TestSeparatorsRule_Apply_KeepsWhichLinesAreFormulas(t *testing.T) {
+	rule := &SeparatorsRule{}
+	for name, tc := range map[string]struct{ input, want string }{
+		// f02199: el "* * *" convertido cerraba el "::::" sin cerrar, y el
+		// "$$", que en la entrada es texto del bloque, abría una fórmula sin
+		// cierre que se tragaba lo de abajo (build 0, fmt 1). El "- - -" de
+		// abajo sigue en el bloque y no es de ninguna fórmula: se convierte.
+		"f02199": {
+			"# A\n::::\n* * *\n\n$$\nTexto.\n- - -\n1. x\n",
+			"# A\n::::\n* * *\n\n$$\nTexto.\n---\n1. x\n",
+		},
+		// g0542: el "***" convertido terminaba antes la posible fórmula, y el
+		// "$$" que la cerraba abría otra que llegaba hasta el "y $$" de abajo
+		// y se tragaba "b".
+		"g0542": {
+			"Texto.\n# H\n$$\na\n***\n$$\nb\ny $$\n\nfin\n",
+			"Texto.\n# H\n$$\na\n***\n$$\nb\ny $$\n\nfin\n",
+		},
+		// Un "***" que no mueve ninguna fórmula se convierte como siempre.
+		"control": {
+			":::note\nnota\n:::\n\n***\n\n$$\nx\n$$\n",
+			":::note\nnota\n:::\n\n---\n\n$$\nx\n$$\n",
+		},
+	} {
+		for _, crlf := range []bool{false, true} {
+			input, want := tc.input, tc.want
+			if crlf {
+				input, want = strings.ReplaceAll(input, "\n", "\r\n"), strings.ReplaceAll(want, "\n", "\r\n")
+				want = strings.ReplaceAll(want, "---\r\n", "---\n")
+			}
+			got, err := rule.Apply(input)
+			if err != nil {
+				t.Fatalf("%s: Apply() error = %v", name, err)
+			}
+			if got != want {
+				t.Errorf("%s (crlf=%v): Apply() =\n%q\nwant\n%q", name, crlf, got, want)
+			}
+		}
 	}
 }

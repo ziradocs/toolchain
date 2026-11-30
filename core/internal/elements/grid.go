@@ -244,7 +244,7 @@ func (p *GridParser) parseTypedColumnFlex(ctx *ParseContext, startIndex int) *Pa
 			diags = append(diags, ctx.ErrorDiagnostic(result.Error, i, "parser"))
 		}
 		if result.Element != nil && result.ConsumedLines > 0 {
-			column.Elements = append(column.Elements, result.Element)
+			column.Elements = append(column.Elements, result.Elements()...)
 			consumed += result.ConsumedLines
 			i += result.ConsumedLines
 			continue

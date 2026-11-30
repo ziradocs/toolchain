@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/util"
 )
 
@@ -70,29 +69,22 @@ func TestNormalizerRulesKeepFormulasAsTheParserReadsThem(t *testing.T) {
 	}
 }
 
-// Lo que una regla reescribe justo arriba de una fórmula puede hacer que el
-// parser ya no la lea: HeadersRule convierte en "**B**" un "## B" pegado a un
-// "$$", y el "$$" queda en un párrafo, igual que antes. HeadersRule reescribe
-// como antes las líneas de abajo ("## C" pasa a "**C**"), pero SeparatorsRule,
-// que corre antes, ya dejó el "***" como se escribió, como si estuviera
-// apagada: el "***" corta el párrafo y el último "$$" abre una fórmula.
+// Lo que una regla reescribe justo arriba de una fórmula ya no hace que el
+// parser deje de leerla: HeadersRule convertía en "**B**" un "## B" pegado a
+// un "$$", y el "$$" quedaba en un párrafo, con "## C" convertido en "**C**"
+// y el "***" de abajo como se escribió. Ahora "## B" se queda, y la fórmula,
+// con "## C" y "***" adentro, es la que el parser lee sin normalizar.
 func TestNormalizerRuleAboveAFormula(t *testing.T) {
 	src := "---\ntitle: T\n---\n\n# S\n\n## A\n\ntexto\n## B\n$$\n## C\n***\n$$\n\nmas\n"
-	doc, _ := New(util.NewNoop()).Parse(src, "s.slidelang")
-	if doc == nil {
-		t.Fatalf("parse failed")
-	}
-	var texts []string
-	_ = ast.Walk(doc, func(n ast.Node) error {
-		if e, ok := n.(*ast.TextElement); ok {
-			texts = append(texts, e.Content)
+	for _, crlf := range []bool{false, true} {
+		in := src
+		if crlf {
+			in = strings.ReplaceAll(in, "\n", "\r\n")
 		}
-		return nil
-	})
-	if want := "texto **B** $$ **C**"; !contains(texts, want) {
-		t.Errorf("texts = %q, want %q among them", texts, want)
-	}
-	if formulas, _ := formulasAndTables(doc); len(formulas) != 1 || formulas[0] != "mas\n" {
-		t.Errorf("formulas = %q, want [\"mas\\n\"]", formulas)
+		assertFormulasAsParsed(t, in, "s.slidelang")
+		doc, _ := New(util.NewNoop()).Parse(in, "s.slidelang")
+		if formulas, _ := formulasAndTables(doc); len(formulas) != 1 || formulas[0] != "## C\n***" {
+			t.Errorf("formulas = %q, want [\"## C\\n***\"]", formulas)
+		}
 	}
 }

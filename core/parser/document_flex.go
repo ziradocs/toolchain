@@ -399,7 +399,7 @@ func (p *DocumentFlexParser) parseSectionBody(block *ast.ContentBlock) {
 			continue
 		}
 		if result.Element != nil {
-			block.Elements = append(block.Elements, result.Element)
+			block.Elements = append(block.Elements, result.Elements()...)
 			p.currentLine += result.ConsumedLines
 			p.addElementResultDiagnostics(ctx, result, startLine)
 			continue

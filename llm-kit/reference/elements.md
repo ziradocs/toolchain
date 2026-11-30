@@ -217,9 +217,13 @@ E = mc^2
 
 - **Block/display math only.** There is no inline math — `$x$` in the
   middle of a sentence is not parsed as math, it stays literal text. `$$`
-  must open the line; `$$formula$$` on a single line also works.
-- `<<end>>` closes the delimited form (a `---` slide separator or EOF also
-  ends it, but write `<<end>>`).
+  must open the line; `$$formula$$` on a single line also works, and text
+  after its closing `$$` (`$$E = mc^2$$.`) is a paragraph after the formula.
+- Close every `$$` block: one with no closing `$$` ends at the next `# ` or
+  `## ` heading (or `---`, or the end) with the warning `MATH002`.
+- `<<end>>` closes the delimited form (without it, the formula ends at the
+  next `# ` or `## ` heading, `---` or EOF with the warning `MATH002`, but
+  write `<<end>>`).
 - The optional `label:` line is recognized **only inside the `<<math>>`
   form** — it numbers the equation and makes it addressable by `\ref{...}`.
   The `$$` and ` ```math ` forms carry no metadata.

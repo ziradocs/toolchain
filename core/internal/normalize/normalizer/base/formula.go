@@ -4,6 +4,8 @@
 package base
 
 import (
+	"slices"
+	"sort"
 	"strings"
 	"sync/atomic"
 
@@ -106,14 +108,17 @@ type formulaScanner struct {
 	literal    bool
 	tildeAfter []int
 	marks      []bool
-	pos        int    // la siguiente línea por leer
-	para       bool   // la línea anterior es de un párrafo
-	unsure     bool   // y corta el párrafo solo en un documento
-	list       bool   // la línea anterior es de una lista, que sigue en un renglón sin marca
-	open       []byte // bloques ":::" abiertos: 'g' un grid, 'c' una columna, 'o' otro
-	gridEnd    bool   // cerró una columna: el grid sigue con otra columna o termina en ":::"
-	inFence    bool
-	tag, blank bool // la última marca es una etiqueta; hubo una línea vacía después
+	pos        int  // la siguiente línea por leer
+	para       bool // la línea anterior es de un párrafo
+	unsure     bool // y corta el párrafo solo en un documento
+	// el párrafo es el texto después de una fórmula de una línea, que una
+	// línea que abre con "$$" corta (attachTrailingText)
+	trailingPara bool
+	list         bool   // la línea anterior es de una lista, que sigue en un renglón sin marca
+	open         []byte // bloques ":::" abiertos: 'g' un grid, 'c' una columna, 'o' otro
+	gridEnd      bool   // cerró una columna: el grid sigue con otra columna o termina en ":::"
+	inFence      bool
+	tag, blank   bool // la última marca es una etiqueta; hubo una línea vacía después
 	// Una posible fórmula sin marcar sigue abierta (ver unsureFormula): '$'
 	// un bloque $$, 'a' un <<math>>, '~' un ~~~math con un fence de
 	// tildeFence tildes; 0 si no hay ninguna.
@@ -124,6 +129,9 @@ type formulaScanner struct {
 	// de las líneas como se escribieron (ver RewriteSeparatorsOutsideFormulas):
 	// una fórmula $$ o <<math>> que abre en una de ellas no se marca.
 	maybeLines, written []bool
+	// closeBelow son, para una posible fórmula $$ (0) o <<math>> (1), las
+	// líneas desde las que la cierra una de abajo (ver closesBelow).
+	closeBelow [2][]bool
 }
 
 func newFormulaScanner(lines []string, start int, literal bool) *formulaScanner {
@@ -192,7 +200,7 @@ func (s *formulaScanner) formulaAt(i int) bool {
 		return false
 	}
 	kind := s.formulaKind(i, line, special)
-	if kind == 0 || special || s.unsure && s.para {
+	if kind == 0 || special || s.unsure && s.para && kind != 'a' {
 		return false
 	}
 	return !s.moved(i, kind)
@@ -213,7 +221,7 @@ func (s *formulaScanner) formulaKind(i int, line string, special bool) byte {
 	switch {
 	case line == "<<math>>":
 		return 'a'
-	case s.para && !special && !s.unsure:
+	case s.para && !special && !s.unsure && (!s.trailingPara || !strings.HasPrefix(line, "$$")):
 	case strings.HasPrefix(line, "$$"):
 		return '$'
 	case tildeMathFence(line) != "":
@@ -240,6 +248,19 @@ func (s *formulaScanner) step() {
 	i := s.pos
 	s.pos = i + 1
 	line := strings.TrimSpace(s.lines[i])
+	if s.maybe != 0 && s.maybe != '~' && elements.FlexMathBoundary(line) && !s.closesBelow(i) {
+		// Una posible fórmula $$ o <<math>> que no llega a su cierre termina
+		// antes del límite de lámina o sección, como en closeFlexMath: sin
+		// las líneas en blanco de antes del límite, que se leen como fuera
+		// de ella.
+		s.maybe = 0
+		for j := i - 1; j > s.start && strings.TrimSpace(s.lines[j]) == "" && s.maybeLines != nil && s.maybeLines[j]; j-- {
+			s.maybeLines[j] = false
+		}
+		if i > 0 && strings.TrimSpace(s.lines[i-1]) == "" {
+			s.blank = true
+		}
+	}
 	if s.maybe != 0 {
 		// La posible fórmula sin marcar cierra como la cerraría el parser,
 		// con la línea como está: es la del texto que deja la regla (ver
@@ -309,7 +330,7 @@ func (s *formulaScanner) step() {
 		return
 	}
 	kind := s.formulaKind(i, line, special)
-	if special || s.unsure && s.para && kind != 0 || kind != 0 && s.moved(i, kind) {
+	if special || s.unsure && s.para && kind != 0 && kind != 'a' || kind != 0 && s.moved(i, kind) {
 		if s.maybeLines != nil && kind != 0 {
 			s.maybeLines[i] = true
 		}
@@ -325,18 +346,43 @@ func (s *formulaScanner) step() {
 		}
 		s.pos = end + 1
 		s.para, s.list = false, false
+		if kind == '$' && end == i {
+			// El texto que sigue al "$$" de una fórmula de una línea es un
+			// párrafo (MathParser lo lee con TextParser), que sigue en la
+			// línea de abajo, o el elemento que abre.
+			if trailing := dollarTrailing(s.lines[i], s.literal); trailing != "" {
+				if startsElement(trailing) {
+					// Otro elemento que empieza en la línea: una lista sigue.
+					s.list = startsListItem(trailing)
+				} else {
+					// El párrafo termina en una línea que abre con "$$", que
+					// abre otra fórmula (attachTrailingText).
+					s.para, s.trailingPara = true, true
+				}
+			}
+		}
 		return
 	}
 	switch {
 	case line == "":
 		s.para, s.list = false, false
+	case !s.para && tildeMathFence(line) != "":
+		// Un ~~~math sin cierre al principio de un elemento: MathParser no
+		// lo toma y la línea se descarta (FLEX001). Lo de abajo empieza otro
+		// elemento, no sigue un párrafo.
+		s.list = false
 	case s.para:
-		if interruptsParagraph(line) {
+		switch {
+		case interruptsParagraph(line):
 			s.para, s.list = false, startsListItem(line)
-		} else {
-			// "# ", "---", "***" o siete "#" con texto: un documento corta
-			// aquí el párrafo, una presentación no.
-			s.unsure = headingLevel(line) == 1 || line == "---" || isThematicBreak(line) ||
+		case isThematicBreak(line):
+			// TextParser corta el párrafo en un thematic break en los dos
+			// dialectos.
+			s.para = false
+		default:
+			// "# ", "---" o siete "#" con texto: un documento corta aquí el
+			// párrafo, una presentación no.
+			s.unsure = headingLevel(line) == 1 || line == "---" ||
 				strings.HasPrefix(line, "#######") && strings.TrimLeft(line, "#") != "" && strings.HasPrefix(strings.TrimLeft(line, "#"), " ")
 		}
 	case startsElement(line):
@@ -346,7 +392,7 @@ func (s *formulaScanner) step() {
 		// abre otro bloque para PointsParser (un "<!-- ... -->", por
 		// ejemplo) la corta y empieza un párrafo.
 	default:
-		s.para, s.list = true, false
+		s.para, s.list, s.trailingPara = true, false, false
 	}
 }
 
@@ -372,6 +418,34 @@ func (s *formulaScanner) unsureFormula(i int, line string, kind byte) {
 	case '~':
 		s.maybe, s.tildeFence = '~', len(tildeMathFence(line))
 	}
+}
+
+// closesBelow dice si alguna línea de i en adelante cierra la posible
+// fórmula $$ o <<math>> abierta antes de un "---" o del final, con las líneas
+// como están ahora en lines. Se calcula una vez por tipo, de abajo arriba, la
+// primera vez que se pregunta: una fórmula sin cierre con muchos límites
+// adentro no vuelve a recorrer el resto del documento en cada uno.
+func (s *formulaScanner) closesBelow(i int) bool {
+	idx := 0
+	if s.maybe == 'a' {
+		idx = 1
+	}
+	if s.closeBelow[idx] == nil {
+		below := make([]bool, len(s.lines)+1)
+		for j := len(s.lines) - 1; j >= 0; j-- {
+			line := strings.TrimSpace(s.lines[j])
+			switch {
+			case line == "---":
+				below[j] = false
+			case s.maybe == 'a':
+				below[j] = line == "<<end>>" || below[j+1]
+			default:
+				below[j] = dollarMathCloses(s.lines[j], line, s.literal) || below[j+1]
+			}
+		}
+		s.closeBelow[idx] = below
+	}
+	return s.closeBelow[idx][i]
 }
 
 // closesMaybe dice si la línea i cierra, inclusive, la posible fórmula
@@ -544,35 +618,69 @@ func isThematicBreak(line string) bool {
 }
 
 // closeDollarMath da la última línea del bloque $$ que abre lines[start]:
-// MathParser.parseDollarForm o, con math-source-v1, parseLiteral.
+// MathParser.parseDollarForm o, con math-source-v1, parseLiteral. Sin cierre
+// antes de un "---" o del final, el bloque termina antes del primer límite de
+// lámina o sección (elements.FlexMathBoundary), sin las líneas en blanco de
+// antes de ese límite.
 func closeDollarMath(lines []string, start int, literal bool) int {
 	if dollarMathOneLine(lines[start], literal) {
 		return start
 	}
-	end := start
+	return closeFlexMath(lines, start, func(raw, line string) bool { return dollarMathCloses(raw, line, literal) })
+}
+
+// closeFlexMath da la última línea de la fórmula $$ o <<math>> que abre
+// lines[start], con closes como su cierre: la línea que cierra, o, si ninguna
+// cierra antes de un "---" o del final, la última línea con texto antes del
+// primer límite (elements.FlexMathBoundary), del "---" o del final.
+func closeFlexMath(lines []string, start int, closes func(raw, line string) bool) int {
+	boundary, stop := -1, len(lines)
 	for j := start + 1; j < len(lines); j++ {
 		line := strings.TrimSpace(lines[j])
 		if line == "---" {
+			stop = j
 			break
 		}
-		end = j
-		if dollarMathCloses(lines[j], line, literal) {
-			break
+		if closes(lines[j], line) {
+			return j
 		}
+		if boundary < 0 && elements.FlexMathBoundary(line) {
+			boundary = j
+		}
+	}
+	end := stop
+	if boundary >= 0 {
+		end = boundary
+	}
+	end--
+	for end > start && strings.TrimSpace(lines[end]) == "" {
+		end--
 	}
 	return end
 }
 
 // dollarMathOneLine dice si la línea raw, que empieza con "$$", es una
-// fórmula de una línea.
+// fórmula de una línea (elements.SplitDollarLine).
 func dollarMathOneLine(raw string, literal bool) bool {
+	_, _, ok := elements.SplitDollarLine(dollarRest(raw, literal), literal)
+	return ok
+}
+
+// dollarRest es lo que sigue al "$$" de apertura de la línea raw, como lo lee
+// MathParser: recortado o, con math-source-v1 (parseLiteral), sin el "\r" de
+// CRLF, que es del final de la línea.
+func dollarRest(raw string, literal bool) string {
 	if literal {
-		// parseLiteral: el "\r" de CRLF es del final de la línea.
-		rest := strings.TrimSuffix(strings.TrimPrefix(strings.TrimLeft(raw, " \t"), "$$"), "\r")
-		return strings.HasSuffix(rest, "$$") && len(rest) >= 2
+		return strings.TrimSuffix(strings.TrimPrefix(strings.TrimLeft(raw, " \t"), "$$"), "\r")
 	}
-	rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "$$"))
-	return strings.HasSuffix(rest, "$$") && rest != "$$"
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "$$"))
+}
+
+// dollarTrailing es el texto que sigue a una fórmula de una línea que abre la
+// línea raw, o "".
+func dollarTrailing(raw string, literal bool) string {
+	_, trailing, _ := elements.SplitDollarLine(dollarRest(raw, literal), literal)
+	return trailing
 }
 
 // dollarMathCloses dice si la línea raw (line, recortada), que no es "---",
@@ -585,20 +693,9 @@ func dollarMathCloses(raw, line string, literal bool) bool {
 }
 
 // closeAngleMath da la última línea del bloque <<math>> que abre lines[start]
-// (MathParser.parseAngleForm en flex).
+// (MathParser.parseAngleForm en flex), como closeDollarMath.
 func closeAngleMath(lines []string, start int) int {
-	end := start
-	for j := start + 1; j < len(lines); j++ {
-		line := strings.TrimSpace(lines[j])
-		if line == "---" {
-			break
-		}
-		end = j
-		if line == "<<end>>" {
-			break
-		}
-	}
-	return end
+	return closeFlexMath(lines, start, func(_, line string) bool { return line == "<<end>>" })
 }
 
 // tildeMathFence es mathFenceOpening (core/internal/elements/math.go) para
@@ -706,6 +803,69 @@ func (m *MathSource) RewriteSeparatorsOutsideFormulas(lines []string, rewrite fu
 }
 
 func (m *MathSource) rewriteOutsideFormulas(lines []string, rewrite func(out []string, math func(int) bool) bool, separators bool) ([]string, bool) {
+	// Las líneas que keepFormulas deja como se escribieron se quedan así en
+	// la vuelta siguiente: la regla las lee como de una fórmula, y lo que
+	// reescribe abajo lo decide con ellas como están.
+	var frozen []bool
+	var frozenRewrite map[int]string
+	// Las lecturas que se pueden hacer: maxKeepWork líneas en total, y al
+	// menos minKeepScans.
+	budget := max(minKeepScans, maxKeepWork/max(len(lines), 1))
+	for round := 1; ; round++ {
+		out, modified := m.rewritePasses(lines, rewrite, separators, frozen)
+		if !modified {
+			if frozenRewrite == nil {
+				return lines, false
+			}
+			// keepFormulas reescribe en out: no en lines, que es del que
+			// llama.
+			out = append([]string(nil), lines...)
+		}
+		rewrites := append([]string(nil), out...)
+		kept, reverted, ok := m.keepFormulas(lines, out, frozenRewrite, &budget)
+		if !ok {
+			keepBudgetHits.Add(1)
+			return lines, false
+		}
+		if len(reverted) == 0 {
+			return kept, !slices.Equal(kept, lines)
+		}
+		if round == maxKeepRounds {
+			keepRoundLimitHits.Add(1)
+			return kept, !slices.Equal(kept, lines)
+		}
+		if frozen == nil {
+			frozen = make([]bool, len(lines))
+			frozenRewrite = map[int]string{}
+		}
+		for _, k := range reverted {
+			frozen[k] = true
+			if _, ok := frozenRewrite[k]; !ok {
+				frozenRewrite[k] = rewrites[k]
+			}
+		}
+	}
+}
+
+// maxKeepRounds es el tope de vueltas de rewriteOutsideFormulas. Las lecturas
+// de una salida que hace keepFormulas en todas ellas suman a lo más
+// maxKeepWork líneas (y al menos minKeepScans lecturas). Pasado eso, la regla
+// no reescribe nada en la fuente: una fuente así (miles de "## X" pegados a un
+// "$$", cientos de separadores en bloques sin cerrar encima de fórmulas) no se
+// lee miles de veces. keepRoundLimitHits y
+// keepBudgetHits cuentan las veces que se llegó a cada uno, para las pruebas.
+const (
+	maxKeepRounds = 4
+	minKeepScans  = 48
+	maxKeepWork   = 2_000_000
+)
+
+var keepRoundLimitHits, keepBudgetHits atomic.Int64
+
+// rewritePasses es una vuelta de rewriteOutsideFormulas: rewrite sobre una
+// copia de lines, con las líneas de frozen leídas como de una fórmula, y otra
+// pasada si el frontmatter se movió (ver RewriteOutsideFormulas).
+func (m *MathSource) rewritePasses(lines []string, rewrite func(out []string, math func(int) bool) bool, separators bool, frozen []bool) ([]string, bool) {
 	analyzer := NewDocumentAnalyzer()
 	start := analyzer.SkipFrontmatter(lines)
 	literal := m.mathSource || DeclaresMathSource(lines[:start])
@@ -720,7 +880,11 @@ func (m *MathSource) rewriteOutsideFormulas(lines []string, rewrite func(out []s
 			}
 			s.written = written.maybeLines
 		}
-		modified := rewrite(out, s.marked)
+		math := s.marked
+		if frozen != nil {
+			math = func(i int) bool { return frozen[i] || s.marked(i) }
+		}
+		modified := rewrite(out, math)
 		if !modified {
 			return lines, false
 		}
@@ -735,6 +899,200 @@ func (m *MathSource) rewriteOutsideFormulas(lines []string, rewrite func(out []s
 		}
 		start, literal = outStart, outLiteral
 	}
+}
+
+// keepFormulas deja como se escribió cada línea de out (lines reescritas en
+// su lugar) cuya reescritura cambia qué líneas son de una fórmula: un
+// "* * *" que pasa a "---" y cierra un "::::" sin cerrar, y debajo un "$$"
+// abre una fórmula que en la entrada era texto del bloque; un "***" que pasa
+// a "---" en una posible fórmula, y el "$$" que la cerraba abre otra que se
+// traga lo de abajo; un "## B" pegado a un "$$" que pasa a "**B**" y deja el
+// "$$" en un párrafo. Una posible fórmula (formulaScanner.unsureFormula), que
+// el parser lee en uno de los dos dialectos, cuenta: su principio y su final
+// tampoco cambian. Tampoco queda reescrita una línea de una fórmula de out:
+// la regla la leyó fuera de una fórmula que una reescritura de arriba quitó y
+// que aquí vuelve.
+//
+// En la primera línea de out que cambia vuelve como se escribió, de las
+// reescritas más cercanas (arriba o abajo: un "## X" de abajo que pasa a
+// "**X**" quita el límite donde terminaba una fórmula sin cierre), la
+// primera que así la deja como en lines, o la más cercana de arriba; y out
+// se vuelve a leer, hasta que ninguna cambia. Al final cada una que volvió
+// (y cada una de frozen, con su reescritura, de una vuelta anterior) se
+// reescribe otra vez si así ya no cambia nada. Devuelve out y las líneas que
+// volvieron, y ok en false si se acabaron las lecturas de budget.
+func (m *MathSource) keepFormulas(lines, out []string, frozen map[int]string, budget *int) ([]string, []int, bool) {
+	if len(out) != len(lines) || !mayOpenFormula(out) && len(frozen) == 0 {
+		return out, nil, true
+	}
+	analyzer := NewDocumentAnalyzer()
+	start := analyzer.SkipFrontmatter(lines)
+	in := formulaRanks(lines, start, m.mathSource || DeclaresMathSource(lines[:start]))
+	var rewritten, reverted []int
+	for j := range out {
+		if out[j] != lines[j] {
+			rewritten = append(rewritten, j)
+		}
+	}
+	// firstMoved da la primera línea de out que cambia, -1 si ninguna, o -2
+	// si ya no quedan lecturas.
+	firstMoved := func() int {
+		if *budget <= 0 {
+			return -2
+		}
+		*budget--
+		outStart := analyzer.SkipFrontmatter(out)
+		ranks := formulaRanks(out, outStart, m.mathSource || DeclaresMathSource(out[:outStart]))
+		for j := range out {
+			if ranks[j] != in[j] || ranks[j] == 2 && out[j] != lines[j] {
+				return j
+			}
+		}
+		return -1
+	}
+	rewrites := append([]string(nil), out...)
+	for {
+		d := firstMoved()
+		if d == -2 {
+			return nil, nil, false
+		}
+		if d == -1 {
+			break
+		}
+		if len(rewritten) == 0 {
+			// Nada reescrito: no lo cambió la regla.
+			break
+		}
+		r := sort.SearchInts(rewritten, d+1) - 1
+		pick := -1
+		for _, c := range nearestRewritten(rewritten, r, keepCandidates) {
+			k := rewritten[c]
+			out[k] = lines[k]
+			nd := firstMoved()
+			if nd == -2 {
+				return nil, nil, false
+			}
+			if nd == -1 || nd > d {
+				pick = c
+				break
+			}
+			out[k] = rewrites[k]
+		}
+		if pick < 0 {
+			pick = max(r, 0)
+		}
+		k := rewritten[pick]
+		out[k] = lines[k]
+		reverted = append(reverted, k)
+		rewritten = append(rewritten[:pick], rewritten[pick+1:]...)
+	}
+	candidates := map[int]string{}
+	for _, k := range reverted {
+		candidates[k] = rewrites[k]
+	}
+	for k, v := range frozen {
+		if out[k] == lines[k] {
+			candidates[k] = v
+		}
+	}
+	for pass, changed := 0, true; changed && pass < keepRefinePasses; pass++ {
+		changed = false
+		for _, k := range sortedKeys(candidates) {
+			if out[k] != lines[k] {
+				continue
+			}
+			out[k] = candidates[k]
+			switch firstMoved() {
+			case -2:
+				return nil, nil, false
+			case -1:
+				changed = true
+			default:
+				out[k] = lines[k]
+			}
+		}
+	}
+	kept := reverted[:0]
+	for _, k := range reverted {
+		if out[k] == lines[k] {
+			kept = append(kept, k)
+		}
+	}
+	return out, kept, true
+}
+
+// sortedKeys da las llaves de m en orden.
+func sortedKeys(m map[int]string) []int {
+	keys := make([]int, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Ints(keys)
+	return keys
+}
+
+// nearestRewritten da hasta n índices de rewritten, de los más cercanos a la
+// posición r (el último índice en o arriba de la línea que se mueve, -1 si no
+// hay) hacia afuera, primero el de arriba.
+func nearestRewritten(rewritten []int, r, n int) []int {
+	var out []int
+	up, down := r, r+1
+	for len(out) < n && (up >= 0 || down < len(rewritten)) {
+		if up >= 0 {
+			out = append(out, up)
+			up--
+		}
+		if len(out) < n && down < len(rewritten) {
+			out = append(out, down)
+			down++
+		}
+	}
+	return out
+}
+
+// keepCandidates son las líneas reescritas que keepFormulas prueba por cada
+// línea que cambia, y keepRefinePasses las veces que intenta reescribir otra
+// vez las que volvieron.
+const (
+	keepCandidates   = 4
+	keepRefinePasses = 2
+)
+
+// mayOpenFormula dice si alguna línea de lines puede abrir una fórmula: sin
+// "$$", "<<math>>" ni "~~~", ninguna reescritura mueve una.
+func mayOpenFormula(lines []string) bool {
+	for _, line := range lines {
+		if strings.Contains(line, "$$") || strings.Contains(line, "<<math>>") || strings.Contains(line, "~~~") {
+			return true
+		}
+	}
+	return false
+}
+
+// formulaRanks da, para cada línea, 2 si es de una fórmula, 1 si es de una
+// posible fórmula sin marcar y 0 si no es de ninguna.
+func formulaRanks(lines []string, start int, literal bool) []byte {
+	s := newFormulaScanner(lines, start, literal)
+	s.maybeLines = make([]bool, len(lines))
+	for s.pos < len(lines) {
+		s.step()
+	}
+	ranks := make([]byte, len(lines))
+	for j := range lines {
+		ranks[j] = s.rank(j)
+	}
+	return ranks
+}
+
+// rank es formulaRanks de la línea j, ya leída.
+func (s *formulaScanner) rank(j int) byte {
+	switch {
+	case s.marks[j]:
+		return 2
+	case s.maybeLines[j]:
+		return 1
+	}
+	return 0
 }
 
 // maxFrontmatterPasses es el tope de pasadas de RewriteOutsideFormulas. Con

@@ -125,9 +125,34 @@ func keptLines(in, out []string) []bool {
 	return kept
 }
 
+// conversionMovesFormula dice si convertir en "---" el separador de la línea j
+// de out cambiaría qué líneas son de una fórmula (o de una posible fórmula)
+// respecto de in, o dejaría en una fórmula una línea que la regla reescribió:
+// es lo que SeparatorsRule deja como se escribió.
+func conversionMovesFormula(in, out []string, j int, mathSource bool) bool {
+	tmp := append([]string(nil), out...)
+	tmp[j] = "---"
+	analyzer := base.NewDocumentAnalyzer()
+	inStart, tmpStart := analyzer.SkipFrontmatter(in), analyzer.SkipFrontmatter(tmp)
+	inRanks := base.FormulaRanks(in, inStart, mathSource || base.DeclaresMathSource(in[:inStart]))
+	tmpRanks := base.FormulaRanks(tmp, tmpStart, mathSource || base.DeclaresMathSource(tmp[:tmpStart]))
+	for k := range tmp {
+		if tmpRanks[k] != inRanks[k] || tmpRanks[k] == 2 && tmp[k] != in[k] {
+			return true
+		}
+	}
+	return false
+}
+
 // Lo que cada regla deja como se escribió se lee en su propia salida: ninguna
-// regla cambia una línea que en el texto que deja es de una fórmula, y
-// SeparatorsRule convierte en "---" todo separador que en ese texto no lo es.
+// regla cambia una línea que en el texto que deja es de una fórmula, ninguna
+// de las que reescriben en su lugar cambia qué líneas son de una fórmula (o de
+// una posible fórmula), y
+// SeparatorsRule convierte en "---" todo separador que en ese texto no lo es,
+// salvo que la conversión haga eso, que el front matter de la salida no sea
+// el de la entrada (un "***" en la primera línea que pasa a "---") o que la
+// regla se haya quedado sin lecturas (ver maxKeepWork) y deje la fuente como
+// se escribió.
 // La marca de la salida es la de ReferenceFormulaLines, con el front matter y
 // math-source-v1 de la salida.
 //
@@ -152,7 +177,19 @@ func TestRulesLeaveTheFormulasOfTheirOutput(t *testing.T) {
 		"*structure.MarkdownSlideStructureRule": true,
 	}
 	known := map[string]int{}
+	// Las reglas que reescriben en su lugar con RewriteOutsideFormulas: en
+	// ellas ninguna línea que no es de una fórmula lo es en la salida.
+	inPlaceRules := map[string]bool{
+		"*structure.SeparatorsRule":   true,
+		"*content.HeadersRule":        true,
+		"*content.TitleSubtitleRule":  true,
+		"*content.InlineHTMLTagsRule": true,
+		"*enhancement.GraphicsRule":   true,
+		"*enhancement.ImagesRule":     true,
+	}
 	limitHits := base.FrontmatterPassLimitHits()
+	roundHits := base.KeepRoundLimitHits()
+	revertHits := base.KeepBudgetHits()
 	total := 0
 	for k := 0; k < n; k++ {
 		src, declared := formulaProbeSource(r)
@@ -162,22 +199,39 @@ func TestRulesLeaveTheFormulasOfTheirOutput(t *testing.T) {
 			if s, ok := rule.(interface{ SetMathSource(bool) }); ok {
 				s.SetMathSource(mathSource)
 			}
+			budgetBefore := base.KeepBudgetHits()
 			got, err := rule.Apply(src)
 			if err != nil {
 				continue
 			}
+			// Sin lecturas, la regla deja la fuente como se escribió: ahí no
+			// se le pide convertir los separadores.
+			ruleOff := base.KeepBudgetHits() != budgetBefore
 			out := strings.Split(got, "\n")
 			start := analyzer.SkipFrontmatter(out)
-			marks := base.ReferenceFormulaLines(out, start, mathSource || base.DeclaresMathSource(out[:start]))
+			outLiteral := mathSource || base.DeclaresMathSource(out[:start])
+			marks := base.ReferenceFormulaLines(out, start, outLiteral)
 			kept := keptLines(in, out)
 			name := fmt.Sprintf("%T", rule)
 			separators := name == "*structure.SeparatorsRule"
+			// Las reglas del front matter (YamlEscapingRule) pueden cambiar
+			// math-source-v1: ahí no se comparan.
+			var inRanks, outRanks []byte
+			inStart := analyzer.SkipFrontmatter(in)
+			inLiteral := mathSource || base.DeclaresMathSource(in[:inStart])
+			if len(in) == len(out) && inLiteral == outLiteral && inPlaceRules[name] {
+				inRanks = base.FormulaRanks(in, inStart, inLiteral)
+				outRanks = base.FormulaRanks(out, start, outLiteral)
+			}
 			for j, line := range out {
 				kind := ""
 				switch {
 				case marks[j] && !kept[j]:
 					kind = name + " reescribió una línea de fórmula"
-				case separators && !marks[j] && strings.TrimSpace(line) != "---" && isSeparator(strings.TrimSpace(line)):
+				case inRanks != nil && outRanks[j] != inRanks[j]:
+					kind = name + " cambió qué líneas son de una fórmula"
+				case separators && !marks[j] && strings.TrimSpace(line) != "---" && isSeparator(strings.TrimSpace(line)) &&
+					start == inStart && !ruleOff && !conversionMovesFormula(in, out, j, mathSource):
 					kind = name + " dejó un separador fuera de fórmula"
 				}
 				if kind == "" {
@@ -201,6 +255,12 @@ func TestRulesLeaveTheFormulasOfTheirOutput(t *testing.T) {
 	}
 	for name, c := range known {
 		t.Logf("%s, fuera de la prueba: %d fuentes", name, c)
+	}
+	if hits := base.KeepBudgetHits() - revertHits; hits != 0 {
+		t.Logf("rewriteOutsideFormulas se quedó sin lecturas %d veces", hits)
+	}
+	if hits := base.KeepRoundLimitHits() - roundHits; hits != 0 {
+		t.Logf("rewriteOutsideFormulas llegó %d veces a su tope de vueltas", hits)
 	}
 	if hits := base.FrontmatterPassLimitHits() - limitHits; hits != 0 {
 		t.Errorf("RewriteOutsideFormulas llegó %d veces a su tope de pasadas", hits)

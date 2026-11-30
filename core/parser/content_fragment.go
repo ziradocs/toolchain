@@ -137,7 +137,7 @@ func ParseMarkdownContent(markdown string, options ContentOptions) ([]ast.Elemen
 				return nil, diags
 			}
 		}
-		nodes = append(nodes, result.Element)
+		nodes = append(nodes, result.Elements()...)
 		i += result.ConsumedLines
 	}
 	for _, d := range diags {

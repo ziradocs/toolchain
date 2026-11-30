@@ -10,7 +10,11 @@ import (
 )
 
 // ReferenceFormulaLines es FormulaLines como quedó en el primer commit de
-// #579, en un bucle sobre lines fijas, sin el formulaScanner. Es la
+// #579, en un bucle sobre lines fijas, sin el formulaScanner, con la fórmula
+// de una línea con texto después y la que no llega a su cierre de después
+// (closeDollarMath, closeAngleMath), y lo que sigue a un thematic break, a un
+// ~~~math sin cierre y a un <<math>> debajo de un párrafo como lo lee el
+// parser. Es la
 // referencia de las pruebas: la marca de FormulaLines no debe moverse, y lo
 // que una regla deja como se escribió se compara con la marca de su salida
 // leída con esta función.
@@ -19,11 +23,12 @@ var ReferenceFormulaLines = referenceFormulaLines
 func referenceFormulaLines(lines []string, start int, literal bool) []bool {
 	out := make([]bool, len(lines))
 	tildeAfter := longestTildeLineAfter(lines)
-	para := false    // la línea anterior es de un párrafo
-	unsure := false  // y corta el párrafo solo en un documento
-	list := false    // la línea anterior es de una lista, que sigue en un renglón sin marca
-	var open []byte  // bloques ":::" abiertos: 'g' un grid, 'c' una columna, 'o' otro
-	gridEnd := false // cerró una columna: el grid sigue con otra columna o termina en ":::"
+	para := false         // la línea anterior es de un párrafo
+	unsure := false       // y corta el párrafo solo en un documento
+	trailingPara := false // el párrafo es el texto después de una fórmula de una línea
+	list := false         // la línea anterior es de una lista, que sigue en un renglón sin marca
+	var open []byte       // bloques ":::" abiertos: 'g' un grid, 'c' una columna, 'o' otro
+	gridEnd := false      // cerró una columna: el grid sigue con otra columna o termina en ":::"
 	inFence := false
 	tag, blank := false, false // la última marca es una etiqueta; hubo una línea vacía después
 	// advance lleva la cerca y la etiqueta de SpecialBlockLines por una línea
@@ -102,7 +107,7 @@ func referenceFormulaLines(lines []string, start int, literal bool) []bool {
 		switch {
 		case line == "<<math>>":
 			end = closeAngleMath(lines, i)
-		case para && !special && !unsure:
+		case para && !special && !unsure && (!trailingPara || !strings.HasPrefix(line, "$$")):
 		case strings.HasPrefix(line, "$$"):
 			end = closeDollarMath(lines, i, literal)
 		case tildeMathFence(line) != "":
@@ -110,7 +115,7 @@ func referenceFormulaLines(lines []string, start int, literal bool) []bool {
 				end = closeTildeMath(lines, i, fence)
 			}
 		}
-		if special || unsure && para && end >= i {
+		if special || unsure && para && end >= i && line != "<<math>>" {
 			// Justo después de una etiqueta <<...>>, hasta la línea vacía, no
 			// se sabe si el parser lee una fórmula: depende de dónde termina
 			// cada etiqueta. Tampoco después de una línea que solo en un
@@ -129,20 +134,38 @@ func referenceFormulaLines(lines []string, start int, literal bool) []bool {
 			for j := i; j <= end; j++ {
 				out[j] = true
 			}
-			i = end
 			para, list = false, false
+			if end == i && strings.HasPrefix(line, "$$") {
+				// El texto después del "$$" de una fórmula de una línea es un
+				// párrafo, salvo que abra otro elemento.
+				if trailing := dollarTrailing(lines[i], literal); trailing != "" {
+					if startsElement(trailing) {
+						list = startsListItem(trailing)
+					} else {
+						para, trailingPara = true, true
+					}
+				}
+			}
+			i = end
 			continue
 		}
 		switch {
 		case line == "":
 			para, list = false, false
+		case !para && tildeMathFence(line) != "":
+			// Un ~~~math sin cierre al principio de un elemento se descarta.
+			list = false
 		case para:
-			if interruptsParagraph(line) {
+			switch {
+			case interruptsParagraph(line):
 				para, list = false, startsListItem(line)
-			} else {
-				// "# ", "---", "***" o siete "#" con texto: un documento corta
-				// aquí el párrafo, una presentación no.
-				unsure = headingLevel(line) == 1 || line == "---" || isThematicBreak(line) ||
+			case isThematicBreak(line):
+				// Un thematic break corta el párrafo en los dos dialectos.
+				para = false
+			default:
+				// "# ", "---" o siete "#" con texto: un documento corta aquí
+				// el párrafo, una presentación no.
+				unsure = headingLevel(line) == 1 || line == "---" ||
 					strings.HasPrefix(line, "#######") && strings.TrimLeft(line, "#") != "" && strings.HasPrefix(strings.TrimLeft(line, "#"), " ")
 			}
 		case startsElement(line):
@@ -152,7 +175,7 @@ func referenceFormulaLines(lines []string, start int, literal bool) []bool {
 			// abre otro bloque para PointsParser (un "<!-- ... -->", por
 			// ejemplo) la corta y empieza un párrafo.
 		default:
-			para, list = true, false
+			para, list, trailingPara = true, false, false
 		}
 	}
 	return out
@@ -181,3 +204,15 @@ func MarkedInOrder(lines []string, start int, literal, written bool) []bool {
 	}
 	return out
 }
+
+// FormulaRanks es formulaRanks: 2 en una línea de una fórmula, 1 en una de una
+// posible fórmula sin marcar, 0 en las demás.
+var FormulaRanks = formulaRanks
+
+// KeepRoundLimitHits dice cuántas veces rewriteOutsideFormulas llegó a su
+// tope de vueltas.
+func KeepRoundLimitHits() int64 { return keepRoundLimitHits.Load() }
+
+// KeepBudgetHits dice cuántas veces rewriteOutsideFormulas se quedó sin
+// lecturas y no reescribió nada.
+func KeepBudgetHits() int64 { return keepBudgetHits.Load() }
