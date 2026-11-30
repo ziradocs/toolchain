@@ -1741,6 +1741,18 @@ ending at `:::`, the next `::: column` or a strict slide boundary (a `## Heading
 The parser fills `ColumnElement.elements` and leaves `content` empty. A
 property line, a `SECTION` heading or a nested grid inside a typed column is an
 error, and a heading line is plain text (`TextElement`), never a typed heading.
+In the HTML, the PDF and the DOCX of a document, an unindented `## x`, `### x`
+or `#### x` line in a column, raw or typed, is a column subtitle: its text
+without the `#`, in bold, as a paragraph of its own (`<p
+class="grid-column-subtitle"><strong>x</strong></p>`). It is not a heading: it
+has no id, it is not in the table of contents and a `#id` link does not reach
+it. Whether a line is a subtitle is decided on the source, before `{{variables}}`
+are substituted. A line with five `#`, a `<h3>` written in the source and, in a
+raw column, an indented line stay text as written (in a typed column the parser
+drops a line's indentation, so an indented `### x` is a subtitle there). In a
+typed column the subtitle is the whole text element the line starts (the parser
+joins to it the lines that follow up to a blank line in flex, and the whole
+`TEXT` in strict). A SlideLang deck draws the line as written.
 `slidelang fmt` writes a column with `elements` as `<<column typed>>` and
 round-trips it, `nodeId` included. This adds no schema field or version:
 `ColumnElement.elements` is part of the 2.14.0 contract. See

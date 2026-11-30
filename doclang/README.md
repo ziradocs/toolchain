@@ -114,8 +114,9 @@ strict `SECTION`'s `id:`). A relative link, or an
 inside a grid column (raw or typed) is a column subtitle in DOCX: Word shows its text in bold,
 without the `#`, kept with the next paragraph, and it is not a heading (no heading style, no
 outline level, no bookmark), so it is not in the table of contents or Word's navigation pane
-and no `#anchor` link reaches it. HTML and PDF still show the line as written (`### Notas`),
-because there it is text with no id. In a typed column the subtitle is the whole text element
+and no `#anchor` link reaches it. HTML and PDF draw it the same way: a bold paragraph without
+the `#` (`<p class="grid-column-subtitle">`), with no id, outside the table of contents; before,
+they showed the line as written (`### Notas`). In a typed column the subtitle is the whole text element
 the line starts: the line plus whatever the parser joins to it. In flex that is the lines that
 follow up to a blank line; in strict it is the whole `TEXT`, blank lines included, so in strict
 a subtitle stands alone only in its own `TEXT`. v2.62 and earlier wrote it as a Word heading with its own
