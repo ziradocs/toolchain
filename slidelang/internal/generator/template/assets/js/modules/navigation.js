@@ -261,30 +261,41 @@ const SlideNavigation = {
     // Se ve una lámina a la vez, así que un vínculo a un id que está en
     // otra lámina (un \ref a una figura, una tabla o una ecuación, o un
     // vínculo a un encabezado) no llevaba a ningún lado: la lámina del
-    // destino seguía oculta. Ahora lleva a esa lámina. Un vínculo dentro de
-    // la misma lámina, o a un id que no está en ninguna, sigue como siempre.
+    // destino seguía oculta. Ahora lleva a esa lámina y, como una lámina
+    // larga tiene su propio scroll y preventDefault quita el del navegador,
+    // desplaza la lámina hasta el destino. Un vínculo dentro de la misma
+    // lámina, o a un id que no está en ninguna, sigue como siempre.
     handleAnchorClick: function(e) {
         if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         const link = e.target && e.target.closest ? e.target.closest('a[href^="#"]') : null;
         if (!link) return;
-        const index = this.slideIndexOf(link.getAttribute('href').slice(1));
+        const target = this.anchorTarget(link.getAttribute('href').slice(1));
+        const index = this.slideIndexOf(target);
         if (index < 0 || index === this.currentSlide) return;
         e.preventDefault();
         this.goToSlide(index);
+        if (this.currentSlide === index && target.scrollIntoView) {
+            target.scrollIntoView({ block: 'nearest' });
+        }
     },
 
-    // slideIndexOf es el índice de la lámina que contiene el elemento con
-    // ese id (el fragmento de un href, decodificado), o -1.
-    slideIndexOf: function(fragment) {
-        if (!fragment || !this.slides) return -1;
+    // anchorTarget es el elemento con el id del fragmento de un href
+    // (decodificado), o null.
+    anchorTarget: function(fragment) {
+        if (!fragment) return null;
         let id = fragment;
         try {
             id = decodeURIComponent(fragment);
         } catch (err) {
             // Un fragmento con un % suelto se busca tal cual.
         }
-        const target = document.getElementById(id);
-        const slide = target && target.closest ? target.closest('.slidelang-slide') : null;
+        return document.getElementById(id);
+    },
+
+    // slideIndexOf es el índice de la lámina que contiene target, o -1.
+    slideIndexOf: function(target) {
+        if (!target || !this.slides) return -1;
+        const slide = target.closest ? target.closest('.slidelang-slide') : null;
         if (!slide) return -1;
         return Array.prototype.indexOf.call(this.slides, slide);
     },

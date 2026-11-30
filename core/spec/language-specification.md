@@ -1026,7 +1026,8 @@ reserving label anchors. A deck draws a numbered labeled object (a figure, a tab
 equation whose label the cross-reference pass numbered) with the same `id` a document gives
 it: on the `<img>` (or the blocked-image marker), the `<table>` and the equation block. A label
 whose anchor is empty draws no `id`. Only one slide is shown at a time, so the viewer follows a
-link to an `id` on another slide (a `\ref`, or a link to a heading) by going to that slide; a
+link to an `id` on another slide (a `\ref`, or a link to a heading) by going to that slide and
+scrolling it to the target; a
 link to an `id` on the current slide, or to one that is on no slide, behaves as before. In the
 PDF the link goes to the page of that slide. Because headings do not reserve label anchors, a
 label whose anchor is a heading's (`### Intro` and `label: "heading:intro"` both give
