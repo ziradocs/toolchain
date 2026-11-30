@@ -23,6 +23,9 @@ func TestMarkdownCodeFenceIsLongerThanItsContent(t *testing.T) {
 		// (cierre corto): va de tildes.
 		"a\n```":      "~~~",
 		"a\n```\n~~~": "````",
+		// Una ``` y después una sección: columnOpenCut podría cortarla según lo
+		// que venga después en el documento.
+		"```js\nx\n```\n## B": "~~~",
 	} {
 		if got := markdownCodeFence(content); got != want {
 			t.Errorf("markdownCodeFence(%q) = %q, want %q", content, got, want)

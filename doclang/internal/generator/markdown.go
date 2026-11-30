@@ -1151,8 +1151,17 @@ func markdownCodeFence(content string) string {
 		all := append(append([]string{f}, lines...), f)
 		return f, columnFenceEnd(all, 0, c, n) == len(all)-1
 	}
+	// Como fence.For: con una ``` exacta y después una línea que corta una
+	// lámina o abre una sección, de tildes si se puede (columnOpenCut).
+	risky, exact := false, false
+	for _, line := range lines {
+		t := strings.TrimSpace(line)
+		h := len(t) - len(strings.TrimLeft(t, "#"))
+		exact = exact || t == "```"
+		risky = risky || exact && (t == "---" || h > 0 && h <= 6 && h < len(t) && t[h] == ' ')
+	}
 	f, ok := try('`')
-	if !ok {
+	if !ok || risky {
 		if t, ok := try('~'); ok {
 			return t
 		}

@@ -1369,7 +1369,7 @@ func formatCodeGroup(e *ast.CodeGroupElement) (string, error) {
 		// (fence.For); antes no tenía forma y fmt la rechazaba.
 		f, ok := fence.For(cb.Content)
 		if !ok {
-			return "", newUnsupported("code_group", "the tab has a lone line of backticks and a lone line of tildes, so no fence reads it back the same")
+			return "", newUnsupported("code_group", "no code fence reads the tab back the same (it holds a lone line of tildes and a line of backticks that would end a backtick fence early)")
 		}
 		fmt.Fprintf(&b, "%s%s", f, cb.Language)
 		if cb.Label != "" {

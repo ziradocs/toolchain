@@ -493,7 +493,25 @@ func Lines(lines []string, skip []bool) []bool {
 // End), va de tildes, con la misma regla. ok es false si las dos la
 // cerrarían antes (el contenido guarda una ``` suelta y una ~~~ suelta):
 // ninguna cerca se relee igual.
+//
+// Si content guarda una ``` exacta y después una línea que corta una lámina
+// o abre una sección, va de tildes cuando se relee igual: con backticks,
+// openCut podría cerrar la cerca en esa ``` según las cercas que vengan
+// después en el documento. Si las tildes tampoco sirven, va de backticks, y
+// el fmt de los CLIs relee el documento completo antes de escribirlo.
 func For(content string) (f string, ok bool) {
+	return forContent(content, true)
+}
+
+// ForBackticksFirst es For sin preferir tildes para una ``` exacta seguida
+// de un corte: el formatter la usa cuando el documento tiene una línea de
+// texto que abriría una cerca de tildes (una ~~~ decorativa sin cierre),
+// porque una cerca de tildes escrita después la cerraría al releer.
+func ForBackticksFirst(content string) (f string, ok bool) {
+	return forContent(content, false)
+}
+
+func forContent(content string, preferTildes bool) (f string, ok bool) {
 	lines := strings.Split(content, "\n")
 	try := func(c byte) (string, bool) {
 		n := 3
@@ -507,11 +525,21 @@ func For(content string) (f string, ok bool) {
 		end, closed, _ := NewIndex().End(all, 0, Fence{Char: c, Len: n})
 		return f, closed && end == len(all)-1
 	}
-	if f, ok := try('`'); ok {
-		return f, true
+	risky, exact := false, false
+	for _, line := range lines {
+		t := strings.TrimSpace(line)
+		exact = exact || t == "```"
+		risky = risky || exact && isBreak(t)
 	}
-	if f, ok := try('~'); ok {
-		return f, true
+	b, bok := try('`')
+	if bok && (!risky || !preferTildes) {
+		return b, true
 	}
-	return "", false
+	if t, ok := try('~'); ok {
+		return t, true
+	}
+	if !bok {
+		return "", false
+	}
+	return b, true
 }

@@ -92,12 +92,14 @@ func TestEndAndLines(t *testing.T) {
 
 func TestFor(t *testing.T) {
 	for content, want := range map[string]string{
-		"x":                "```",
-		"```js\nx\n```":    "````",
-		"````\n```\n`````": "``````",
-		"~~~":              "```",
-		"a\n```":           "~~~", // la ``` suelta cerraría una de cuatro: va de tildes
-		"a\n```\n~~~":      "",    // una ``` y una ~~~ sueltas: ninguna se relee igual
+		"x":                        "```",
+		"```js\nx\n```":            "````",
+		"````\n```\n`````":         "``````",
+		"~~~":                      "```",
+		"a\n```":                   "~~~",  // la ``` suelta cerraría una de cuatro: va de tildes
+		"a\n```\n~~~":              "",     // una ``` y una ~~~ sueltas: ninguna se relee igual
+		"```js\nx\n```\n## B":      "~~~",  // ``` y después una sección: openCut podría cortarla
+		"```js\nx\n```\n~~~\n## B": "````", // y una ~~~ suelta: backticks, y fmt relee el documento
 	} {
 		got, ok := For(content)
 		if got != want || ok != (want != "") {
