@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"go.ziradocs.com/core/v2/internal/elements"
+	"go.ziradocs.com/core/v2/internal/fence"
 	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
 )
 
@@ -258,34 +259,33 @@ func hasText(rows [][]string) bool {
 	return false
 }
 
-// isInCodeFence detecta si la línea en `index` está dentro de un code fence
-// delimitado por "```" (p.ej. ```chart, ```map, ```json, o un fence sin
-// lenguaje). Espeja EXACTAMENTE la asimetría open/close que usa el parser
-// real (internal/elements/code.go, CodeParser.parseFlexCode): una línea
-// SIN fence abierto que empieza con "```" (con o sin tag de lenguaje) abre
-// uno; una línea CON fence abierto solo lo cierra si es un "```" EXACTO
-// tras trim (parseFlexCode: `strings.TrimSpace(line) == "```"`) — NO
-// cualquier línea que empiece con backticks. Un simple toggle por prefix
-// match (versión anterior de esta función) trataba erróneamente una línea
-// de contenido DENTRO del fence que solo empieza con "```" (p.ej. un
-// string JSON que documenta su propia sintaxis con literal "```json" como
-// texto) como el cierre, reabriendo la puerta al mismo bug que esta regla
-// existe para arreglar — encontrado en code-review, no en el corpus.
+// isInCodeFence detecta si la línea en `index` está dentro de una cerca de
+// código (```chart, ```map, ```json, ~~~ con cierre, o una cerca sin
+// lenguaje), con la regla del parser (internal/fence): de arriba abajo, una
+// cerca cierra en su línea de cierre (solo su carácter, al menos tantos como
+// la apertura) o, una de backticks sin ella, en la primera ``` exacta. Una
+// línea de contenido que solo empieza con "```" (un string JSON que
+// documenta su propia sintaxis con "```json") no la cierra. Es la referencia
+// línea por línea de base.SpecialBlockLines.
 func (r *TablesRule) isInCodeFence(lines []string, index int) bool {
-	inFence := false
+	ix := fence.NewIndex()
 	for i := 0; i < index && i < len(lines); i++ {
-		line := strings.TrimSpace(lines[i])
-		if inFence {
-			if line == "```" {
-				inFence = false
-			}
+		f, ok := ix.At(lines, i)
+		if !ok || tildeMath(strings.TrimSpace(lines[i])) {
 			continue
 		}
-		if strings.HasPrefix(line, "```") {
-			inFence = true
+		end, closed, _ := ix.End(lines, i, f)
+		if !closed || end >= index {
+			return true
 		}
+		i = end
 	}
-	return inFence
+	return false
+}
+
+// tildeMath dice si line es un ~~~math: una fórmula, no una cerca.
+func tildeMath(line string) bool {
+	return strings.HasPrefix(line, "~~~") && strings.TrimSpace(strings.TrimLeft(line, "~")) == "math"
 }
 
 // isInSpecialBlock detecta si la línea actual está dentro de un bloque especial

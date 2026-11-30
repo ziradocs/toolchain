@@ -33,8 +33,11 @@ const (
 	lastHeader = "# Cierre"
 )
 
+// mermaidBlock es un ```mermaid con una línea en blanco al principio de su
+// cuerpo, que MermaidRule quita: el normalizador cambia el número de líneas
+// (la regla ya no quita el ``` de cierre: lo cambia por <<end>>).
 func mermaidBlock(i int) string {
-	return fmt.Sprintf("Párrafo %d.\n\n```mermaid\ngraph TD\n  A%d-->B%d\n```\n", i, i, i)
+	return fmt.Sprintf("Párrafo %d.\n\n```mermaid\n\ngraph TD\n  A%d-->B%d\n```\n", i, i, i)
 }
 
 // repeatedNoAnchors son dos mermaid y dos tablas iguales con una fila de

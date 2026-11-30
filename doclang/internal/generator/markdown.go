@@ -524,9 +524,11 @@ func (m *MarkdownGenerator) renderElement(element ast.Element) string {
 		if elem.Filename != "" {
 			// Nombre de archivo (code-filename-v1) visible en cualquier
 			// visor de Markdown, como etiqueta sobre la fence.
-			return fmt.Sprintf("`%s`\n\n```%s\n%s\n```\n", elem.Filename, elem.Language, elem.Content)
+			f := markdownCodeFence(elem.Content)
+			return fmt.Sprintf("`%s`\n\n%s%s\n%s\n%s\n", elem.Filename, f, elem.Language, elem.Content, f)
 		}
-		return fmt.Sprintf("```%s\n%s\n```\n", elem.Language, elem.Content)
+		f := markdownCodeFence(elem.Content)
+		return fmt.Sprintf("%s%s\n%s\n%s\n", f, elem.Language, elem.Content, f)
 
 	case *ast.ImageElement:
 		dest := markdownBlockImageDestination(elem)
@@ -642,7 +644,8 @@ func (m *MarkdownGenerator) renderElement(element ast.Element) string {
 		return md.String()
 
 	case *ast.MermaidElement:
-		return fmt.Sprintf("```mermaid\n%s\n```\n", elem.Content)
+		f := markdownCodeFence(elem.Content)
+		return fmt.Sprintf("%smermaid\n%s\n%s\n", f, elem.Content, f)
 
 	case *ast.PlantUMLElement:
 		// Same treatment as MermaidElement above: a ```plantuml fence.
@@ -654,7 +657,8 @@ func (m *MarkdownGenerator) renderElement(element ast.Element) string {
 		if elem.Title != "" {
 			fmt.Fprintf(&md, "**%s**\n\n", elem.Title)
 		}
-		fmt.Fprintf(&md, "```plantuml\n%s\n```\n", elem.Content)
+		f := markdownCodeFence(elem.Content)
+		fmt.Fprintf(&md, "%splantuml\n%s\n%s\n", f, elem.Content, f)
 		return md.String()
 
 	case *ast.MathElement:
@@ -690,7 +694,8 @@ func (m *MarkdownGenerator) renderElement(element ast.Element) string {
 				label = fmt.Sprintf("Code %d", i+1)
 			}
 			fmt.Fprintf(&md, "**%s**\n\n", label)
-			fmt.Fprintf(&md, "```%s\n%s\n```\n\n", block.Language, block.Content)
+			f := markdownCodeFence(block.Content)
+			fmt.Fprintf(&md, "%s%s\n%s\n%s\n\n", f, block.Language, block.Content, f)
 		}
 		return md.String()
 
@@ -1122,4 +1127,35 @@ func markdownEscapeLiteralDelimiters(html string) string {
 		b.WriteByte(c)
 	}
 	return b.String()
+}
+
+// markdownCodeFence es la cerca con la que el Markdown escribe content como
+// bloque de código: tres backticks, o uno más que la línea de solo backticks
+// más larga de content, para que ninguna la cierre (CommonMark, y la regla de
+// cercas de core). Antes era siempre ```, y un bloque que guardaba una línea
+// ``` (el contenido de una cerca ````markdown) cerraba ahí en cualquier visor.
+// Si doclang, al releerlo, cerraría esa cerca antes (el cierre corto de una
+// ``` suelta del contenido, ver columnFenceEnd), va de tildes con la misma
+// regla, como fence.For en el fmt de core; si las dos se releen mal, de
+// backticks, que es lo correcto para CommonMark.
+func markdownCodeFence(content string) string {
+	lines := strings.Split(content, "\n")
+	try := func(c byte) (string, bool) {
+		n := 3
+		for _, line := range lines {
+			if t := strings.TrimSpace(line); len(t) >= n && strings.Trim(t, string(c)) == "" {
+				n = len(t) + 1
+			}
+		}
+		f := strings.Repeat(string(c), n)
+		all := append(append([]string{f}, lines...), f)
+		return f, columnFenceEnd(all, 0, c, n) == len(all)-1
+	}
+	f, ok := try('`')
+	if !ok {
+		if t, ok := try('~'); ok {
+			return t
+		}
+	}
+	return f
 }

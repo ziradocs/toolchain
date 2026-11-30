@@ -35,6 +35,7 @@ graph TD
   A[Ciberataques a PyMEs] --> B[Phishing 35%]
   A --> C[Ransomware 28%]
   A --> D[Malware 18%]
+<<end>>
 
 **Descripción del diagrama:**`,
 		},
@@ -58,6 +59,7 @@ sequenceDiagram
   participant S as Server
   U->>S: Request
   S-->>U: Response
+<<end>>
 
 ### Puntos Clave:`,
 		},
@@ -81,13 +83,15 @@ pie title Distribución
 <<mermaid>>
   graph LR
   A --> B
+<<end>>
 
 ## Diagrama 2
 
 <<mermaid>>
   pie title Distribución
   "A" : 45
-  "B" : 55`,
+  "B" : 55
+<<end>>`,
 		},
 		{
 			name: "No mermaid blocks",
@@ -118,6 +122,7 @@ Content after.`,
 			expected: `## Empty diagram
 
 <<mermaid>>
+<<end>>
 
 Content after.`,
 		},
@@ -272,19 +277,26 @@ Regular content here.`
 func TestMermaidRule_EmptyFenceClosesOnItsOwnFence(t *testing.T) {
 	rule := NewMermaidRule()
 	tests := []struct{ in, want string }{
-		{"```mermaid\n```\n\ntexto\n\n## Dos\n\n```js\nx\n```\n", "<<mermaid>>\n\ntexto\n\n## Dos\n\n```js\nx\n```\n"},
-		{"```mermaid\n```\n\n```mermaid\n```\n", "<<mermaid>>\n\n<<mermaid>>\n"},
-		{"```mermaid\n\n```\ntexto\n```\n", "<<mermaid>>\ntexto\n```\n"},
-		{"```mermaid\ngraph TD\n```\n\n```mermaid\n```\n", "<<mermaid>>\n  graph TD\n\n<<mermaid>>\n"},
-		// Una cerca de cuatro backticks no es de la regla: la lee el parser.
-		// Antes el patrón la leía desde su segundo backtick y dejaba uno
-		// suelto de cada lado.
-		{"````mermaid\n````\n\ntexto\n", "````mermaid\n````\n\ntexto\n"},
-		{"````mermaid\ngraph TD\n````\n", "````mermaid\ngraph TD\n````\n"},
-		{"```mermaid\ngraph TD\n````\n", "```mermaid\ngraph TD\n````\n"},
+		{"```mermaid\n```\n\ntexto\n\n## Dos\n\n```js\nx\n```\n", "<<mermaid>>\n<<end>>\n\ntexto\n\n## Dos\n\n```js\nx\n```\n"},
+		{"```mermaid\n```\n\n```mermaid\n```\n", "<<mermaid>>\n<<end>>\n\n<<mermaid>>\n<<end>>\n"},
+		{"```mermaid\n\n```\ntexto\n```\n", "<<mermaid>>\n<<end>>\ntexto\n```\n"},
+		{"```mermaid\ngraph TD\n```\n\n```mermaid\n```\n", "<<mermaid>>\n  graph TD\n<<end>>\n\n<<mermaid>>\n<<end>>\n"},
+		// Una cerca de cuatro backticks o de tildes se convierte igual que una
+		// de tres (antes el patrón la leía desde su segundo backtick y dejaba
+		// uno suelto de cada lado).
+		{"````mermaid\n````\n\ntexto\n", "<<mermaid>>\n<<end>>\n\ntexto\n"},
+		{"````mermaid\ngraph TD\n````\n", "<<mermaid>>\n  graph TD\n<<end>>\n"},
+		{"~~~mermaid\ngraph TD\n~~~\n", "<<mermaid>>\n  graph TD\n<<end>>\n"},
+		{"~~~mermaid\ngraph TD\n", "~~~mermaid\ngraph TD\n"},
+		// Una ```` cierra una cerca de tres (CommonMark, internal/fence).
+		{"```mermaid\ngraph TD\n````\n", "<<mermaid>>\n  graph TD\n<<end>>\n"},
 		// Cada bloque se reemplaza en su lugar: el texto de la cerca vacía de
 		// abajo también está dentro de la de cuatro de arriba.
-		{"````mermaid\n````\n\n```mermaid\n```\n", "````mermaid\n````\n\n<<mermaid>>\n"},
+		{"````mermaid\n````\n\n```mermaid\n```\n", "<<mermaid>>\n<<end>>\n\n<<mermaid>>\n<<end>>\n"},
+		// Un ```mermaid dentro del cuerpo de un <<mermaid>> es del diagrama.
+		{"<<mermaid>>\n  graph TD\n  ```mermaid\n  x\n  ```\n\ntexto\n", "<<mermaid>>\n  graph TD\n  ```mermaid\n  x\n  ```\n\ntexto\n"},
+		// Un ```mermaid dentro de otra cerca de código es código.
+		{"````md\n```mermaid\n```\n````\n", "````md\n```mermaid\n```\n````\n"},
 	}
 	for _, tt := range tests {
 		got, err := rule.Apply(tt.in)
@@ -306,7 +318,28 @@ func TestMermaidRule_EmptyFenceNextToAFormula(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "$$\n```mermaid\nx\n```\n$$\n\n<<mermaid>>\n\ntexto\n"; got != want {
+	if want := "$$\n```mermaid\nx\n```\n$$\n\n<<mermaid>>\n<<end>>\n\ntexto\n"; got != want {
 		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+// En una columna cruda de grid el parser no lee elementos: el bloque
+// convertido va sin <<end>>, como antes, porque ahí sería texto de la columna
+// y fmt --strict no lo podría escribir. En una columna tipada o en un :::note
+// sí lleva su <<end>>.
+func TestMermaidRule_RawGridColumnHasNoEnd(t *testing.T) {
+	rule := NewMermaidRule()
+	for in, want := range map[string]string{
+		"::: grid\n::: column\n```mermaid\ngraph TD\n```\n:::\n:::\n":       "::: grid\n::: column\n<<mermaid>>\n  graph TD\n:::\n:::\n",
+		"::: grid\n::: column typed\n```mermaid\ngraph TD\n```\n:::\n:::\n": "::: grid\n::: column typed\n<<mermaid>>\n  graph TD\n<<end>>\n:::\n:::\n",
+		":::note\n```mermaid\ngraph TD\n```\n:::\n":                         ":::note\n<<mermaid>>\n  graph TD\n<<end>>\n:::\n",
+	} {
+		got, err := rule.Apply(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("Apply(%q)\n got %q\nwant %q", in, got, want)
+		}
 	}
 }

@@ -55,6 +55,14 @@ func TestRenderGridElement_ColumnSubtitle(t *testing.T) {
 		{"cruda, un guion no abre una lista", raw("### - x"), nil, sub("- x")},
 		{"cruda, variable de dos líneas", raw("### {{v}}\nc1"), map[string]interface{}{"v": "a\nb"}, sub("a<br>b") + "c1"},
 		{"cruda, la variable no decide", raw("{{v}}"), map[string]interface{}{"v": "### x"}, "### x"},
+		// Una línea dentro de una cerca de código nunca es un subtítulo, y
+		// "###" seguido solo de espacios es texto (antes, <strong></strong>).
+		{"cruda, ## dentro de una cerca", raw("```bash\n## comentario\nls\n```\n### Notas"), nil,
+			"```bash<br>## comentario<br>ls<br>```" + sub("Notas")},
+		{"cruda, cerca de cuatro con ``` adentro", raw("````md\n```\n## x\n```\n````"), nil,
+			"````md<br>```<br>## x<br>```<br>````"},
+		{"cruda, ### y solo espacios", raw("###   \nc1"), nil, "###<br>c1"},
+		{"tipada, ### y solo espacios", typed(text("###   ")), nil, "<p>###</p>"},
 		{"tipada", typed(text("### Notas"), text("c2")), nil, sub("Notas") + "<p>c2</p>"},
 		{"tipada, lo que unió el parser", typed(text("### Notas c2")), nil, sub("Notas c2")},
 		{"tipada, texto de un --filter con salto", typed(text("### Notas\nc2")), nil, sub("Notas") + "<p>c2</p>"},

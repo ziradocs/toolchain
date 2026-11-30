@@ -10,6 +10,7 @@ import (
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/internal/elements"
+	"go.ziradocs.com/core/v2/internal/fence"
 	"go.ziradocs.com/core/v2/internal/lineend"
 	"go.ziradocs.com/core/v2/layouts"
 	"go.ziradocs.com/core/v2/util"
@@ -59,6 +60,9 @@ type FlexParser struct {
 	// mathIndex lo comparten las láminas: dónde cierra cada fórmula
 	// (elements.MathIndex).
 	mathIndex *elements.MathIndex
+	// fenceIndex lo comparten igual: dónde cierra cada cerca de código
+	// (internal/fence). Sin él cada elemento armaría el suyo.
+	fenceIndex *fence.Index
 }
 
 // position traduce un índice 0-based dentro de p.lines a una posición
@@ -85,6 +89,7 @@ func (p *FlexParser) parseContext() *elements.ParseContext {
 		// desambiguarse entre sí, no solo dentro de su propio nivel (C31).
 		HeadingAnchor: p.uniqueHeadingAnchor,
 		MathIndex:     p.mathIndex,
+		FenceIndex:    p.fenceIndex,
 	}
 }
 
@@ -105,6 +110,7 @@ func NewFlexParser(input string, log util.Logger) *FlexParser {
 		logger:        log,
 		registry:      elements.GetDefaultRegistry(),
 		mathIndex:     elements.NewMathIndex(),
+		fenceIndex:    fence.NewIndex(),
 		hasTitleBlock: false,
 	}
 }

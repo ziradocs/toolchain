@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.ziradocs.com/core/v2/internal/elements"
+	"go.ziradocs.com/core/v2/internal/fence"
 )
 
 // ReferenceFormulaLines es FormulaLines como quedó en el primer commit de
@@ -29,15 +30,17 @@ func referenceFormulaLines(lines []string, start int, literal bool) []bool {
 	list := false         // la línea anterior es de una lista, que sigue en un renglón sin marca
 	var open []byte       // bloques ":::" abiertos: 'g' un grid, 'c' una columna, 'o' otro
 	gridEnd := false      // cerró una columna: el grid sigue con otra columna o termina en ":::"
-	inFence := false
+	inFence, fenceEnd := false, -1
+	fences := fence.NewIndex()
 	tag, blank := false, false // la última marca es una etiqueta; hubo una línea vacía después
 	// advance lleva la cerca y la etiqueta de SpecialBlockLines por una línea
 	// que no es de una fórmula. Las de una fórmula no abren ni cierran nada.
-	advance := func(line string) {
+	// La cerca sigue la regla del parser (internal/fence).
+	advance := func(i int, line string) {
 		if inFence {
-			inFence = line != "```"
-		} else {
-			inFence = strings.HasPrefix(line, "```")
+			inFence = fenceEnd < 0 || i < fenceEnd
+		} else if f, ok := openCodeFence(fences, lines, i, line); ok {
+			inFence, fenceEnd = true, fenceEndOf(fences, lines, i, f)
 		}
 		switch {
 		case line == "---":
@@ -52,7 +55,7 @@ func referenceFormulaLines(lines []string, start int, literal bool) []bool {
 		line := strings.TrimSpace(lines[i])
 		fenced := inFence
 		special := inFence || (tag && !blank && line != "" && line != "---")
-		advance(line)
+		advance(i, line)
 		if i < start {
 			continue
 		}

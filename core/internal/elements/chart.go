@@ -56,6 +56,11 @@ type ChartParser struct{}
 // closesInlineTagOnce (common.go), compartido con map y media. Exigir solo el
 // sufijo dejaba pasar `<<chart: bar>>basura>>`, que termina en ">>" — la
 // primera versión de esta corrección se quedó ahí.
+// canParseAt: una cerca ~~~chart abre solo si cierra (ver fence).
+func (p *ChartParser) canParseAt(ctx *ParseContext, i int) bool {
+	return p.CanParse(ctx.Lines[i], ctx.Mode) && tildeFenceCloses(ctx, i)
+}
+
 func (p *ChartParser) CanParse(line string, mode string) bool {
 	trimmed := strings.TrimSpace(line)
 	if mode != "strict" && mode != "flex" {
@@ -121,7 +126,7 @@ func (p *ChartParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	// mecanismos de balanceo/sangría que el resto de este archivo necesita
 	// para un cuerpo sin terminador propio.
 	if ctx.Mode == "flex" && isFencedBlockOpener(line, "chart") {
-		body, consumed := collectFencedBody(ctx.Lines, startIndex)
+		body, consumed := collectFencedBody(ctx, startIndex)
 		trimmedBody := strings.TrimSpace(body)
 		chart := ast.NewChartElement(pos, "bar")
 		if json.Valid([]byte(trimmedBody)) {

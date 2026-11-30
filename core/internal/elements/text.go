@@ -9,6 +9,7 @@ import (
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
+	"go.ziradocs.com/core/v2/internal/fence"
 )
 
 // EmptyTextRuleID es el aviso de un TEXT strict sin contenido. Es warning en
@@ -228,6 +229,14 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 			// en vez de ensanchar CUÁNDO se llama al predicado completo.
 			if p.isOtherElementType(trimmed, ctx.Mode) {
 				break
+			}
+			// Una cerca de tildes corta el párrafo si cierra, como una de
+			// backticks (isOtherElementType) y como en CommonMark; si no
+			// cierra es texto del párrafo, como antes.
+			if i > startIndex && ctx.Mode == "flex" && strings.HasPrefix(trimmed, "~~~") {
+				if f, ok := fence.Open(trimmed); ok && ctx.fenceIndex().Close(ctx.Lines, i, f) >= 0 {
+					break
+				}
 			}
 
 			// In flex mode, stop if we detect a numbered list that should be separate

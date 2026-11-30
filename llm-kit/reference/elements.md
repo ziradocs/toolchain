@@ -23,7 +23,7 @@ theoretical existence.
 |---|---|---|
 | text | `TEXT` | any unmatched line (fallback) |
 | points (list) | `POINTS` | `- item`, `* item`, `+ item`, `1. item` |
-| code | `CODE` (`CODE{verbatim}` when fmt needs it) | fenced ` ```lang ` |
+| code | `CODE` (`CODE{verbatim}` when fmt needs it) | fenced ` ```lang ` or `~~~lang` (see below) |
 | code-group | `:::code-group` | `:::code-group` or `::::code-group` |
 | image | `IMAGE <src>` | `![alt](src)` |
 | table | `TABLE` | pipe rows: `\| a \| b \|` |
@@ -38,6 +38,23 @@ theoretical existence.
 | special-block | `::: info\|warning\|danger\|success\|tip\|details` | same |
 | directive | `@name` | `@name` |
 | metric | `<<metric>>` | `<<metric>>` |
+
+Code fences follow CommonMark in flex: a fence opens on three or more
+backticks or tildes, and closes on a line of only the same character, at
+least as many. So a four-backtick fence can hold a three-backtick one:
+
+`````
+````markdown
+```js
+let a = 1
+```
+````
+`````
+
+A backtick fence with no such closing line still closes on the first line
+that is exactly ```` ``` ````; a tilde fence with no closing line is text.
+`~~~mermaid`, `~~~chart` and the other fenced diagrams work like their
+backtick forms.
 
 **Grid uses a distinct spelling in each mode.** In strict, a grid is the
 delimited block `<<grid>>` … `<<end>>`, with each column introduced by

@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"go.ziradocs.com/core/v2/internal/elements"
+	"go.ziradocs.com/core/v2/internal/fence"
 )
 
 // Las reglas del normalizador no tocan las líneas de una fórmula en bloque
@@ -23,19 +24,22 @@ import (
 // <<...>> anterior y si hubo una línea vacía desde ella.
 func SpecialBlockLines(lines []string) []bool {
 	out := make([]bool, len(lines))
-	inFence := false
+	ix := fence.NewIndex()
+	inFence, fenceEnd := false, -1
 	tag, blank := false, false // la última marca es una etiqueta; hubo una línea vacía después
 	for i, raw := range lines {
 		line := strings.TrimSpace(raw)
 		// Lo de antes de la línea i: la cerca abierta o, si no, la etiqueta
 		// sin una línea vacía o "---" entre ella y la línea i inclusive.
 		out[i] = inFence || (tag && !blank && line != "" && line != "---")
+		// La cerca con la regla del parser (internal/fence): cierra en su
+		// línea de cierre, no en la primera ``` exacta.
 		if inFence {
-			if line == "```" {
+			if i == fenceEnd {
 				inFence = false
 			}
-		} else if strings.HasPrefix(line, "```") {
-			inFence = true
+		} else if f, ok := openCodeFence(ix, lines, i, line); ok {
+			inFence, fenceEnd = true, fenceEndOf(ix, lines, i, f)
 		}
 		switch {
 		case line == "---":
@@ -118,6 +122,8 @@ type formulaScanner struct {
 	open         []byte // bloques ":::" abiertos: 'g' un grid, 'c' una columna, 'o' otro
 	gridEnd      bool   // cerró una columna: el grid sigue con otra columna o termina en ":::"
 	inFence      bool
+	fenceEnd     int // la línea donde cierra la cerca abierta, o -1
+	fences       *fence.Index
 	tag, blank   bool // la última marca es una etiqueta; hubo una línea vacía después
 	// Una posible fórmula sin marcar sigue abierta (ver unsureFormula): '$'
 	// un bloque $$, 'a' un <<math>>, '~' un ~~~math con un fence de
@@ -141,16 +147,38 @@ func newFormulaScanner(lines []string, start int, literal bool) *formulaScanner 
 		literal:    literal,
 		tildeAfter: longestTildeLineAfter(lines),
 		marks:      make([]bool, len(lines)),
+		fenceEnd:   -1,
+		fences:     fence.NewIndex(),
 	}
+}
+
+// openCodeFence dice si la línea i (line, recortada) abre una cerca de código
+// con la regla del parser (internal/fence): una de backticks, o una de tildes
+// que cierra. Un ~~~math es una fórmula (formulaKind), no una cerca.
+func openCodeFence(ix *fence.Index, lines []string, i int, line string) (fence.Fence, bool) {
+	if !strings.HasPrefix(line, "```") && !strings.HasPrefix(line, "~~~") || tildeMathFence(line) != "" {
+		return fence.Fence{}, false
+	}
+	return ix.At(lines, i)
+}
+
+// fenceEndOf es la línea donde cierra la cerca f que abre en i, o -1 si
+// llega al final.
+func fenceEndOf(ix *fence.Index, lines []string, i int, f fence.Fence) int {
+	end, closed, _ := ix.End(lines, i, f)
+	if !closed {
+		return -1
+	}
+	return end
 }
 
 // advance lleva la cerca y la etiqueta de SpecialBlockLines por una línea que
 // no es de una fórmula. Las de una fórmula no abren ni cierran nada.
-func (s *formulaScanner) advance(line string) {
+func (s *formulaScanner) advance(i int, line string) {
 	if s.inFence {
-		s.inFence = line != "```"
-	} else {
-		s.inFence = strings.HasPrefix(line, "```")
+		s.inFence = s.fenceEnd < 0 || i < s.fenceEnd
+	} else if f, ok := openCodeFence(s.fences, s.lines, i, line); ok {
+		s.inFence, s.fenceEnd = true, fenceEndOf(s.fences, s.lines, i, f)
 	}
 	switch {
 	case line == "---":
@@ -311,7 +339,7 @@ func (s *formulaScanner) step() {
 	}
 	fenced := s.inFence
 	special := s.inFence || (s.tag && !s.blank && line != "" && line != "---")
-	s.advance(line)
+	s.advance(i, line)
 	if i < s.start {
 		return
 	}

@@ -6,6 +6,8 @@ package enhancement
 import (
 	"strings"
 
+	"go.ziradocs.com/core/v2/internal/elements"
+	"go.ziradocs.com/core/v2/internal/fence"
 	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
 )
 
@@ -29,30 +31,17 @@ func (r *MermaidFormatterRule) Apply(content string) (string, error) {
 	result := make([]string, 0, len(lines))
 
 	i := 0
-	inCodeBlock := false
-	codeBlockDelimiter := ""
+	// Las líneas de una cerca de código, con la regla del parser
+	// (internal/fence): una de cuatro que guarda un ``` sigue abierta hasta
+	// su ````, y una de tildes que cierra también es código. Antes se
+	// alternaba con cada línea que empezaba con ```.
+	code := fence.Lines(lines, math)
 
 	for i < len(lines) {
 		line := lines[i]
 
-		// Detectar inicio/fin de bloques de código markdown
-		if strings.HasPrefix(strings.TrimSpace(line), "```") || strings.HasPrefix(strings.TrimSpace(line), "````") {
-			if !inCodeBlock {
-				inCodeBlock = true
-				codeBlockDelimiter = strings.TrimSpace(line)
-			} else if strings.TrimSpace(line) == strings.Split(codeBlockDelimiter, ":")[0] ||
-				strings.TrimSpace(line) == "```" ||
-				strings.TrimSpace(line) == "````" {
-				inCodeBlock = false
-				codeBlockDelimiter = ""
-			}
-			result = append(result, line)
-			i++
-			continue
-		}
-
-		// Si estamos dentro de un bloque de código markdown, no procesar
-		if inCodeBlock {
+		// Dentro de una cerca de código markdown, no procesar
+		if code[i] {
 			result = append(result, line)
 			i++
 			continue
@@ -64,11 +53,12 @@ func (r *MermaidFormatterRule) Apply(content string) (string, error) {
 			i++ // Capturar contenido del bloque mermaid
 			start := i
 			var mermaidContent []string
+			body := newMermaidBody(lines, i-1)
 			for i < len(lines) {
 				currentLine := lines[i]
 
 				// Si es el fin del bloque mermaid, no incluir esta línea y salir
-				if r.isEndOfMermaidBlock(currentLine, lines, i) {
+				if r.isEndOfMermaidBlock(currentLine, lines, i) || body.ends(currentLine) {
 					break
 				}
 
@@ -388,4 +378,68 @@ func (r *MermaidFormatterRule) Priority() int {
 
 func (r *MermaidFormatterRule) Category() base.RuleCategory {
 	return base.CategoryEnhancement
+}
+
+// mermaidBody sigue el cuerpo de un <<mermaid>> para saber dónde lo termina
+// el parser (AutoDetectIndentation) y no tomar lo que sigue: si la primera
+// línea con texto del cuerpo está sangrada, una línea con texto con menos
+// sangría después de una línea en blanco ya no es del diagrama, aunque traiga
+// algo como "A-->B". Sin la línea en blanco las reglas de isEndOfMermaidBlock
+// deciden como antes (sangran una línea del diagrama escrita sin sangría), y
+// también si la primera línea no está sangrada. Antes un párrafo "El flujo
+// A-->B es directo." después del diagrama pasaba a ser parte de él, y fmt lo
+// escribía sangrado dentro del <<mermaid>> en la segunda pasada.
+type mermaidBody struct {
+	firstIndent int  // sangría de la primera línea con texto, -1 sin ella
+	blank       bool // hubo una línea en blanco desde la última con texto
+	// explicit: el bloque cierra con su propio <<end>> (explicitMermaidEnd).
+	// Entonces el autor dijo dónde termina y la sangría no corta nada.
+	explicit bool
+}
+
+// newMermaidBody es el mermaidBody del <<mermaid>> que abre en lines[open].
+func newMermaidBody(lines []string, open int) mermaidBody {
+	return mermaidBody{firstIndent: -1, explicit: explicitMermaidEnd(lines, open)}
+}
+
+// explicitMermaidEnd dice si el <<mermaid>> de lines[open] cierra con un
+// <<end>> antes de otra etiqueta, un "---", un encabezado, un bloque ":::" o
+// una cerca.
+func explicitMermaidEnd(lines []string, open int) bool {
+	for j := open + 1; j < len(lines); j++ {
+		t := strings.TrimSpace(lines[j])
+		switch {
+		case t == "<<end>>":
+			return true
+		case strings.HasPrefix(t, "<<"), t == "---", strings.HasPrefix(lines[j], "#"),
+			strings.HasPrefix(lines[j], ":::"), strings.HasPrefix(t, "```"), strings.HasPrefix(t, "~~~"):
+			return false
+		}
+	}
+	return false
+}
+
+func (b *mermaidBody) ends(line string) bool {
+	if b.explicit {
+		return false
+	}
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		b.blank = true
+		return false
+	}
+	if trimmed == "<<end>>" {
+		return false
+	}
+	indent := elements.CalculateIndentLevel(line)
+	if b.firstIndent < 0 {
+		b.firstIndent = indent
+		b.blank = false
+		return false
+	}
+	if b.firstIndent > 0 && b.blank && indent < b.firstIndent {
+		return true
+	}
+	b.blank = false
+	return false
 }

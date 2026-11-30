@@ -14,6 +14,7 @@ import (
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/internal/codespan"
 	"go.ziradocs.com/core/v2/internal/elements"
+	"go.ziradocs.com/core/v2/internal/fence"
 	"go.ziradocs.com/core/v2/layouts"
 	"go.ziradocs.com/core/v2/parser"
 	"go.ziradocs.com/core/v2/util"
@@ -1200,9 +1201,8 @@ func specialBlockText(e *ast.SpecialBlockElement) string {
 // lines, in the same order and number, trimmed; they are paired with the
 // fenced elements by order and by language, and a fence that does not pair
 // (the tabs of a code group, say) is left as it is. Each fence closes the way
-// its parser closes it: a code fence only on "```" (also after "````", as the
-// parser reads it today), a mermaid or plantuml fence on "```" or "````". The
-// read-back check of the caller is the net.
+// its parser closes it, with the rule of internal/fence. The read-back check
+// of the caller is the net.
 //
 // Un TABLE dentro del bloque perdía la sangría de su cuerpo de la misma forma:
 // sin ella, headers:/rows: se releen como texto y la tabla sale vacía. Ver
@@ -1232,6 +1232,7 @@ func withNestedIndentation(e *ast.SpecialBlockElement, crossBlank bool) string {
 	lines := strings.Split(e.Content, "\n")
 	var out []string
 	next := 0
+	ix := fence.NewIndex()
 	for i := 0; i < len(lines); i++ {
 		out = append(out, lines[i])
 		if lines[i] == "TABLE" {
@@ -1240,19 +1241,16 @@ func withNestedIndentation(e *ast.SpecialBlockElement, crossBlank bool) string {
 			i += len(body)
 			continue
 		}
-		if !strings.HasPrefix(lines[i], "```") {
+		if !strings.HasPrefix(lines[i], "```") && !strings.HasPrefix(lines[i], "~~~") {
 			continue
 		}
-		lang, _, _ := strings.Cut(strings.TrimSpace(strings.TrimLeft(lines[i], "`")), " ")
-		diagram := lang == "mermaid" || lang == "plantuml"
-		closing := -1
-		for j := i + 1; j < len(lines); j++ {
-			if lines[j] == "```" || diagram && lines[j] == "````" {
-				closing = j
-				break
-			}
+		f, ok := ix.At(lines, i)
+		if !ok {
+			continue
 		}
-		if closing < 0 {
+		lang, _, _ := strings.Cut(f.Info, " ")
+		closing, closed, _ := ix.End(lines, i, f)
+		if !closed {
 			continue
 		}
 		// El interior de una cerca no es un TABLE ni otra cerca: se copia
@@ -1367,18 +1365,19 @@ func formatCodeGroup(e *ast.CodeGroupElement) (string, error) {
 		if strings.TrimSpace(cb.Label) != cb.Label || strings.ContainsAny(cb.Label, "\r\n") {
 			return "", newUnsupported("code_group", "tab label cannot preserve edge whitespace or line breaks")
 		}
-		for _, line := range strings.Split(cb.Content, "\n") {
-			if strings.TrimSpace(line) == "```" {
-				return "", newUnsupported("code_group", "payload contains a closing code fence")
-			}
+		// Una pestaña que guarda una línea ``` lleva una cerca más larga
+		// (fence.For); antes no tenía forma y fmt la rechazaba.
+		f, ok := fence.For(cb.Content)
+		if !ok {
+			return "", newUnsupported("code_group", "the tab has a lone line of backticks and a lone line of tildes, so no fence reads it back the same")
 		}
-		fmt.Fprintf(&b, "```%s", cb.Language)
+		fmt.Fprintf(&b, "%s%s", f, cb.Language)
 		if cb.Label != "" {
 			fmt.Fprintf(&b, " [%s]", cb.Label)
 		}
 		b.WriteString("\n")
 		b.WriteString(cb.Content)
-		b.WriteString("\n```\n")
+		b.WriteString("\n" + f + "\n")
 	}
 	b.WriteString(":::")
 	return b.String(), nil
@@ -1509,6 +1508,13 @@ func formatMermaid(e *ast.MermaidElement) (string, error) {
 	open, err := diagramTagOpen("mermaid", e.Title)
 	if err != nil {
 		return "", err
+	}
+	// Una línea <<end>> del contenido cerraría el <<mermaid>> al releerlo
+	// (de una cerca ~~~mermaid sin cierre que se tragó uno): no tiene forma.
+	for _, line := range strings.Split(e.Content, "\n") {
+		if strings.TrimSpace(line) == "<<end>>" {
+			return "", newUnsupported("mermaid", "the diagram has a <<end>> line, which would close the <<mermaid>> block")
+		}
 	}
 	return diagramBody(open, e.Content), nil
 }

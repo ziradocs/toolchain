@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/internal/fence"
 	"go.ziradocs.com/core/v2/renderer"
 )
 
@@ -313,7 +314,14 @@ func formatFlexCode(e *ast.CodeElement) (string, error) {
 		}
 		info += " " + e.Filename
 	}
-	return "```" + info + "\n" + e.Content + "\n```", nil
+	// La cerca es una más larga que la línea de solo backticks más larga del
+	// contenido (fence.For): con la regla de internal/fence, una ``` del
+	// contenido cerraría una cerca de tres al releerla.
+	f, ok := fence.For(e.Content)
+	if !ok {
+		return "", newUnsupported("code", "the code block has a lone line of backticks and a lone line of tildes, so no fence reads it back the same; use the strict dialect (--strict)")
+	}
+	return f + info + "\n" + e.Content + "\n" + f, nil
 }
 
 // formatFlexImage serializa "![alt](source)". No hay forma de portar

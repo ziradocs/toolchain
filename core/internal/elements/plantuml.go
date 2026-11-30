@@ -29,13 +29,18 @@ func (p *PlantUMLParser) CanParse(line string, mode string) bool {
 		if strings.HasPrefix(trimmed, "@startuml") {
 			return true
 		}
-		// Detectar code blocks de Markdown con lenguaje "plantuml"
-		if strings.HasPrefix(trimmed, "```plantuml") || strings.HasPrefix(trimmed, "````plantuml") {
+		// Una cerca de markdown con lenguaje "plantuml" (```, ````, ~~~)
+		if fenceInfoHasPrefix(trimmed, "plantuml") {
 			return true
 		}
 	}
 
 	return false
+}
+
+// canParseAt: una cerca ~~~plantuml abre solo si cierra (ver fence).
+func (p *PlantUMLParser) canParseAt(ctx *ParseContext, i int) bool {
+	return p.CanParse(ctx.Lines[i], ctx.Mode) && tildeFenceCloses(ctx, i)
 }
 
 // Parse parsea un elemento PlantUML
@@ -48,7 +53,7 @@ func (p *PlantUMLParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	openingLine := strings.TrimSpace(ctx.Lines[startIndex])
 
 	// Detectar formato: <<plantuml>>, @startuml, o ```plantuml
-	isMarkdownFormat := strings.HasPrefix(openingLine, "```plantuml") || strings.HasPrefix(openingLine, "````plantuml")
+	isMarkdownFormat := fenceInfoHasPrefix(openingLine, "plantuml")
 	isNativeFormat := strings.HasPrefix(openingLine, "@startuml")
 
 	consumedLines := 1 // Cuenta la línea de apertura (<<plantuml>>, @startuml, o ```plantuml)
@@ -62,22 +67,13 @@ func (p *PlantUMLParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	closed := false
 
 	if isMarkdownFormat {
-		// Formato Markdown: ```plantuml ... ```
-		// Recoger contenido hasta encontrar ``` o ````
-		for i := startIndex + 1; i < len(ctx.Lines); i++ {
-			line := ctx.Lines[i]
-			trimmed := strings.TrimSpace(line)
-
-			// Terminar al encontrar closing backticks
-			if trimmed == "```" || trimmed == "````" {
-				consumedLines++
-				closed = true
-				break
-			}
-
-			body = append(body, line)
-			consumedLines++
-		}
+		// Formato Markdown: ```plantuml ... ```, hasta el cierre de la
+		// cerca con la regla de internal/fence (antes, ``` o ````).
+		_, end, fenceClosed, _ := ctx.fenceAt(startIndex)
+		lines, consumed := ctx.fenceBody(startIndex, end, fenceClosed)
+		body = append(body, lines...)
+		consumedLines = consumed
+		closed = fenceClosed
 	} else if isNativeFormat {
 		// Formato nativo PlantUML: @startuml ... @enduml
 		// Incluir @startuml en el contenido

@@ -24,8 +24,8 @@ func (p *MermaidParser) CanParse(line string, mode string) bool {
 	}
 	switch mode {
 	case "flex":
-		// Detectar code blocks de Markdown con lenguaje "mermaid"
-		if strings.HasPrefix(trimmed, "```mermaid") || strings.HasPrefix(trimmed, "````mermaid") {
+		// Una cerca de markdown con lenguaje "mermaid" (```, ````, ~~~)
+		if fenceInfoHasPrefix(trimmed, "mermaid") {
 			return true
 		}
 	}
@@ -38,6 +38,11 @@ func (p *MermaidParser) CanParse(line string, mode string) bool {
 // DelimitedBody): un participante que se llama SLIDE es parte del diagrama.
 func (*MermaidParser) delimitedBody() {}
 
+// canParseAt: una cerca ~~~mermaid abre solo si cierra (ver fence).
+func (p *MermaidParser) canParseAt(ctx *ParseContext, i int) bool {
+	return p.CanParse(ctx.Lines[i], ctx.Mode) && tildeFenceCloses(ctx, i)
+}
+
 // Parse parsea un elemento Mermaid
 func (p *MermaidParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	if startIndex >= len(ctx.Lines) {
@@ -48,27 +53,18 @@ func (p *MermaidParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	openingLine := strings.TrimSpace(ctx.Lines[startIndex])
 
 	// Detectar formato: <<mermaid>> o ```mermaid
-	isMarkdownFormat := strings.HasPrefix(openingLine, "```mermaid") || strings.HasPrefix(openingLine, "````mermaid")
+	isMarkdownFormat := fenceInfoHasPrefix(openingLine, "mermaid")
 
 	consumedLines := 1 // skip opening line (<<mermaid>> or ```mermaid)
 	var contentLines []string
 
 	if isMarkdownFormat {
-		// Formato Markdown: ```mermaid ... ```
-		// Recoger contenido hasta encontrar ``` o ````
-		for i := startIndex + 1; i < len(ctx.Lines); i++ {
-			line := ctx.Lines[i]
-			trimmed := strings.TrimSpace(line)
-
-			// Terminar al encontrar closing backticks
-			if trimmed == "```" || trimmed == "````" {
-				consumedLines++
-				break
-			}
-
-			contentLines = append(contentLines, line)
-			consumedLines++
-		}
+		// Formato Markdown: ```mermaid ... ```, hasta el cierre de la cerca
+		// con la regla de internal/fence (antes, ``` o ````).
+		_, end, closed, _ := ctx.fenceAt(startIndex)
+		var consumed int
+		contentLines, consumed = ctx.fenceBody(startIndex, end, closed)
+		consumedLines = consumed
 	} else {
 		// Formato <<mermaid>> - usar indentación o tag de cierre <<end>>
 		indentDetector := NewAutoDetectIndentation()

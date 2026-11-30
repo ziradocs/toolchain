@@ -955,15 +955,32 @@ func TestFlexToStrict_TypedBlockFenceShapes(t *testing.T) {
 	}
 }
 
+// A fence of four backticks around three inside a block is read with the rule
+// of internal/fence (it closes on its ````), so strict gives it back with the
+// same AST; before, the ``` inside closed it and strict refused the block.
+func TestFlexToStrict_TypedBlockFourBacktickFenceComesBack(t *testing.T) {
+	src := "---\nmode: flex\n---\n\n## One\n\n:::card\n````md\n```go\n  x := 1\n```\n````\n:::\n"
+	doc := parseSlides(t, src)
+	out, err := FormatStrict(doc)
+	if err != nil {
+		t.Fatalf("FormatStrict: %v", err)
+	}
+	again, err := FormatStrict(parseSlides(t, out))
+	if err != nil || again != out {
+		t.Fatalf("not idempotent (%v):\n%s\n---\n%s", err, out, again)
+	}
+	if !strings.Contains(out, "```go\n") || !strings.Contains(out, "x := 1") {
+		t.Errorf("the fence inside is lost:\n%s", out)
+	}
+}
+
 // What strict cannot give back is refused by name, never written with a changed
-// AST: a fence longer than three backticks, and a code group inside a block
-// (alone or next to a fence of the same language, which must not be paired with
-// the group's fences).
+// AST: a code group inside a block (alone or next to a fence of the same
+// language, which must not be paired with the group's fences).
 func TestFlexToStrict_TypedBlockFenceShapesRefusedByName(t *testing.T) {
 	cases := map[string]string{
-		"four backticks around three": "---\nmode: flex\n---\n\n## One\n\n:::card\n````md\n```go\n  x := 1\n```\n````\n:::\n",
-		"code group alone":            "---\nmode: flex\n---\n\n## One\n\n:::card\n:::code-group\n```go [A]\n  a := 1\n```\n```js [B]\n  b = 2\n```\n:::\n:::\n",
-		"code group then fence":       "---\nmode: flex\n---\n\n## One\n\n:::card\n:::code-group\n```go [A]\n  a := 1\n```\n```js [B]\n  b = 2\n```\n:::\n```go\n  c := 3\n```\n:::\n",
+		"code group alone":      "---\nmode: flex\n---\n\n## One\n\n:::card\n:::code-group\n```go [A]\n  a := 1\n```\n```js [B]\n  b = 2\n```\n:::\n:::\n",
+		"code group then fence": "---\nmode: flex\n---\n\n## One\n\n:::card\n:::code-group\n```go [A]\n  a := 1\n```\n```js [B]\n  b = 2\n```\n:::\n```go\n  c := 3\n```\n:::\n",
 	}
 	for name, src := range cases {
 		t.Run(name, func(t *testing.T) {

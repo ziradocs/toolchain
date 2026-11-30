@@ -100,7 +100,9 @@ Because the normalizer always runs in the CLI (`slidelang build`), you have
 more slack in flex mode than the raw grammar suggests. It will, among other
 things:
 
-- Rewrite a ` ```mermaid ` fenced block into `<<mermaid>>...`.
+- Rewrite a ` ```mermaid ` (or ` ````mermaid `, `~~~mermaid`) fenced block
+  into `<<mermaid>>...<<end>>`. A ` ```mermaid ` written inside another code
+  fence is code and is left alone.
 - Rewrite `:::code-item{title="..."}` tab wrappers into canonical
   ` ```lang [label] ` fenced blocks inside a code-group.
 - Strip comments and trailing commas from a raw Chart.js-style JSON chart

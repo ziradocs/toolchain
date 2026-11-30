@@ -10,6 +10,7 @@ import (
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/internal/elements"
+	"go.ziradocs.com/core/v2/internal/fence"
 	"go.ziradocs.com/core/v2/internal/lineend"
 	"go.ziradocs.com/core/v2/internal/normalize"
 	"go.ziradocs.com/core/v2/internal/normalize/normalizer"
@@ -36,6 +37,9 @@ type DocumentFlexParser struct {
 	// mathIndex lo comparten las secciones: dónde cierra cada fórmula
 	// (elements.MathIndex).
 	mathIndex *elements.MathIndex
+	// fenceIndex lo comparten igual: dónde cierra cada cerca de código
+	// (internal/fence). Sin él cada elemento armaría el suyo.
+	fenceIndex *fence.Index
 
 	// lineOffset son las líneas del archivo que preceden a lines[0]. Ver
 	// strictBody.lineOffset (strict.go) para la explicación completa (#245).
@@ -76,6 +80,7 @@ func (p *DocumentFlexParser) parseContext() *elements.ParseContext {
 		// párrafo).
 		DocumentHeadings: true,
 		MathIndex:        p.mathIndex,
+		FenceIndex:       p.fenceIndex,
 	}
 }
 
@@ -93,6 +98,7 @@ func NewDocumentFlexParser(input string, log util.Logger) *DocumentFlexParser {
 		logger:        log,
 		registry:      elements.GetDefaultRegistry(),
 		mathIndex:     elements.NewMathIndex(),
+		fenceIndex:    fence.NewIndex(),
 		hasTitleBlock: false,
 		normalized:    false,
 	}

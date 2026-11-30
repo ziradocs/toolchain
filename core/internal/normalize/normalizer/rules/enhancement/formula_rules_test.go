@@ -70,7 +70,7 @@ func TestMermaidRule_Apply_LeavesFormulasAsWritten(t *testing.T) {
 		// El mismo bloque dos veces: el de la fórmula se queda y el de afuera
 		// se convierte en su lugar.
 		"the same block outside": {"# S\n\n$$\n```mermaid\ngraph TD\n```\n$$\n\n```mermaid\ngraph TD\n```\n",
-			"# S\n\n$$\n```mermaid\ngraph TD\n```\n$$\n\n<<mermaid>>\n  graph TD\n"},
+			"# S\n\n$$\n```mermaid\ngraph TD\n```\n$$\n\n<<mermaid>>\n  graph TD\n<<end>>\n"},
 	})
 }
 
