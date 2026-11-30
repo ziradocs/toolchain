@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/internal/codespan"
+	"go.ziradocs.com/core/v2/internal/fence"
 )
 
 // refPattern reconoce \ref{label} en cualquier campo de texto.
@@ -125,18 +127,81 @@ func ResolveRefs(doc *ast.AST, table Table) error {
 // error final sea legible) y se registra en unresolved. labels traduce
 // entry.Kind al texto de display en el idioma del documento (ver
 // Labels(lang) en labels.go).
+//
+// Un \ref dentro de código se queda como se escribió y no cuenta: en un code
+// span de su línea (`\ref{x}`) o en una cerca de código del campo (el
+// cuerpo de un bloque ::: puede traer una), con la regla de internal/fence.
+// Es código, como el de un CodeElement, que ResolveRefs ya no mira. Antes se
+// resolvía, y uno a un label inexistente hacía fallar el build: un documento
+// que explicaba la sintaxis (`\ref{...}`) no compilaba.
 func rewriteRefs(text string, table Table, labels map[Kind]string, unresolved map[string]bool) string {
 	if text == "" || !strings.Contains(text, `\ref{`) {
 		return text
 	}
-	return refPattern.ReplaceAllStringFunc(text, func(match string) string {
-		sub := refPattern.FindStringSubmatch(match)
-		label := sub[1]
+	code := codeRanges(text)
+	var b strings.Builder
+	last := 0
+	for _, m := range refPattern.FindAllStringSubmatchIndex(text, -1) {
+		if inRanges(code, m[0]) {
+			continue
+		}
+		b.WriteString(text[last:m[0]])
+		label := text[m[2]:m[3]]
 		entry, ok := table[label]
 		if !ok {
 			unresolved[label] = true
-			return match
+			b.WriteString(text[m[0]:m[1]])
+		} else {
+			fmt.Fprintf(&b, "[%s %d](#%s)", labels[entry.Kind], entry.Number, entry.AnchorID)
 		}
-		return fmt.Sprintf("[%s %d](#%s)", labels[entry.Kind], entry.Number, entry.AnchorID)
-	})
+		last = m[1]
+	}
+	if last == 0 {
+		return text
+	}
+	b.WriteString(text[last:])
+	return b.String()
+}
+
+// codeRanges son los tramos de text, como [inicio, fin) en bytes, que son
+// código: cada línea de una cerca de código (internal/fence) y cada code span
+// de una línea fuera de ellas (CommonMark: una corrida de N backticks que
+// cierra otra de exactamente N; un backtick escapado no abre).
+func codeRanges(text string) [][2]int {
+	if !strings.Contains(text, "`") && !strings.Contains(text, "~~~") {
+		return nil
+	}
+	lines := strings.Split(text, "\n")
+	fenced := fence.Lines(lines, nil)
+	var out [][2]int
+	off := 0
+	for i, line := range lines {
+		if fenced[i] {
+			out = append(out, [2]int{off, off + len(line)})
+		} else if strings.Contains(line, "`") {
+			bs := []byte(line)
+			escaped := func(k int) bool {
+				n := 0
+				for j := k - 1; j >= 0 && bs[j] == '\\'; j-- {
+					n++
+				}
+				return n%2 == 1
+			}
+			for _, sp := range codespan.Find(bs, escaped) {
+				out = append(out, [2]int{off + sp.OpenStart, off + sp.CloseEnd})
+			}
+		}
+		off += len(line) + 1
+	}
+	return out
+}
+
+// inRanges dice si el byte i cae en uno de ranges.
+func inRanges(ranges [][2]int, i int) bool {
+	for _, r := range ranges {
+		if i >= r[0] && i < r[1] {
+			return true
+		}
+	}
+	return false
 }
