@@ -1574,8 +1574,7 @@ file becomes part of that body) is not closed either; one inside a `:::` prose
 block is closed, as content of that block. In strict nothing is closed: a
 strict `CODE` body ends by indentation. Flex normalization runs on the whole
 expanded text, so where it reads a construct differently in context, the
-result can still differ (an empty ```` ```mermaid ```` block in a document with
-no frontmatter misreads the next fence even with no `@include`).
+result can still differ.
 
 `@include` lines in the root's frontmatter are expanded first, and the dialect
 comes from the expanded frontmatter. There is one parse per distinct file

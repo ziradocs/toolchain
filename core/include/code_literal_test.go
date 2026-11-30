@@ -505,12 +505,11 @@ func TestExpand_OpenBlockClosesAtTheEndOfItsFile(t *testing.T) {
 		closers []string
 		opening string
 	}{
-		// Un ```mermaid vacío no: en un documento sin frontmatter la
-		// normalización lo lee mal también sin @include ("```mermaid", "",
-		// "```", "", "```", "X", "```" deja X como prosa), así que el
-		// @include del raíz sigue cayendo fuera de código.
 		{"```text\n", []string{"```"}, "```text"},
 		{"```mermaid\ngraph TD\n", []string{"```"}, "```mermaid"},
+		// Un ```mermaid vacío también: la normalización ya no lo lleva
+		// hasta la siguiente cerca del documento.
+		{"```mermaid\n", []string{"```"}, "```mermaid"},
 		{"```chart\n", []string{"```"}, "```chart"},
 		{"```math\n", []string{"```"}, "```math"},
 		// Una cerca de math sin cierre más adelante es de código para el
