@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"go.yaml.in/yaml/v3"
 	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
 )
 
@@ -98,6 +99,14 @@ func (r *YamlEscapingRule) escapeYamlValue(line string) (string, bool) {
 		return line, false
 	}
 
+	// Una lista o un mapa en línea que ya es YAML válido ("[math-source-v1]",
+	// "{a: 1}") no se toca: entre comillas pasaba a ser un texto, y
+	// "ast_capabilities: [math-source-v1]" dejaba de declarar la capacidad
+	// ("ast_capabilities must be a nonempty list").
+	if r.isFlowCollection(value) {
+		return line, false
+	}
+
 	// Si el valor contiene caracteres problemáticos, escapar
 	if r.needsEscaping(value) {
 		escapedValue := r.escapeValue(value)
@@ -106,6 +115,24 @@ func (r *YamlEscapingRule) escapeYamlValue(line string) (string, bool) {
 	}
 
 	return line, false
+}
+
+// isFlowCollection dice si value es una lista o un mapa YAML en línea válido.
+func (r *YamlEscapingRule) isFlowCollection(value string) bool {
+	list := strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]")
+	mapping := strings.HasPrefix(value, "{") && strings.HasSuffix(value, "}")
+	if !list && !mapping {
+		return false
+	}
+	var v interface{}
+	if err := yaml.Unmarshal([]byte(value), &v); err != nil {
+		return false
+	}
+	switch v.(type) {
+	case []interface{}, map[string]interface{}:
+		return true
+	}
+	return false
 }
 
 // isAlreadyQuoted verifica si un valor ya está correctamente entre comillas

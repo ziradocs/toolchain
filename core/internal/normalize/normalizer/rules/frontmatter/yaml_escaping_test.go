@@ -80,7 +80,7 @@ mode: flex
 			expected: `---
 title: "System [Core]: Management Tool"
 description: "Tool for {advanced} functionality"
-tags: "["tag1", "tag2"]"
+tags: ["tag1", "tag2"]
 mode: flex
 ---
 
@@ -179,6 +179,26 @@ mode: flex
 				}
 			}
 		})
+	}
+}
+
+// Una lista o un mapa en línea que ya es YAML válido se queda como está.
+// Entre comillas pasaba a ser un texto (o, con comillas adentro, YAML
+// inválido), y "ast_capabilities: [math-source-v1]" dejaba de declarar la
+// capacidad: el parser respondía "ast_capabilities must be a nonempty list".
+func TestYamlEscapingRule_KeepsFlowCollections(t *testing.T) {
+	rule := NewYamlEscapingRule()
+	for _, value := range []string{"[math-source-v1]", `["tag1", "tag2"]`, "[a, b]", "{a: 1, b: [2, 3]}", "[]"} {
+		in := "---\ntitle: T\nast_capabilities: " + value + "\n---\n\n# Action Items\n"
+		got, err := rule.Apply(in)
+		if err != nil || got != in {
+			t.Errorf("%q: Apply() = %q, %v", value, got, err)
+		}
+	}
+	// Lo que no es una lista válida se sigue escapando.
+	in := "---\ntitle: [Core]: Tool\n---\n"
+	if got, _ := rule.Apply(in); got != "---\ntitle: \"[Core]: Tool\"\n---\n" {
+		t.Errorf("Apply(%q) = %q", in, got)
 	}
 }
 
