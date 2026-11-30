@@ -772,10 +772,11 @@ func closingTrailing(lines []string, start, end int, literal bool) string {
 		return ""
 	}
 	t := strings.TrimSpace(lines[end])
-	if strings.HasPrefix(t, "$$") && t != "$$" && t != "$$$$" && elements.DollarLineClass(t) == elements.DollarLineClose {
-		return strings.TrimSpace(t[2:])
+	if elements.DollarLineClass(t) != elements.DollarLineClose {
+		return ""
 	}
-	return ""
+	tail, _ := elements.DollarClosingTail(t)
+	return tail
 }
 
 // closeAngleMath da la última línea del bloque <<math>> que abre lines[start]

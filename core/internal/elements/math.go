@@ -375,13 +375,14 @@ func (p *MathParser) parseDollarForm(ctx *ParseContext, startIndex int, openingL
 			add(strings.TrimSpace(line))
 		}
 		t := strings.TrimSpace(lines[j])
-		trailing := ""
-		if strings.HasPrefix(t, "$$") && t != "$$" && t != "$$$$" {
+		trailing, tail := DollarClosingTail(t)
+		if !tail {
 			// "$$." o "$$, donde": el "$$" del principio cierra, y lo de
-			// después es lo que sigue a la fórmula.
-			trailing = strings.TrimSpace(t[2:])
-		} else if inner := strings.TrimSpace(strings.TrimSuffix(t, "$$")); inner != "" {
-			add(inner)
+			// después es lo que sigue a la fórmula; si no, "x $$" cierra con
+			// el "$$" del final.
+			if inner := strings.TrimSpace(strings.TrimSuffix(t, "$$")); inner != "" {
+				add(inner)
+			}
 		}
 		return j - startIndex + 1, j, trailing, true
 	}

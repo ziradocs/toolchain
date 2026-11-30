@@ -713,6 +713,18 @@ it, and any other formula that a rewrite above moved (a `## B` that became
 `**B**`, so that a later `$$` opened one, or a `***` that became `---` and
 ended a `:::note`) was marked. Those rewrites now stay as written.
 
+The rule that quotes front matter values with YAML-unsafe characters leaves
+as written the inline list or map of a key that takes one (every front matter
+key whose value is not text: `ast_capabilities`, `variables`,
+`layout_defaults`, `numbering`, `toc`, `page`, `watermark`, `header`,
+`footer`), when the whole line reads as that list or map
+(`ast_capabilities: [math-source-v1]`). Up to v2.63.0 it quoted it, which
+turned the list into a string: in a document the detector scores,
+`ast_capabilities: [math-source-v1]` failed with `ast_capabilities must be a
+nonempty list`. The value of a text key that looks like a list or a map
+(`title: [Q3]`, `title: [Borrador] Informe [v2]`, `author: [Ana, Luis]`) is
+quoted as before.
+
 The front matter can move too: a `***` on the first line becomes `---` and
 opens a front matter the source does not have, and a `***` inside one closes
 it earlier. When the front matter of a rule's output (or its
@@ -1986,7 +1998,9 @@ GitLab render) is also an equation, in documents and in flex decks alike; neithe
 can carry `caption:` or `label:` metadata. The fence's info string must be exactly
 `math` (` ```mathematica ` is a code block). As in CommonMark, it closes on a line
 of the same fence character at least as long as the opening one. A fence that is
-never closed is not an equation: ` ``` ` stays a code block, and a `~~~math`
+never closed is not an equation: ` ``` ` stays a code block (whose language,
+`math`, `fmt` of a flex document cannot write back, since a closed ` ```math `
+fence is an equation: it asks for `--strict`), and a `~~~math`
 line at the start of an element is dropped with `FLEX001` (right below a
 paragraph line it is text of the paragraph).
 Formatters canonicalize block equations, the fence included, to the `<<math>>`
@@ -2010,11 +2024,15 @@ is the formula `a$$, $$b` followed by `.`, and a `$$` inside inline code on
 that line counts too.
 
 Inside an open `$$` block (without `math-source-v1`), a line that starts with
-`$$` closes it the same way: `$$.` or `$$, donde` close the block, and what
-follows the `$$` is read as above. A line ending in `$$` still closes it. A
+`$$` closes it the same way: `$$.`, `$$, donde`, `$$ (1)` or
+`$$ \begin{aligned}` close the block, and what follows the `$$` is read as
+above, prose or not. Neither its first word nor its characters tell
+`$$ E = energía, m = masa.` (prose) from `$$ E = mc^2` (a formula of its own),
+and an open block above it is already broken input, so the line always
+closes. A line ending in `$$` still closes it, `$$ $$` and `$$$$` included. A
 line that is itself a one-line formula (`$$ F $$`, `$$x$$.`) does not close
-it: the block above has no close and ends before that line, which is a
-formula of its own. This is how Markdown with math and MathJax read a
+it: the block above has no close (`MATH002`) and ends before that line, which
+is a formula of its own. This is how Markdown with math and MathJax read a
 `$$ … $$` in running text, and how browser-mode HTML already typeset that
 line when it was a paragraph. A line that is only `$$$$` without
 `math-source-v1` still opens a block, as before. With `math-source-v1` the line

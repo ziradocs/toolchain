@@ -154,16 +154,21 @@ func mathLineClass(form int, raw string) int {
 //   - una línea que empieza con "$$" y es una fórmula de una línea
 //     ("$$ F $$", "$$x$$.") detiene el bloque sin ser de él: el bloque no
 //     llega a su cierre y esa línea es otra fórmula;
-//   - cualquier otra que empieza con "$$" lo cierra, y lo que sigue al "$$"
-//     es lo de después de la fórmula ("$$.", "$$, donde");
-//   - una que termina en "$$" lo cierra ("x $$", "$$", "$$$$");
+//   - cualquier otra que empieza con "$$" lo cierra, y lo que sigue es lo de
+//     después de la fórmula ("$$.", "$$, donde", "$$ \\text{(1)}", ver
+//     DollarClosingTail): ni la primera palabra ni los caracteres distinguen
+//     "$$ E = energía" (prosa) de "$$ E = mc^2" (una fórmula que abre), y un
+//     bloque abierto arriba ya es una entrada rota;
+//   - una que termina en "$$" lo cierra ("x $$", "$$", "$$$$", "$$ $$");
 //   - un "---" lo detiene.
 func DollarLineClass(t string) int {
-	if strings.HasPrefix(t, "$$") && t != "$$" && t != "$$$$" {
+	if _, ok := DollarClosingTail(t); ok {
+		return mathLineClose
+	}
+	if strings.HasPrefix(t, "$$") && t != "$$" {
 		if _, _, oneLine := SplitDollarLine(strings.TrimSpace(t[2:]), false); oneLine {
 			return mathLineStop
 		}
-		return mathLineClose
 	}
 	switch {
 	case strings.HasSuffix(t, "$$"):
@@ -172,6 +177,22 @@ func DollarLineClass(t string) int {
 		return mathLineStop
 	}
 	return mathLineNone
+}
+
+// DollarClosingTail dice si la línea t (recortada), dentro de un bloque $$
+// abierto, lo cierra con el "$$" del principio, y qué sigue a ese "$$": el
+// texto de después de la fórmula. No lo hace un "$$" a secas, "$$ $$" ni
+// "$$$$" (los cierra el "$$" del final, sin texto después), ni una fórmula de
+// una línea ("$$ F $$", que detiene el bloque).
+func DollarClosingTail(t string) (string, bool) {
+	if !strings.HasPrefix(t, "$$") || t == "$$" {
+		return "", false
+	}
+	rest := strings.TrimSpace(t[2:])
+	if rest == "$$" || strings.Contains(rest, "$$") {
+		return "", false
+	}
+	return rest, true
 }
 
 // Clases de DollarLineClass, para quien la usa fuera del paquete.

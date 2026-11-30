@@ -500,7 +500,7 @@ func gate(lines []string, afterProse bool) (st openState, sure bool) {
 				// seguro.
 				if c := elements.DollarLineClass(t); c != elements.DollarLineNone {
 					st = openState{kind: bodyNone, opener: -1}
-					if c == elements.DollarLineClose && strings.HasPrefix(t, "$$") && !strings.HasSuffix(t, "$$") {
+					if _, tail := elements.DollarClosingTail(t); c == elements.DollarLineClose && tail {
 						prose = true
 					}
 				} else if elements.FlexMathBoundary(t) {
