@@ -570,6 +570,7 @@ func runBuild(opts *BuildOptions, customRules []linter.Rule, rulePacks []linter.
 	}
 
 	allDiagnostics, extDescriptors := linterInstance.LintUnfilteredWithDescriptors(astNode)
+	allDiagnostics = lintrules.DropDiscardedRepeats(astNode, allDiagnostics)
 	allDiagnostics = findings.MergeParserFindings(astNode, parserFindings, allDiagnostics)
 	allDiagnostics = findings.MapToSource(sources, allDiagnostics, docDir)
 

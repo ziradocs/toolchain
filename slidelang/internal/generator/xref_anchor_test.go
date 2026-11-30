@@ -175,3 +175,22 @@ func TestDeckLabelDoesNotTakeAViewerID(t *testing.T) {
 		t.Errorf("an ordinary label lost its id")
 	}
 }
+
+// Un id que mete mermaid al dibujar (el marcador #arrowhead de un
+// sequenceDiagram) tampoco se lo gana una etiqueta: con una tabla
+// label: "arrowhead" en la lámina del diagrama, la tabla sale sin id y
+// marker-end="url(#arrowhead)" sigue llegando al marcador. Una etiqueta que
+// solo empieza como un id del visor ("code block ejemplo") sí lleva el suyo.
+func TestDeckLabelDoesNotTakeALibraryID(t *testing.T) {
+	src := "---\nmode: strict\ntitle: \"Diagrama\"\n---\n\n" +
+		"SLIDE content\n  title: \"Uno\"\n  TABLE\n    headers: [\"A\", \"B\"]\n    rows: [\n      [\"1\", \"2\"]\n    ]\n    label: \"arrowhead\"\n" +
+		"  <<math>>\n    x = 1\n    label: \"code block ejemplo\"\n  <<end>>\n" +
+		"  <<mermaid>>\n    sequenceDiagram\n      A->>B: hola\n  <<end>>\n"
+	html := deckHTML(t, src)
+	if strings.Contains(html, `id="arrowhead"`) {
+		t.Errorf("the table took mermaid's arrowhead id")
+	}
+	if !strings.Contains(html, `<div class="slidelang-math-block" id="code-block-ejemplo">`) {
+		t.Errorf("a label that only starts like a viewer id lost its id")
+	}
+}

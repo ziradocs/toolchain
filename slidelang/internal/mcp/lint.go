@@ -76,6 +76,7 @@ func registerLintTool(server *sdkmcp.Server, logger util.Logger) {
 				return res, out, resErr
 			}
 			lintDiags := linter.New().WithPolicy(policy).AddRule(lintrules.ViewerIDRule{}).LintUnfiltered(astNode)
+			lintDiags = lintrules.DropDiscardedRepeats(astNode, lintDiags)
 			lintDiags = findings.MergeParserFindings(astNode, parserFindings, lintDiags)
 			evaluated := findings.EvaluatePolicy(policy, parseDiags, lintDiags, astNode.FilePath, time.Now())
 			allDiags = append(append([]diagnostics.Diagnostic(nil), evaluated.ParserActive...), evaluated.LintActive...)
