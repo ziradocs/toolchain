@@ -56,16 +56,16 @@ func docxSubstitute(text string, variables map[string]interface{}) string {
 	})
 }
 
-// flatVariables es variables con los saltos de línea de cada valor de texto
-// cambiados por un espacio: para los campos donde el HTML escribe el valor en
+// flatVariables es variables con cada valor escrito en una línea
+// (docxFlatten), también una lista o un mapa cuyo texto ("%v") tiene un
+// salto: para los campos donde el HTML escribe el valor en
 // texto sin Markdown (un título de sección) o donde un salto partiría la
 // unidad (una entrada del TOC, el HTML de un encabezado sin fuente). nil si
 // ningún valor tiene un salto: entonces es variables.
 func flatVariables(variables map[string]interface{}) map[string]interface{} {
 	var flat map[string]interface{}
 	for k, v := range variables {
-		s, ok := v.(string)
-		if !ok || !strings.ContainsAny(s, "\r\n") {
+		if !strings.ContainsAny(fmt.Sprintf("%v", v), "\r\n") {
 			continue
 		}
 		if flat == nil {
@@ -74,7 +74,7 @@ func flatVariables(variables map[string]interface{}) map[string]interface{} {
 				flat[k2] = v2
 			}
 		}
-		flat[k] = docxFlatten(s)
+		flat[k] = docxFlatAny(v)
 	}
 	if flat == nil {
 		return variables
@@ -82,9 +82,32 @@ func flatVariables(variables map[string]interface{}) map[string]interface{} {
 	return flat
 }
 
-// docxFlatten cambia cada salto de línea (CRLF, CR o LF) de s por un espacio.
+// docxFlatten escribe en una línea el texto s de un valor: sus saltos de línea del
+// principio y del final se van, y cada salto o cada secuencia de saltos de
+// adentro (LF, CRLF o CR, con las líneas vacías o de puros espacios que haya
+// entre ellos y los espacios que los rodean) es un solo espacio. Con un
+// bloque `|` de YAML de dos líneas, "uno\ndos\n" es "uno dos"; con una línea
+// vacía en medio, también. Un texto sin saltos queda igual.
+// Es la regla de los encabezados de core (oneLineValue en core/renderer).
 func docxFlatten(s string) string {
-	return strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(s)
+	if !strings.ContainsAny(s, "\r\n") {
+		return s
+	}
+	var parts []string
+	for _, line := range strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s), "\n") {
+		if strings.TrimSpace(line) != "" {
+			parts = append(parts, line)
+		}
+	}
+	for i := range parts {
+		if i > 0 {
+			parts[i] = strings.TrimLeft(parts[i], " \t")
+		}
+		if i < len(parts)-1 {
+			parts[i] = strings.TrimRight(parts[i], " \t")
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 // docxProseLayout es cómo parte el HTML un campo de prosa en las unidades
@@ -667,4 +690,33 @@ func checklistItemsWithVariables(items []ast.ChecklistItem, f func(string) strin
 		out[i] = item
 	}
 	return out
+}
+
+// docxFlatAny es v con cada texto, también los de una lista o un mapa a
+// cualquier profundidad, escrito en una línea (docxFlatten): así "%v" de una
+// lista ["uno\ndos\n"] es "[uno dos]" y no "[uno dos ]".
+func docxFlatAny(v interface{}) interface{} {
+	switch x := v.(type) {
+	case string:
+		return docxFlatten(x)
+	case []interface{}:
+		out := make([]interface{}, len(x))
+		for i, e := range x {
+			out[i] = docxFlatAny(e)
+		}
+		return out
+	case map[string]interface{}:
+		out := make(map[string]interface{}, len(x))
+		for k, e := range x {
+			out[k] = docxFlatAny(e)
+		}
+		return out
+	case map[interface{}]interface{}:
+		out := make(map[interface{}]interface{}, len(x))
+		for k, e := range x {
+			out[k] = docxFlatAny(e)
+		}
+		return out
+	}
+	return v
 }

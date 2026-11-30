@@ -9,6 +9,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/xml"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -506,5 +507,25 @@ func TestPPTXVariables_DiagramSourceAndTitle(t *testing.T) {
 	slide := zipEntryContent(t, filepath.Join(dir, "diagram.pptx"), "ppt/slides/slide1.xml")
 	if !strings.Contains(slide, ">Flujo 42<") {
 		t.Errorf("the diagram title does not carry the value:\n%s", slide)
+	}
+}
+
+// Un valor de varias líneas en un campo de una línea del PPTX (un encabezado)
+// va con la regla de los encabezados de core: sin los saltos del principio y
+// del final, cada salto o secuencia de saltos de adentro como un espacio, y
+// los textos de una lista o un mapa igual. Antes un `|` dejaba un espacio al
+// final y una línea vacía dos espacios.
+func TestPPTXFlatVariables_OneLineValues(t *testing.T) {
+	flat := pptxFlatVariables(map[string]interface{}{
+		"v": "uno\ndos\n",
+		"e": "uno\n\ndos",
+		"l": []interface{}{"uno\ndos\n"},
+		"m": map[string]interface{}{"k": "a\r\n\r\nb"},
+		"s": "sin saltos",
+	})
+	for k, want := range map[string]string{"v": "uno dos", "e": "uno dos", "l": "[uno dos]", "m": "map[k:a b]", "s": "sin saltos"} {
+		if got := fmt.Sprintf("%v", flat[k]); got != want {
+			t.Errorf("%s: got %q, want %q", k, got, want)
+		}
 	}
 }

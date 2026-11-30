@@ -76,9 +76,9 @@ type pptxVariables struct {
 }
 
 // pptxFlatVariables es variables con cada valor cuyo texto (`%v`, como lo
-// escribe renderer.ProcessVariables) tiene un salto de línea cambiado por
-// ese texto con cada salto (CRLF, CR o LF) como un espacio. Devuelve
-// variables si ningún valor tiene un salto.
+// escribe renderer.ProcessVariables) tiene un salto de línea escrito en una
+// línea (pptxFlatAny: cada texto, también los de una lista o un mapa, con
+// pptxFlatten). Devuelve variables si ningún valor tiene un salto.
 func pptxFlatVariables(variables map[string]interface{}) map[string]interface{} {
 	var flat map[string]interface{}
 	for k, val := range variables {
@@ -92,7 +92,7 @@ func pptxFlatVariables(variables map[string]interface{}) map[string]interface{} 
 				flat[k2] = v2
 			}
 		}
-		flat[k] = pptxFlatten(s)
+		flat[k] = pptxFlatAny(val)
 	}
 	if flat == nil {
 		return variables
@@ -100,9 +100,30 @@ func pptxFlatVariables(variables map[string]interface{}) map[string]interface{} 
 	return flat
 }
 
-// pptxFlatten cambia cada salto de línea (CRLF, CR o LF) de s por un espacio.
+// pptxFlatten escribe en una línea el texto s de un valor, con la regla de
+// los encabezados de core (oneLineValue en core/renderer): sus saltos de línea
+// del principio y del final se van, y cada salto o cada secuencia de saltos de
+// adentro (con las líneas vacías y los espacios que los rodean) es un solo
+// espacio.
 func pptxFlatten(s string) string {
-	return strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(s)
+	if !strings.ContainsAny(s, "\r\n") {
+		return s
+	}
+	var parts []string
+	for _, line := range strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s), "\n") {
+		if strings.TrimSpace(line) != "" {
+			parts = append(parts, line)
+		}
+	}
+	for i := range parts {
+		if i > 0 {
+			parts[i] = strings.TrimLeft(parts[i], " \t")
+		}
+		if i < len(parts)-1 {
+			parts[i] = strings.TrimRight(parts[i], " \t")
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 // pptxSubstituter es renderer.ProcessVariables con variables fijas, la misma
@@ -277,4 +298,33 @@ func pptxChecklistItemsWithVariables(items []ast.ChecklistItem, f func(string) s
 		out[i] = item
 	}
 	return out
+}
+
+// pptxFlatAny es v con cada texto, también los de una lista o un mapa a
+// cualquier profundidad, escrito en una línea (pptxFlatten): así "%v" de una
+// lista ["uno\ndos\n"] es "[uno dos]" y no "[uno dos ]".
+func pptxFlatAny(v interface{}) interface{} {
+	switch x := v.(type) {
+	case string:
+		return pptxFlatten(x)
+	case []interface{}:
+		out := make([]interface{}, len(x))
+		for i, e := range x {
+			out[i] = pptxFlatAny(e)
+		}
+		return out
+	case map[string]interface{}:
+		out := make(map[string]interface{}, len(x))
+		for k, e := range x {
+			out[k] = pptxFlatAny(e)
+		}
+		return out
+	case map[interface{}]interface{}:
+		out := make(map[interface{}]interface{}, len(x))
+		for k, e := range x {
+			out[k] = pptxFlatAny(e)
+		}
+		return out
+	}
+	return v
 }

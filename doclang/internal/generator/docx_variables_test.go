@@ -211,13 +211,13 @@ func TestDOCXVariablesLeaveHeadingsWithoutThemAlone(t *testing.T) {
 	g.variables["n"] = "Calle 1\nCDMX\n"
 	nl := ast.NewRawHTMLTextElement(pos, `<h3 id="z">Dir {{n}} fin</h3>`)
 	nl.Level = 3
-	if got := g.textWithVariables(nl).Content; got != `<h3 id="z">Dir Calle 1 CDMX  fin</h3>` {
+	if got := g.textWithVariables(nl).Content; got != `<h3 id="z">Dir Calle 1 CDMX fin</h3>` {
 		t.Errorf("filtered heading with a newline value = %q", got)
 	}
 	doc := astWithElements(nl)
 	doc.FrontMatter.Variables = map[string]interface{}{"n": "Calle 1\nCDMX\n"}
 	xml := buildDOCXXML(t, doc, GeneratorOptions{TOC: true})
-	if text := docxVisibleText(xml); strings.Contains(text, "<h3") || strings.Count(text, "Dir Calle 1 CDMX  fin") != 2 {
+	if text := docxVisibleText(xml); strings.Contains(text, "<h3") || strings.Count(text, "Dir Calle 1 CDMX fin") != 2 {
 		t.Errorf("filtered heading in the DOCX (body and TOC): %q", text)
 	}
 }
@@ -256,8 +256,9 @@ func hasParagraph(paras []string, want string) bool {
 }
 
 // Un valor de bloque de YAML (`|` o `>`) trae un salto de línea, también al
-// final. En un encabezado, como en el HTML, cada salto es un espacio, en el
-// cuerpo y en el TOC estático: el mismo texto que con --filter y que el
+// final. En un encabezado, como en el HTML, el valor va en una línea, en el
+// cuerpo y en el TOC estático (el salto del final se va y cada salto de
+// adentro es un espacio): el mismo texto que con --filter y que el
 // título de una sección. Antes el DOCX lo escribía como un salto de línea de
 // Word en un encabezado de nivel 2 a 6 (el <br> que el HTML ponía) y como
 // espacio con --filter. Antes del arreglo de la revisión de #567 el
@@ -276,12 +277,12 @@ func TestDOCXVariablesBlockScalarInHeadings(t *testing.T) {
 			if strings.Contains(strings.Join(paras, "|"), "<h") {
 				t.Fatalf("raw heading HTML in the DOCX: %q", paras)
 			}
-			for _, want := range []string{"Heading2: Sub Calle 1  fin", "Heading3: Otro Plegado "} {
+			for _, want := range []string{"Heading2: Sub Calle 1 fin", "Heading3: Otro Plegado"} {
 				if !hasParagraph(paras, want) {
 					t.Errorf("missing %q in %q", want, paras)
 				}
 			}
-			if toc := paras[2]; !strings.Contains(toc, "Sub Calle 1  fin") || !strings.Contains(toc, "Otro Plegado ") {
+			if toc := paras[2]; !strings.Contains(toc, "Sub Calle 1 fin") || !strings.HasSuffix(toc, "Otro Plegado") {
 				t.Errorf("TOC entries = %q", toc)
 			}
 			if links := docxLinks(xml); len(links) != 1 {
@@ -412,7 +413,7 @@ func TestDOCXVariablesHeadingBacktickValue(t *testing.T) {
 func TestDOCXVariablesHeadingBreakBeforeMarkup(t *testing.T) {
 	src := "---\ntitle: T\nvariables:\n  v: |\n    Calle 1\n  a: ZZ\n---\n\n# Uno\n\n## Sub {{v}} **fin**\n"
 	xml, _ := generateDocxFromSource(t, src, GeneratorOptions{})
-	if paras := docxStyledTexts(xml); !hasParagraph(paras, "Heading2: Sub Calle 1  fin") {
+	if paras := docxStyledTexts(xml); !hasParagraph(paras, "Heading2: Sub Calle 1 fin") {
 		t.Errorf("paragraphs = %q", paras)
 	}
 }
@@ -463,6 +464,20 @@ func TestDOCXVariablesLevellessHeadings(t *testing.T) {
 	}
 	paras := docxStyledTexts(docxDocumentXML(t, output))
 	for _, want := range []string{"ColH ZZ", "Heading3: Hecho ZZ", "Col ZZ"} {
+		if !hasParagraph(paras, want) {
+			t.Errorf("missing %q in %q", want, paras)
+		}
+	}
+}
+
+// Una lista o un mapa cuyo texto tiene un salto de línea también va en una
+// línea en un encabezado y en su entrada del TOC, sin w:br: antes `## H {{l}}`
+// con l: ["uno\ndos"] salía "H [uno", salto de línea de Word, "dos]".
+func TestDOCXVariablesListValueInHeadingIsOneLine(t *testing.T) {
+	src := "---\ntitle: T\nvariables:\n  l: [\"uno\\ndos\"]\n  m:\n    k: |\n      a\n\n      b\n  z: x\n---\n\n# Uno\n\n## H {{l}} fin\n\n## M {{m}}\n"
+	xml, _ := generateDocxFromSource(t, src, GeneratorOptions{TOC: true})
+	paras := docxStyledTexts(xml)
+	for _, want := range []string{"Heading2: H [uno dos] fin", "Heading2: M map[k:a b]"} {
 		if !hasParagraph(paras, want) {
 			t.Errorf("missing %q in %q", want, paras)
 		}

@@ -206,13 +206,13 @@ func TestProcessVariablesEscapeValues_SkipsTags(t *testing.T) {
 // cambian.
 func TestHeadingVariables_LineBreaksInAValueAreSpaces(t *testing.T) {
 	pos := diagnostics.NewPosition(1, 1)
-	for _, value := range []string{"uno\ndos\n", "uno\r\ndos\r\n", "uno\rdos\r"} {
+	for _, value := range []string{"uno\ndos\n", "uno\r\ndos\r\n", "uno\rdos\r", "uno\n\ndos\n\n", "\nuno \n  \n dos"} {
 		for _, literal := range []bool{false, true} {
 			vars := map[string]interface{}{"v": value}
 			if literal {
 				vars = withLiteralCode(vars)
 			}
-			const want = `<h2 id="h-v">H uno dos  más</h2>`
+			const want = `<h2 id="h-v">H uno dos más</h2>`
 
 			legacy := LegacyHeadingElement(ast.NewHeadingElement(pos, 2, "H {{v}} más", "h-v"))
 			if got := HeadingContentHTML(legacy, vars); got != want {
@@ -226,15 +226,15 @@ func TestHeadingVariables_LineBreaksInAValueAreSpaces(t *testing.T) {
 			typed := ast.NewHeadingElement(pos, 2, "[H {{v}}]{lang=fr}", "h-v")
 			populateElementHTML(typed, vars)
 			populateElementLangRuns(typed, vars)
-			if !strings.Contains(typed.TextHTML, "H uno dos ") || strings.Contains(typed.TextHTML, "<br>") {
+			if !strings.Contains(typed.TextHTML, "H uno dos<") || strings.Contains(typed.TextHTML, "<br>") {
 				t.Errorf("%q literal=%v: TextHTML %q", value, literal, typed.TextHTML)
 			}
-			if len(typed.LangRuns) != 1 || typed.LangRuns[0].Text != "H uno dos " {
+			if len(typed.LangRuns) != 1 || typed.LangRuns[0].Text != "H uno dos" {
 				t.Errorf("%q literal=%v: LangRuns %#v", value, literal, typed.LangRuns)
 			}
 
 			block := ast.ContentBlock{Elements: []ast.Element{filtered}}
-			if subs := extractSubsections(block, 3, vars); len(subs) != 1 || subs[0].Title != "H uno dos  más" {
+			if subs := extractSubsections(block, 3, vars); len(subs) != 1 || subs[0].Title != "H uno dos más" {
 				t.Errorf("%q literal=%v: TOC %#v", value, literal, subs)
 			}
 		}
@@ -250,7 +250,7 @@ func TestHeadingVariables_LineBreaksInAValueAreSpaces(t *testing.T) {
 		}},
 	}
 	html := GenerateDocumentHTML(doc, DocumentHTMLOptions{TOC: true}, nil)
-	if !strings.Contains(html, `<h1 id="cap-unodos">Cap uno dos </h1>`) {
+	if !strings.Contains(html, `<h1 id="cap-unodos">Cap uno dos</h1>`) {
 		t.Errorf("section title: %s", heading1(html))
 	}
 	if strings.Contains(html, "Cap uno\ndos") || strings.Contains(html, "uno<br>dos") {
@@ -263,4 +263,45 @@ func heading1(html string) string {
 		return html[i:min(len(html), i+80)]
 	}
 	return "(no <h1>)"
+}
+
+// Un valor que no es texto (una lista o un mapa) se escribe como "%v"; si ese
+// texto tiene saltos de línea, en un encabezado también sale en una línea:
+// antes `## H {{l}}` con l: ["uno\ndos"] salía "H [uno<br>dos]".
+func TestHeadingVariables_ListAndMapValuesAreOneLine(t *testing.T) {
+	pos := diagnostics.NewPosition(1, 1)
+	for name, tc := range map[string]struct {
+		value interface{}
+		want  string
+	}{
+		"lista": {[]interface{}{"uno\ndos\n"}, `<h2 id="h-l">H [uno dos] fin</h2>`},
+		"mapa":  {map[string]interface{}{"k": "uno\n\ndos"}, `<h2 id="h-l">H map[k:uno dos] fin</h2>`},
+	} {
+		for _, literal := range []bool{false, true} {
+			vars := map[string]interface{}{"l": tc.value}
+			if literal {
+				vars = withLiteralCode(vars)
+			}
+			legacy := LegacyHeadingElement(ast.NewHeadingElement(pos, 2, "H {{l}} fin", "h-l"))
+			if got := HeadingContentHTML(legacy, vars); got != tc.want {
+				t.Errorf("%s literal=%v:\n got %q\nwant %q", name, literal, got, tc.want)
+			}
+		}
+	}
+}
+
+func TestOneLineValue(t *testing.T) {
+	for in, want := range map[string]string{
+		"uno":                "uno",
+		"uno\ndos\n":         "uno dos",
+		"uno\n\n\ndos":       "uno dos",
+		"uno \n \t\n  dos  ": "uno dos  ",
+		"\r\nuno\r\ndos\r":   "uno dos",
+		"\n\n":               "",
+		"  a\nb":             "  a b",
+	} {
+		if got := oneLineValue(in); got != want {
+			t.Errorf("oneLineValue(%q) = %q, want %q", in, got, want)
+		}
+	}
 }

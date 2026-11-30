@@ -24,27 +24,30 @@ func HeadingHTML(level int, text, anchor string) string {
 	return fmt.Sprintf("<h%d id=\"%s\">%s</h%d>", level, anchor, ProcessInlineMarkdownSecureLine(text), level)
 }
 
-// headingVariables es variables con cada salto de línea (LF, CRLF o CR) de un
-// valor de texto cambiado por un espacio, para sustituir {{variables}} en un
-// encabezado: un encabezado es una línea, en el cuerpo y en el TOC. Es la
+// headingVariables es variables con cada valor escrito en una línea
+// (oneLineValue), para sustituir {{variables}} en un encabezado: un encabezado es una línea, en el cuerpo y en el TOC. Es la
 // regla con la que ya se escribían el título del documento que sale del
 // primer `#` y, en el DOCX, el título de una sección y las entradas del TOC
 // (flatVariables en doclang). Antes el mismo `## H {{v}}` con un valor de dos
 // líneas salía con un <br> en el HTML y en el DOCX, y con el salto de línea
 // crudo con --filter (que no trae la fuente del encabezado), y un `# {{v}}`
-// con el salto crudo. Sin ningún valor con un salto devuelve variables. El id
-// de un encabezado no sale de acá: se sigue derivando como antes.
+// con el salto crudo. Una lista o un mapa cuyo texto ("%v", como lo escribe
+// ProcessVariables) tiene un salto pasa a ser ese texto en una línea. Sin
+// ningún valor con un salto devuelve variables. El id de un encabezado no sale
+// de acá: se sigue derivando como antes.
 func headingVariables(variables map[string]interface{}) map[string]interface{} {
 	var flat map[string]interface{}
 	for k, v := range variables {
-		s, ok := v.(string)
-		if !ok || !strings.ContainsAny(s, "\r\n") {
+		if _, marker := v.(literalCodeMarker); marker {
+			continue
+		}
+		if !strings.ContainsAny(fmt.Sprintf("%v", v), "\r\n") {
 			continue
 		}
 		if flat == nil {
 			flat = maps.Clone(variables)
 		}
-		flat[k] = lineBreaksToSpaces.Replace(s)
+		flat[k] = oneLineAny(v)
 	}
 	if flat == nil {
 		return variables
@@ -52,7 +55,32 @@ func headingVariables(variables map[string]interface{}) map[string]interface{} {
 	return flat
 }
 
-var lineBreaksToSpaces = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
+// oneLineValue escribe en una línea el texto s de un valor: sus saltos de línea del
+// principio y del final se van, y cada salto o cada secuencia de saltos de
+// adentro (LF, CRLF o CR, con las líneas vacías o de puros espacios que haya
+// entre ellos y los espacios que los rodean) es un solo espacio. Con un
+// bloque `|` de YAML de dos líneas, "uno\ndos\n" es "uno dos"; con una línea
+// vacía en medio, también. Un texto sin saltos queda igual.
+func oneLineValue(s string) string {
+	if !strings.ContainsAny(s, "\r\n") {
+		return s
+	}
+	var parts []string
+	for _, line := range strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s), "\n") {
+		if strings.TrimSpace(line) != "" {
+			parts = append(parts, line)
+		}
+	}
+	for i := range parts {
+		if i > 0 {
+			parts[i] = strings.TrimLeft(parts[i], " \t")
+		}
+		if i < len(parts)-1 {
+			parts[i] = strings.TrimRight(parts[i], " \t")
+		}
+	}
+	return strings.Join(parts, " ")
+}
 
 // HeadingContentHTML devuelve el `<hN id>` de un TextElement crudo
 // (encabezado legado) con sus {{variables}} resueltas, con la misma regla que
@@ -155,4 +183,33 @@ func lowerHeadingElements(elements []ast.Element) []ast.Element {
 // documento obtenga el mismo HTML.
 func renderHeadingElement(elem *ast.HeadingElement, variables map[string]interface{}) string {
 	return renderTextElement(LegacyHeadingElement(elem), variables)
+}
+
+// oneLineAny es v con cada texto, también los de una lista o un mapa a
+// cualquier profundidad, escrito en una línea (oneLineValue): así "%v" de una
+// lista ["uno\ndos\n"] es "[uno dos]" y no "[uno dos ]".
+func oneLineAny(v interface{}) interface{} {
+	switch x := v.(type) {
+	case string:
+		return oneLineValue(x)
+	case []interface{}:
+		out := make([]interface{}, len(x))
+		for i, e := range x {
+			out[i] = oneLineAny(e)
+		}
+		return out
+	case map[string]interface{}:
+		out := make(map[string]interface{}, len(x))
+		for k, e := range x {
+			out[k] = oneLineAny(e)
+		}
+		return out
+	case map[interface{}]interface{}:
+		out := make(map[interface{}]interface{}, len(x))
+		for k, e := range x {
+			out[k] = oneLineAny(e)
+		}
+		return out
+	}
+	return v
 }
