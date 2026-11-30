@@ -105,11 +105,13 @@ func doclangRenderHTML(_ js.Value, args []js.Value) any {
 // doclangOptions are the document HTML options doclangRenderHTML renders
 // astNode with; theme is the caller's selector ("" for the document's own).
 func doclangOptions(astNode *ast.AST, theme string) renderer.DocumentHTMLOptions {
-	title := ""
+	// El título sigue la cadena de la vista previa del MCP de doclang
+	// (docpreview.Title): `title:` declarado, primer `#`, y si no, "" para
+	// que el renderer ponga "Document".
+	title := docpreview.Title(astNode)
 	var headerFooterConfig *ast.HeaderFooterConfig
 	var watermarkConfig *ast.WatermarkConfig
 	if astNode.FrontMatter != nil {
-		title = astNode.FrontMatter.Title
 		headerFooterConfig = astNode.FrontMatter.HeaderFooter
 		watermarkConfig = astNode.FrontMatter.Watermark
 		// theme == "" es el selector en "document default" (el caller no
