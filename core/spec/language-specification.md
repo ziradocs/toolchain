@@ -2013,18 +2013,15 @@ is the formula `a$$, $$b` followed by `.`, and a `$$` inside inline code on
 that line counts too.
 
 Inside an open `$$` block (without `math-source-v1`), a line that starts with
-`$$` closes it the same way unless what follows the `$$` starts with LaTeX: a
-`\` followed by letters (`$$ \begin{aligned}`, `$$ \quad`), or a single
-letter or digit followed by `=`, `^`, `_`, `+` or `{` (`$$x = 1`,
-`$$ E = mc^2`); a leading `\quad` or `\qquad` does not count, so `$$ \quad`
-closes. Anything else is prose and closes the block, read as above:
-`$$.`, `$$ (1)`, `$$ — fin`, `$$ -> resultado`, `$$ donde E = energía y m =
-masa.`, `$$ y $x_i$ son…`, and what cannot be told (`$$ = 42`). A line ending
-in `$$` still closes it, `$$ $$` included. A line that starts with LaTeX opens
-a formula, and a line that is itself a one-line formula (`$$ F $$`,
-`$$x$$.`) is one: neither closes the block above, which has no close
-(`MATH002`) and ends before that line. A formula that reaches its close does
-not change: no line inside a well-formed block starts with `$$`. This is how Markdown with math and MathJax read a
+`$$` closes it the same way: `$$.`, `$$, donde`, `$$ (1)` or
+`$$ \begin{aligned}` close the block, and what follows the `$$` is read as
+above, prose or not. Neither its first word nor its characters tell
+`$$ E = energía, m = masa.` (prose) from `$$ E = mc^2` (a formula of its own),
+and an open block above it is already broken input, so the line always
+closes. A line ending in `$$` still closes it, `$$ $$` and `$$$$` included. A
+line that is itself a one-line formula (`$$ F $$`, `$$x$$.`) does not close
+it: the block above has no close (`MATH002`) and ends before that line, which
+is a formula of its own. This is how Markdown with math and MathJax read a
 `$$ … $$` in running text, and how browser-mode HTML already typeset that
 line when it was a paragraph. A line that is only `$$$$` without
 `math-source-v1` still opens a block, as before. With `math-source-v1` the line

@@ -46,18 +46,35 @@ type rawFrontMatter struct {
 	LayoutDefaults map[string]*rawLayoutConfig `yaml:"layout_defaults"`
 }
 
-// frontMatterCollectionKeys son las llaves de rawFrontMatter que esperan una
-// lista o un mapa (todo campo que no es un texto): la regla de escape del
-// normalizador deja como están sus listas o mapas en línea
-// (frontmatter.CollectionKey).
-func frontMatterCollectionKeys() map[string]bool {
-	keys := map[string]bool{}
+// collectionKinds dice qué colección en línea acepta una llave del front
+// matter: una lista (seq), un mapa (mapping) o las dos.
+type collectionKinds struct{ seq, mapping bool }
+
+// frontMatterCollectionKeys dice, para cada llave de rawFrontMatter que no es
+// un texto, qué colección acepta, por el tipo de su campo: un slice o un
+// yaml.Node (ast_capabilities, una lista) aceptan una lista; un mapa o una
+// estructura (variables, layout_defaults, numbering, toc, page, watermark,
+// header, footer), un mapa. La regla de escape del normalizador deja como
+// está esa colección en línea, y escapa la otra (frontmatter.CollectionKey).
+func frontMatterCollectionKeys() map[string]collectionKinds {
+	keys := map[string]collectionKinds{}
+	node := reflect.TypeOf(yaml.Node{})
 	t := reflect.TypeOf(rawFrontMatter{})
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
 		name, _, _ := strings.Cut(f.Tag.Get("yaml"), ",")
-		if name != "" && name != "-" && f.Type.Kind() != reflect.String {
-			keys[name] = true
+		if name == "" || name == "-" {
+			continue
+		}
+		ft := f.Type
+		if ft.Kind() == reflect.Pointer {
+			ft = ft.Elem()
+		}
+		switch {
+		case ft == node, ft.Kind() == reflect.Slice, ft.Kind() == reflect.Array:
+			keys[name] = collectionKinds{seq: true}
+		case ft.Kind() == reflect.Map, ft.Kind() == reflect.Struct:
+			keys[name] = collectionKinds{mapping: true}
 		}
 	}
 	return keys
@@ -65,7 +82,10 @@ func frontMatterCollectionKeys() map[string]bool {
 
 func init() {
 	keys := frontMatterCollectionKeys()
-	nfrontmatter.CollectionKey = func(key string) bool { return keys[key] }
+	nfrontmatter.CollectionKey = func(key string, seq bool) bool {
+		k := keys[key]
+		return seq && k.seq || !seq && k.mapping
+	}
 }
 
 // rawVariables es `variables:` con cada fecha sin comillas guardada como texto

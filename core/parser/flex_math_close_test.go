@@ -413,63 +413,72 @@ func TestFlexNodeIDAboveAFormulaWithTextAfter(t *testing.T) {
 	}
 }
 
-// Una línea que empieza con "$$" y sigue con LaTeX ("$$ \begin{aligned}",
-// "$$x = 1") abre otra fórmula: dentro de un bloque $$ sin cierre lo detiene
-// (MATH002) en vez de cerrarlo. Antes lo cerraba, y la fórmula nueva salía
-// como texto (q1, q2 de la revisión de #590). El cierre con prosa después
-// ("$$.", "$$, donde $x^2$ es", "$$ y texto") sigue cerrando.
-func TestFlexDollarLineWithLatexOpensAFormula(t *testing.T) {
-	for body, want := range map[string]string{
-		"# A\n\n$$\nE = mc^2\n\nTexto.\n\n$$ \\begin{aligned}\na &= b \\\\\nc &= d\n\\end{aligned} $$\n\nFin.\n": "math:E = mc^2\n\nTexto. | math:\\begin{aligned}\na &= b \\\\\nc &= d\n\\end{aligned} | text:Fin.",
-		"# A\n\n$$\nE = mc^2\n\nTexto.\n\n$$x = 1\n$$\n\nFin.\n":                                                 "math:E = mc^2\n\nTexto. | math:x = 1 | text:Fin.",
-	} {
+// Dentro de un bloque $$ abierto, una línea que empieza con "$$" lo cierra
+// siempre, y lo que sigue es el texto de después de la fórmula, sea prosa o
+// no: ni la primera palabra ni los caracteres distinguen "$$ E = energía, m =
+// masa." (prosa) de "$$ E = mc^2" (una fórmula), y en la revisión de #595 una
+// regla que intentaba distinguirlas abría fórmulas que se tragaban láminas.
+// Solo una fórmula de una línea ("$$ F $$") detiene el bloque (MATH002).
+func TestFlexDollarLineAlwaysClosesAnOpenBlock(t *testing.T) {
+	tails := []string{
+		"$$.", "$$, donde $\\alpha$ es la constante", "$$ y $x_i$ son las muestras", "$$ (1)", "$$ (ecuación 1)",
+		"$$ — fin", "$$ en unidades del SI", "$$ 100% de las veces", "$$ donde $E$ es la energía",
+		"$$ con $c = 3 \\times 10^8$ m/s.", "$$ donde E = energía y m = masa.", "$$ donde x_i es la muestra",
+		"$$ (donde E > 0)", "$$ -> resultado", "$$ <- ojo", "$$ … | importante", "$$ = 42", "$$ \\quad",
+		// Las siete de la segunda revisión de #595, que una regla por la
+		// primera palabra o por LaTeX abría.
+		"$$ E = energía, m = masa.", "$$ x_i es la muestra.", "$$ \\text{donde } E \\text{ es la energía}",
+		"$$ \\text{(1)}", "$$ \\tag{1}", "$$ \\quad x = 1", "$$ a + b",
+		// Y las que abren una fórmula en una línea propia: también cierran.
+		"$$ \\begin{aligned}", "$$x = 1", "$$ E = mc^2", "$$ ROI = \\frac{a}{b}", "$$ f(x) = x^2",
+	}
+	for _, tail := range tails {
+		body := "# A\n\n$$\nE = mc^2\n" + tail + "\n\n# B\n\nTexto B.\n\n# C\n\n$$\nF = ma\n$$\n\nFin.\n"
+		want := "A{math:E = mc^2 | text:" + strings.TrimSpace(tail[2:]) + "} B{text:Texto B.} C{math:F = ma | text:Fin.}"
+		if tail == "$$ … | importante" {
+			// "… | importante" es una fila de tabla para TextParser: sigue
+			// siendo lo de después de la fórmula, y no se pierde.
+			want = ""
+		}
 		for file, src := range flexSources(body) {
-			doc, diags := parseFlexSource(t, src, file, false)
-			blocks := flexBlocks(doc)
-			if got := strings.Join(blocks[0].elements, " | "); got != want {
-				t.Errorf("%s: elements %q, want %q", file, got, want)
+			doc, diags := parseFlexSource(t, src, file, true)
+			var all []string
+			for _, b := range flexBlocks(doc) {
+				all = append(all, b.title+"{"+strings.Join(b.elements, " | ")+"}")
 			}
-			n := 0
+			got := strings.Join(all, " ")
+			if want != "" && got != want || want == "" && !strings.HasSuffix(got, "B{text:Texto B.} C{math:F = ma | text:Fin.}") {
+				t.Errorf("%q in %s:\n got %s\nwant %s", tail, file, got, want)
+			}
 			for _, d := range diags {
 				if d.RuleID == elements.UnclosedMathRuleID {
-					n++
+					t.Errorf("%q in %s: %s", tail, file, d.Message)
 				}
-			}
-			if n != 1 {
-				t.Errorf("%s: want one MATH002, got %d", file, n)
 			}
 		}
 	}
 	for t2, want := range map[string]bool{
-		// Cierran: prosa después del "$$", decide su principio.
-		"$$.": true, "$$, donde $\\alpha$ es la constante": true, "$$ y $x_i$ son las muestras": true,
-		"$$ (1)": true, "$$ (ecuación 1)": true, "$$ — fin": true, "$$ en unidades del SI": true,
-		"$$ 100% de las veces": true, "$$ donde $E$ es la energía": true, "$$ con $c = 3 \\times 10^8$ m/s.": true,
-		"$$ donde E = energía y m = masa.": true, "$$ donde x_i es la muestra": true, "$$ (donde E > 0)": true,
-		"$$ -> resultado": true, "$$ <- ojo": true, "$$ … | importante": true, "$$ = 42": true,
-		// Abren otra fórmula: empiezan con LaTeX.
-		"$$ \\begin{aligned}": false, "$$x = 1": false, "$$ E = mc^2": false, "$$ \\quad x = 1": false,
-		// Un espaciado al principio no abre: "$$ \\quad" cierra con relleno.
-		"$$ \\quad": true, "$$ \\qquad (1)": true,
-		"$$ a^2 + b^2": false, "$$ x_i": false, "$$ 2^n": false,
-		// No llevan texto después.
-		"$$ $$": false, "$$": false, "$$ x $$": false,
+		"$$.": true, "$$ \\begin{aligned}": true, "$$ E = energía, m = masa.": true,
+		"$$ $$": false, "$$$$": false, "$$": false, "$$ x $$": false, "$$x$$.": false,
 	} {
 		if _, got := elements.DollarClosingTail(t2); got != want {
 			t.Errorf("DollarClosingTail(%q) = %v, want %v", t2, got, want)
 		}
 	}
-	// El caso de la revisión de #595: un cierre con prosa que trae "=" cierra,
-	// y las tres láminas se leen.
-	body := "# A\n\n$$\nE = mc^2\n$$ donde E = energía y m = masa.\n\n# B\n\nTexto B.\n\n# C\n\n$$\nF = ma\n$$\n\nFin.\n"
-	for file, src := range flexSources(body) {
-		doc, _ := parseFlexSource(t, src, file, true)
-		var all []string
-		for _, b := range flexBlocks(doc) {
-			all = append(all, b.title+"{"+strings.Join(b.elements, " | ")+"}")
-		}
-		if got, want := strings.Join(all, " "), "A{math:E = mc^2 | text:donde E = energía y m = masa.} B{text:Texto B.} C{math:F = ma | text:Fin.}"; got != want {
-			t.Errorf("%s: %s, want %s", file, got, want)
+}
+
+// q1 y q2 de la segunda revisión de #590 se leen como en a9c7037: el "$$" que
+// abre la fórmula B cierra la A, que no tenía cierre, y lo que sigue es texto.
+// Hace falta un "$$" sin cierre arriba, que ya es una entrada rota.
+func TestFlexDollarLineWithLatexClosesTheBlockAbove(t *testing.T) {
+	for body, want := range map[string]string{
+		"# A\n\n$$\nE = mc^2\n\nTexto.\n\n$$ \\begin{aligned}\na &= b \\\\\nc &= d\n\\end{aligned} $$\n\nFin.\n": "math:E = mc^2\n\nTexto.\n | text:\\begin{aligned} a &= b \\\\ c &= d \\end{aligned} $$ | text:Fin.",
+	} {
+		for file, src := range flexSources(body) {
+			doc, _ := parseFlexSource(t, src, file, false)
+			if got := strings.Join(flexBlocks(doc)[0].elements, " | "); got != want {
+				t.Errorf("%s: elements %q, want %q", file, got, want)
+			}
 		}
 	}
 }

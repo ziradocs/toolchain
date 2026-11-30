@@ -4,6 +4,7 @@
 package parser
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -45,17 +46,50 @@ func TestFrontMatterEscapingKeepsCollectionsAndQuotesText(t *testing.T) {
 	}
 }
 
-// frontMatterCollectionKeys sale de los campos de rawFrontMatter.
+// frontMatterCollectionKeys sale de los tipos de rawFrontMatter: qué
+// colección acepta cada llave que no es texto.
 func TestFrontMatterCollectionKeys(t *testing.T) {
 	keys := frontMatterCollectionKeys()
-	for _, k := range []string{"ast_capabilities", "variables", "layout_defaults", "numbering", "toc", "page", "watermark", "header", "footer"} {
-		if !keys[k] {
-			t.Errorf("%s is not a collection key", k)
+	want := map[string]collectionKinds{
+		"ast_capabilities": {seq: true},
+		"variables":        {mapping: true}, "layout_defaults": {mapping: true}, "numbering": {mapping: true},
+		"toc": {mapping: true}, "page": {mapping: true}, "watermark": {mapping: true},
+		"header": {mapping: true}, "footer": {mapping: true},
+	}
+	for k, w := range want {
+		if keys[k] != w {
+			t.Errorf("%s: %+v, want %+v", k, keys[k], w)
 		}
 	}
 	for _, k := range []string{"title", "author", "mode", "date", "theme", "lang"} {
-		if keys[k] {
+		if _, ok := keys[k]; ok {
 			t.Errorf("%s is a collection key", k)
+		}
+	}
+}
+
+// Una llave que acepta un texto o un mapa (watermark, page, toc, numbering,
+// header, footer) y recibe una lista en línea la recibe entre comillas, como
+// en main antes de #595: el documento se lee igual que con la lista escrita
+// entre comillas. Sin comillas, "watermark: [Borrador]" se descartaba con
+// FRONT007.
+func TestFrontMatterEscapingQuotesAListForAMapKey(t *testing.T) {
+	const body = "\n---\n\n# Action Items\n\n- [ ] Revisar el informe\n- [ ] Enviar el resumen\n\n## Próximos pasos\n\nTexto.\n"
+	for _, key := range []string{"watermark", "page", "toc", "numbering", "header", "footer"} {
+		parse := func(value string) string {
+			doc, diags := New(util.NewNoop()).ParseDocument("---\ntitle: T\n"+key+": "+value+body, "d.doclang")
+			var ds []string
+			for _, d := range diags {
+				ds = append(ds, d.RuleID+" "+d.Message)
+			}
+			raw := ""
+			if doc != nil && doc.FrontMatter != nil {
+				raw = fmt.Sprintf("%+v", doc.FrontMatter.Watermark) + fmt.Sprintf("%+v", doc.FrontMatter.Variables)
+			}
+			return strings.Join(ds, "; ") + " | " + raw
+		}
+		if got, want := parse("[Borrador]"), parse(`"[Borrador]"`); got != want {
+			t.Errorf("%s: [Borrador] reads %q, \"[Borrador]\" reads %q", key, got, want)
 		}
 	}
 }

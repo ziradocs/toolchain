@@ -105,7 +105,7 @@ func (r *YamlEscapingRule) escapeYamlValue(line string) (string, bool) {
 	// declararse ("ast_capabilities must be a nonempty list"). En una llave
 	// de texto ("title: [Q3]") se escapa como siempre: sin comillas, el
 	// parser lee ahí una lista y no un título.
-	if indent == "" && CollectionKey != nil && CollectionKey(key) && r.isFlowCollection(key, value) {
+	if seq, ok := r.flowCollection(key, value); indent == "" && ok && CollectionKey != nil && CollectionKey(key, seq) {
 		return line, false
 	}
 
@@ -119,31 +119,34 @@ func (r *YamlEscapingRule) escapeYamlValue(line string) (string, bool) {
 	return line, false
 }
 
-// CollectionKey dice si la llave del front matter espera una lista o un mapa,
-// no un texto. La fija el parser con los campos de su front matter
+// CollectionKey dice si la llave del front matter acepta una lista (seq) o un
+// mapa (!seq) en línea. La fija el parser con los tipos de su front matter
 // (parser.frontMatterCollectionKeys); sin ella, la regla escapa todo como
-// siempre.
-var CollectionKey func(key string) bool
+// siempre. Una llave que acepta un texto o un mapa (watermark: [Borrador])
+// recibe una lista entre comillas, como texto.
+var CollectionKey func(key string, seq bool) bool
 
-// isFlowCollection dice si value es, como valor de key, una lista o un mapa
-// YAML en línea válido. Se lee la línea entera ("key: value"): sola,
+// flowCollection dice si value es, como valor de key, una lista (seq) o un
+// mapa YAML en línea válido. Se lee la línea entera ("key: value"): sola,
 // "[Borrador] Informe [v2]" se lee como la lista "[Borrador]" y lo demás se
 // ignora, y en el front matter es un error.
-func (r *YamlEscapingRule) isFlowCollection(key, value string) bool {
+func (r *YamlEscapingRule) flowCollection(key, value string) (seq, ok bool) {
 	list := strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]")
 	mapping := strings.HasPrefix(value, "{") && strings.HasSuffix(value, "}")
 	if !list && !mapping {
-		return false
+		return false, false
 	}
 	var m map[string]interface{}
 	if err := yaml.Unmarshal([]byte(key+": "+value), &m); err != nil {
-		return false
+		return false, false
 	}
 	switch m[key].(type) {
-	case []interface{}, map[string]interface{}:
-		return true
+	case []interface{}:
+		return true, true
+	case map[string]interface{}:
+		return false, true
 	}
-	return false
+	return false, false
 }
 
 // isAlreadyQuoted verifica si un valor ya está correctamente entre comillas

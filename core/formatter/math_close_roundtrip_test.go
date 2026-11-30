@@ -23,7 +23,7 @@ func TestFormatDocument_FormulaClosingFormsReadBack(t *testing.T) {
 		"# A\n\n$$\nE = mc^2\n$$, donde $x^2$ es\nla energía.\n",
 		"# A\n\n$$x$$ ---\n\nFin.\n",
 		"# A\n\n$$x$$ > q\n\nFin.\n",
-		"# A\n\n$$\nE\n\n$$x = 1\n$$\n\nFin.\n",
+		"# A\n\n$$\nE = mc^2\n$$ E = energía, m = masa.\n\nFin.\n",
 	} {
 		doc, _ := parser.New(util.NewNoop()).ParseDocument(src, "d.md")
 		first, err := FormatDocument(doc)

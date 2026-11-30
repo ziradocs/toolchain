@@ -3,10 +3,7 @@
 
 package elements
 
-import (
-	"strings"
-	"unicode"
-)
+import "strings"
 
 // Formas de una fórmula de flex abierta, para MathIndex.
 const (
@@ -157,22 +154,19 @@ func mathLineClass(form int, raw string) int {
 //   - una línea que empieza con "$$" y es una fórmula de una línea
 //     ("$$ F $$", "$$x$$.") detiene el bloque sin ser de él: el bloque no
 //     llega a su cierre y esa línea es otra fórmula;
-//   - una que empieza con "$$" y sigue con prosa lo cierra, y la prosa es lo
-//     de después de la fórmula ("$$.", "$$, donde", ver DollarClosingTail);
-//   - una que empieza con "$$" y sigue con LaTeX ("$$ \begin{aligned}",
-//     "$$x = 1") abre otra fórmula: detiene el bloque, como una de una línea;
+//   - cualquier otra que empieza con "$$" lo cierra, y lo que sigue es lo de
+//     después de la fórmula ("$$.", "$$, donde", "$$ \\text{(1)}", ver
+//     DollarClosingTail): ni la primera palabra ni los caracteres distinguen
+//     "$$ E = energía" (prosa) de "$$ E = mc^2" (una fórmula que abre), y un
+//     bloque abierto arriba ya es una entrada rota;
 //   - una que termina en "$$" lo cierra ("x $$", "$$", "$$$$", "$$ $$");
 //   - un "---" lo detiene.
 func DollarLineClass(t string) int {
+	if _, ok := DollarClosingTail(t); ok {
+		return mathLineClose
+	}
 	if strings.HasPrefix(t, "$$") && t != "$$" {
-		rest := strings.TrimSpace(t[2:])
-		if rest != "$$" {
-			if _, _, oneLine := SplitDollarLine(rest, false); oneLine {
-				return mathLineStop
-			}
-			if _, ok := DollarClosingTail(t); ok {
-				return mathLineClose
-			}
+		if _, _, oneLine := SplitDollarLine(strings.TrimSpace(t[2:]), false); oneLine {
 			return mathLineStop
 		}
 	}
@@ -187,63 +181,18 @@ func DollarLineClass(t string) int {
 
 // DollarClosingTail dice si la línea t (recortada), dentro de un bloque $$
 // abierto, lo cierra con el "$$" del principio, y qué sigue a ese "$$": el
-// texto de después de la fórmula. Decide el principio de ese texto:
-//
-//   - abre otra fórmula, y no cierra, si empieza con LaTeX: una "\" seguida
-//     de letras ("$$ \begin{aligned}", "$$ \quad"), o una letra o un dígito
-//     sueltos seguidos de "=", "^", "_", "+" o "{" ("$$x = 1",
-//     "$$ E = mc^2");
-//   - cierra en cualquier otro caso: puntuación ("$$.", "$$ (1)", "$$ — fin",
-//     "$$ -> resultado"), una palabra ("$$ donde E = energía", "$$ y $x_i$
-//     son") o lo que no se sabe qué es ("$$ = 42"), como cerraba siempre.
-//
-// Un cierre "$$" a secas, "$$ $$" o una fórmula de una línea no llevan texto
-// después (DollarLineClass).
+// texto de después de la fórmula. No lo hace un "$$" a secas, "$$ $$" ni
+// "$$$$" (los cierra el "$$" del final, sin texto después), ni una fórmula de
+// una línea ("$$ F $$", que detiene el bloque).
 func DollarClosingTail(t string) (string, bool) {
 	if !strings.HasPrefix(t, "$$") || t == "$$" {
 		return "", false
 	}
 	rest := strings.TrimSpace(t[2:])
-	if rest == "$$" || strings.Contains(rest, "$$") || opensWithLatex(rest) {
+	if rest == "$$" || strings.Contains(rest, "$$") {
 		return "", false
 	}
 	return rest, true
-}
-
-// opensWithLatex dice si s empieza con LaTeX (ver DollarClosingTail). Un
-// espaciado de LaTeX ("\\quad", "\\qquad") al principio no cuenta: un
-// "$$ \\quad" es un cierre con relleno, no el principio de una fórmula, y
-// decide lo que sigue.
-func opensWithLatex(s string) bool {
-	for {
-		trimmed := strings.TrimLeft(s, " ")
-		for _, sp := range []string{"\\qquad", "\\quad"} {
-			if rest, ok := strings.CutPrefix(trimmed, sp); ok && (rest == "" || !unicode.IsLetter([]rune(rest)[0])) {
-				trimmed = rest
-			}
-		}
-		if trimmed == s {
-			break
-		}
-		s = trimmed
-	}
-	s = strings.TrimSpace(s)
-	r := []rune(s)
-	if len(r) >= 2 && r[0] == '\\' && unicode.IsLetter(r[1]) {
-		return true
-	}
-	if len(r) < 2 || !unicode.IsLetter(r[0]) && !unicode.IsDigit(r[0]) {
-		return false
-	}
-	if unicode.IsLetter(r[1]) || unicode.IsDigit(r[1]) {
-		// Una palabra o un número de más de un carácter: prosa.
-		return false
-	}
-	j := 1
-	for j < len(r) && r[j] == ' ' {
-		j++
-	}
-	return j < len(r) && strings.ContainsRune("=^_+{", r[j])
 }
 
 // Clases de DollarLineClass, para quien la usa fuera del paquete.

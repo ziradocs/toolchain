@@ -189,9 +189,11 @@ mode: flex
 func TestYamlEscapingRule_KeepsFlowCollections(t *testing.T) {
 	saved := CollectionKey
 	defer func() { CollectionKey = saved }()
-	CollectionKey = func(key string) bool { return key == "ast_capabilities" || key == "tags" }
+	CollectionKey = func(key string, seq bool) bool {
+		return (key == "ast_capabilities" || key == "tags") && seq || key == "watermark" && !seq
+	}
 	rule := NewYamlEscapingRule()
-	for _, value := range []string{"[math-source-v1]", `["tag1", "tag2"]`, "[a, b]", "{a: 1, b: [2, 3]}", "[]"} {
+	for _, value := range []string{"[math-source-v1]", `["tag1", "tag2"]`, "[a, b]", "[]"} {
 		in := "---\ntitle: T\nast_capabilities: " + value + "\n---\n\n# Action Items\n"
 		got, err := rule.Apply(in)
 		if err != nil || got != in {
@@ -204,6 +206,11 @@ func TestYamlEscapingRule_KeepsFlowCollections(t *testing.T) {
 		"---\ntitle: [Q3]\n---\n":                          "---\ntitle: \"[Q3]\"\n---\n",
 		"---\ntags: [Borrador] Informe [v2]\n---\n":        "---\ntags: \"[Borrador] Informe [v2]\"\n---\n",
 		"---\n  ast_capabilities: [math-source-v1]\n---\n": "---\n  ast_capabilities: \"[math-source-v1]\"\n---\n",
+		"---\nwatermark: [Borrador]\n---\n":                "---\nwatermark: \"[Borrador]\"\n---\n",
+		// Una llave que acepta una lista no recibe un mapa sin comillas, y una
+		// que acepta un mapa lo deja como está.
+		"---\nast_capabilities: {a: 1}\n---\n":    "---\nast_capabilities: \"{a: 1}\"\n---\n",
+		"---\nwatermark: {text: Borrador}\n---\n": "---\nwatermark: {text: Borrador}\n---\n",
 	} {
 		if got, _ := rule.Apply(in); got != want {
 			t.Errorf("Apply(%q) = %q, want %q", in, got, want)

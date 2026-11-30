@@ -500,10 +500,6 @@ func gate(lines []string, afterProse bool) (st openState, sure bool) {
 				// seguro.
 				if c := elements.DollarLineClass(t); c != elements.DollarLineNone {
 					st = openState{kind: bodyNone, opener: -1}
-					if _, _, oneLine := elements.SplitDollarLine(strings.TrimSpace(strings.TrimPrefix(t, "$$")), false); c == elements.DollarLineStop && t != "---" && !oneLine {
-						// "$$x = 1": abre otra fórmula.
-						st = openState{kind: bodyMath, opener: i, open: "$$"}
-					}
 					if _, tail := elements.DollarClosingTail(t); c == elements.DollarLineClose && tail {
 						prose = true
 					}
