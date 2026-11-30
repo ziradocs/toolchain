@@ -135,10 +135,10 @@ func referenceFormulaLines(lines []string, start int, literal bool) []bool {
 				out[j] = true
 			}
 			para, list = false, false
-			if end == i && strings.HasPrefix(line, "$$") {
+			if strings.HasPrefix(line, "$$") {
 				// El texto después del "$$" de una fórmula de una línea es un
 				// párrafo, salvo que abra otro elemento.
-				if trailing := dollarTrailing(lines[i], literal); trailing != "" {
+				if trailing := closingTrailing(lines, i, end, literal); trailing != "" && trailing != "---" && !isThematicBreak(trailing) {
 					if startsElement(trailing) {
 						list = startsListItem(trailing)
 					} else {
@@ -157,6 +157,8 @@ func referenceFormulaLines(lines []string, start int, literal bool) []bool {
 			list = false
 		case para:
 			switch {
+			case trailingPara && (line == "---" || elements.FlexMathBoundary(line)):
+				para, trailingPara = false, false
 			case interruptsParagraph(line):
 				para, list = false, startsListItem(line)
 			case isThematicBreak(line):

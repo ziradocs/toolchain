@@ -90,6 +90,11 @@ type ParseContext struct {
 	// siendo texto (solo `###`+ corta, issue #194): por eso es opt-in.
 	DocumentHeadings bool
 
+	// MathIndex lo comparten las láminas o secciones de un parser flex: dónde
+	// cierra o se detiene una fórmula de flex abierta (ver MathIndex). Nil:
+	// MathParser arma uno para Lines.
+	MathIndex *MathIndex
+
 	// SlideBoundaries lo fija strictBody en el cuerpo de un SLIDE de una
 	// presentación strict: ahí el separador de láminas también abre la lámina
 	// siguiente con un SLIDE sangrado menos de dos espacios o seguido de otro

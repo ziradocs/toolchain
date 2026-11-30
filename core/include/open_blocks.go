@@ -492,12 +492,17 @@ func gate(lines []string, afterProse bool) (st openState, sure bool) {
 			continue
 		case bodyMath:
 			if st.open == "$$" {
-				// Como parseDollarForm: cierra la línea que termina en $$, y
-				// una línea --- termina el bloque. Un "# " o un "## " lo
-				// terminan solo si no cierra más abajo, quizás en el documento
-				// que incluye: gate no está seguro.
-				if strings.HasSuffix(t, "$$") || t == "---" {
+				// Como parseDollarForm (elements.DollarLineClass): lo cierra
+				// la línea que termina en $$ o que empieza con $$ ("$$.", con
+				// un párrafo después), y lo terminan un "---" o una fórmula de
+				// una línea. Un "# " o un "## " lo terminan solo si no cierra
+				// más abajo, quizás en el documento que incluye: gate no está
+				// seguro.
+				if c := elements.DollarLineClass(t); c != elements.DollarLineNone {
 					st = openState{kind: bodyNone, opener: -1}
+					if c == elements.DollarLineClose && strings.HasPrefix(t, "$$") && !strings.HasSuffix(t, "$$") {
+						prose = true
+					}
 				} else if elements.FlexMathBoundary(t) {
 					sure = false
 				}

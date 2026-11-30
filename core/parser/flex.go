@@ -56,6 +56,9 @@ type FlexParser struct {
 	// frontmatter que el caller ya separó. 0 cuando lines es el archivo
 	// entero (#245).
 	lineOffset int
+	// mathIndex lo comparten las láminas: dónde cierra cada fórmula
+	// (elements.MathIndex).
+	mathIndex *elements.MathIndex
 }
 
 // position traduce un índice 0-based dentro de p.lines a una posición
@@ -81,6 +84,7 @@ func (p *FlexParser) parseContext() *elements.ParseContext {
 		// "### Details" en el mismo deck, uno anidado y otro no, deben
 		// desambiguarse entre sí, no solo dentro de su propio nivel (C31).
 		HeadingAnchor: p.uniqueHeadingAnchor,
+		MathIndex:     p.mathIndex,
 	}
 }
 
@@ -100,6 +104,7 @@ func NewFlexParser(input string, log util.Logger) *FlexParser {
 		diagnostics:   make([]diagnostics.Diagnostic, 0),
 		logger:        log,
 		registry:      elements.GetDefaultRegistry(),
+		mathIndex:     elements.NewMathIndex(),
 		hasTitleBlock: false,
 	}
 }

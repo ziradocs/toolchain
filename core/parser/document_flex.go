@@ -33,6 +33,9 @@ type DocumentFlexParser struct {
 	registry        *elements.Registry
 	hasTitleBlock   bool
 	normalized      bool // Indica si el contenido fue normalizado
+	// mathIndex lo comparten las secciones: dónde cierra cada fórmula
+	// (elements.MathIndex).
+	mathIndex *elements.MathIndex
 
 	// lineOffset son las líneas del archivo que preceden a lines[0]. Ver
 	// strictBody.lineOffset (strict.go) para la explicación completa (#245).
@@ -72,6 +75,7 @@ func (p *DocumentFlexParser) parseContext() *elements.ParseContext {
 		// quedar como texto (CommonMark: un encabezado ATX interrumpe un
 		// párrafo).
 		DocumentHeadings: true,
+		MathIndex:        p.mathIndex,
 	}
 }
 
@@ -88,6 +92,7 @@ func NewDocumentFlexParser(input string, log util.Logger) *DocumentFlexParser {
 		diagnostics:   make([]diagnostics.Diagnostic, 0),
 		logger:        log,
 		registry:      elements.GetDefaultRegistry(),
+		mathIndex:     elements.NewMathIndex(),
 		hasTitleBlock: false,
 		normalized:    false,
 	}

@@ -715,8 +715,15 @@ lines do not move either. The cases, up to v2.63.0:
 Where the rewrite does not move a formula, the rule rewrites as before. The
 other lines that the rule had left as written because it read them in a
 formula that the rewrite moved are rewritten again when that no longer moves
-one. A source where this takes more than a few dozen readings (thousands of
-`## X` glued to a `$$`) is left as written by that rule.
+one. Each check reads the whole output again; a source where the checks
+add up to more than about two million lines (more than 48 readings in any
+case), such as thousands of `## X` glued to a `$$`, is left as written by
+that rule.
+
+A blank line decides some of these: a `## X` glued to a `$$` that opens a
+formula stays a heading (as `**X**` the `$$` would be text of its
+paragraph), while a `## X`, a blank line and the `$$` becomes `**X**`, since
+the formula opens either way.
 
 The marking also follows the parser in three more places: a thematic break
 (`***`, `___`, `* * *`) right below a paragraph line ends the paragraph in
@@ -1906,14 +1913,26 @@ form so that metadata is retained.
 A `$$` line that has another `$$` after the opening one is a one-line
 formula, closed by its last `$$`, and the text after that `$$` is read as if
 it started the line: almost always a paragraph, which goes on on the next
-lines like any paragraph up to a line that starts with `$$` (another
-formula). `$$E = mc^2$$.` is the formula `E = mc^2` followed by a paragraph
+lines like any paragraph up to a blank line, a line that starts with `$$`
+(another formula), a `---` or a `# ` or `## ` heading (the next slide or
+section). `$$E = mc^2$$.` is the formula `E = mc^2` followed by a paragraph
 `.`; `$$E = mc^2$$, donde` and the line below it are the formula and the
 paragraph `, donde …`; `$$a = b$$,` and `$$c = d$$.` on the next line are two
 formulas, each followed by its punctuation. Text that opens another element
 is that element (`$$x$$ - a` is a formula and a list), a `---` or `***` there
 is dropped, and a heading there (`$$x$$ ## B`) stays as text, which `fmt` of a
-document then writes back as a heading. This is how Markdown with math and MathJax read a
+document then writes back as a heading. What follows the `$$` starts on the
+formula's line, in its own column, so a `<!-- node-id -->` above the line
+belongs to the formula. The last `$$` of the line closes it, so `$$a$$, $$b$$.`
+is the formula `a$$, $$b` followed by `.`, and a `$$` inside inline code on
+that line counts too.
+
+Inside an open `$$` block (without `math-source-v1`), a line that starts with
+`$$` closes it the same way: `$$.` or `$$, donde` close the block, and what
+follows the `$$` is read as above. A line ending in `$$` still closes it. A
+line that is itself a one-line formula (`$$ F $$`, `$$x$$.`) does not close
+it: the block above has no close and ends before that line, which is a
+formula of its own. This is how Markdown with math and MathJax read a
 `$$ … $$` in running text, and how browser-mode HTML already typeset that
 line when it was a paragraph. A line that is only `$$$$` without
 `math-source-v1` still opens a block, as before. With `math-source-v1` the line
@@ -1926,7 +1945,8 @@ A flex `$$` or `<<math>>` block that never reaches its close (a line ending in
 in a deck opens the next slide and in a document the next section or
 subsection (LaTeX has no such lines), or else at the next `---` or the end of
 what contains it, without the blank lines before that point, and gets the
-warning `MATH002` on its opening line. A block that reaches its close keeps
+warning `MATH002` on its opening line, in the column of its `$$` or
+`<<math>>`. A block that reaches its close keeps
 every line up to it, headings included, as a strict body that reaches its
 close does: a close of a formula further down can not be told from the
 block's own. So an unclosed `$$` on one slide still runs on to a slide further

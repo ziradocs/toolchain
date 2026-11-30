@@ -142,7 +142,7 @@ func tableRowLines(lines []string, special, math []bool) []bool {
 	for i, raw := range lines {
 		line := strings.TrimSpace(raw)
 		if inMath {
-			inMath = !strings.HasSuffix(line, "$$")
+			inMath = elements.DollarLineClass(line) == elements.DollarLineNone
 			started, header = false, false
 			continue
 		}

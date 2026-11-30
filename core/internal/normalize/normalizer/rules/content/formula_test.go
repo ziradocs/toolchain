@@ -105,13 +105,16 @@ func TestHeadersRule_Apply_ChainOfHeadingsGluedToFormulas(t *testing.T) {
 }
 
 // Revisión de #579. Si "## B" pasa a "**B**", el "$$" de abajo queda en un
-// párrafo, "- a" lo corta y "$$ y" abre una fórmula que en la entrada no
+// párrafo, "- a" lo corta y "$$ y z" abre una fórmula que en la entrada no
 // abre ahí, con "## D" adentro. Ninguna reescritura cambia qué líneas son de
-// una fórmula: "## B" se queda, y "## D" es de la fórmula del "$$" de arriba.
+// una fórmula: "## B" se queda, y "## D" es de la fórmula del "$$" de arriba,
+// que cierra en "z $$". Con "$$ y", ese "$$" cierra la fórmula de arriba (lo
+// que sigue es un párrafo), y "## D" se convierte.
 func TestHeadersRule_Apply_FormulaMovedByAConversionAbove(t *testing.T) {
 	same := func(s string) formulaCase { return formulaCase{s, s} }
 	runFormulaCases(t, NewHeadersRule(), map[string]formulaCase{
-		"moved formula": same("## A\n\ntexto\n## B\n$$\n- a\n$$ y\n## D\nz $$\n"),
+		"moved formula": same("## A\n\ntexto\n## B\n$$\n- a\n- b\n## D\nz $$\n"),
+		"closing $$ y":  {"## A\n\ntexto\n## B\n$$\n- a\n$$ y\n## D\nz $$\n", "## A\n\ntexto\n## B\n$$\n- a\n$$ y\n**D**\nz $$\n"},
 		// Sin fórmula debajo, "## B" se convierte como siempre.
 		"no formula below": {"## A\n\ntexto\n## B\n- a\n", "## A\n\ntexto\n**B**\n- a\n"},
 	})

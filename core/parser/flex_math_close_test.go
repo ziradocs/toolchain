@@ -314,3 +314,101 @@ func TestFlexOneLineFormulaTextBeforeAnotherFormulaOrElement(t *testing.T) {
 		}
 	}
 }
+
+// Una línea de cierre que empieza con "$$" cierra el bloque, y lo que sigue al
+// "$$" se lee como lo que sigue a una fórmula de una línea: "$$." y "$$,"
+// cerraban solo si la línea terminaba en "$$", y si no, el bloque llegaba a la
+// línea que abría una fórmula de más abajo y se tragaba las láminas de en
+// medio, sin aviso. Una fórmula de una línea más abajo ("$$ F $$") detiene un
+// bloque sin cierre en vez de cerrarlo.
+func TestFlexClosingLineWithTextAfter(t *testing.T) {
+	for body, want := range map[string]string{
+		"# A\n\n$$\nE = mc^2\n$$.\n\n# B\n\nTexto B.\n\n# C\n\n$$\nF = ma\n$$\n": "A{math:E = mc^2 | text:.} B{text:Texto B.} C{math:F = ma}",
+		"# A\n\n$$\nE = mc^2\n$$,\n\n# B\n\nTexto B.\n\n# C\n\n$$F = ma$$\n":     "A{math:E = mc^2 | text:,} B{text:Texto B.} C{math:F = ma}",
+		"# A\n\n$$\nE = mc^2\n$$, donde E\nes la energía.\n\nFin.\n":             "A{math:E = mc^2 | text:, donde E es la energía. | text:Fin.}",
+		"# A\n\n$$x$$.\n\n$$\ny\n\n# B\n\nTexto B.\n\n# C\n\n$$ F $$\n":          "A{math:x | text:. | math:y} B{text:Texto B.} C{math:F}",
+		"# A\n\n$$\ny\n$$ F $$\n\nFin.\n":                                        "A{math:y | math:F | text:Fin.}",
+	} {
+		for file, src := range flexSources(body) {
+			doc, diags := parseFlexSource(t, src, file, true)
+			var all []string
+			for _, b := range flexBlocks(doc) {
+				all = append(all, b.title+"{"+strings.Join(b.elements, " | ")+"}")
+			}
+			got := strings.Join(all, " ")
+			if got != want {
+				t.Errorf("%q in %s:\n got %s\nwant %s", body, file, got, want)
+			}
+			closed := !strings.Contains(body, "$$\ny\n")
+			for _, d := range diags {
+				if d.RuleID == elements.UnclosedMathRuleID && closed {
+					t.Errorf("%q in %s: %s", body, file, d.Message)
+				}
+			}
+		}
+	}
+}
+
+// El texto después de una fórmula de una línea no se traga un "---" ni un
+// "# " o "## " de la línea de abajo: en una presentación son la lámina
+// siguiente.
+func TestFlexTextAfterFormulaStopsAtTheNextSlide(t *testing.T) {
+	for _, next := range []string{"---\n# B", "# B", "## B"} {
+		body := "# A\n\n$$E = mc^2$$.\n" + next + "\n\nTexto B.\n"
+		src := "---\ntitle: T\n---\n\n" + body
+		doc, _ := parseFlexSource(t, src, "s.slidelang", true)
+		var all []string
+		for _, b := range flexBlocks(doc) {
+			all = append(all, b.title+"{"+strings.Join(b.elements, " | ")+"}")
+		}
+		if got, want := strings.Join(all, " "), "A{math:E = mc^2 | text:.} B{text:Texto B.}"; got != want {
+			t.Errorf("%q: %s, want %s", next, got, want)
+		}
+	}
+}
+
+// MATH002 va en la columna del "$$" o del "<<math>>", que puede ir sangrado.
+func TestFlexUnclosedFormulaWarningColumn(t *testing.T) {
+	_, diags := parseFlexSource(t, "# A\n\n  $$\n  x\n\n# B\n\nT.\n", "d.md", false)
+	for _, d := range diags {
+		if d.RuleID == elements.UnclosedMathRuleID {
+			if d.Position.Line != 3 || d.Position.Column != 3 {
+				t.Errorf("MATH002 at %d:%d, want 3:3", d.Position.Line, d.Position.Column)
+			}
+			return
+		}
+	}
+	t.Errorf("no MATH002: %+v", diags)
+}
+
+// Un <!-- node-id --> encima de "$$E = mc^2$$." es de la fórmula: lo que sigue
+// al "$$" empieza en la misma línea, en otra columna, y queda sin identidad.
+// Antes de esto el build fallaba con "ambiguous node-id".
+func TestFlexNodeIDAboveAFormulaWithTextAfter(t *testing.T) {
+	for file, src := range flexSources("# Doc\n\n<!-- node-id: n1 -->\n$$E = mc^2$$.\n\n## Sec\n\nTexto.\n") {
+		if strings.Contains(file, "auto") {
+			// En modo auto el front matter normalizado ya rechaza un node-id,
+			// también sin fórmula ("ambiguous after source normalization").
+			continue
+		}
+		doc, diags := parseFlexSource(t, src, file, true)
+		for _, d := range diags {
+			if d.IsError() {
+				t.Errorf("%s: %s", file, d.Message)
+			}
+		}
+		var ids []string
+		_ = ast.Walk(doc, func(n ast.Node) error {
+			if m, ok := n.(*ast.MathElement); ok {
+				ids = append(ids, "math:"+m.GetNodeID())
+			}
+			if x, ok := n.(*ast.TextElement); ok && x.Content == "." {
+				ids = append(ids, "text:"+x.GetNodeID())
+			}
+			return nil
+		})
+		if got := strings.Join(ids, " "); got != "math:n1 text:" {
+			t.Errorf("%s: ids %q", file, got)
+		}
+	}
+}

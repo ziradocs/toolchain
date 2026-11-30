@@ -129,9 +129,9 @@ type formulaScanner struct {
 	// de las líneas como se escribieron (ver RewriteSeparatorsOutsideFormulas):
 	// una fórmula $$ o <<math>> que abre en una de ellas no se marca.
 	maybeLines, written []bool
-	// closeBelow son, para una posible fórmula $$ (0) o <<math>> (1), las
-	// líneas desde las que la cierra una de abajo (ver closesBelow).
-	closeBelow [2][]bool
+	// index dice dónde cierra o se detiene una fórmula de flex abierta (ver
+	// indexedEnd y closesBelow).
+	index *elements.MathIndex
 }
 
 func newFormulaScanner(lines []string, start int, literal bool) *formulaScanner {
@@ -184,11 +184,20 @@ func (s *formulaScanner) marked(i int) bool {
 // formulaAt dice si la línea i abre una fórmula marcada con el estado de
 // antes de leerla. Es lo que decide step, sin cambiar nada.
 func (s *formulaScanner) formulaAt(i int) bool {
-	if s.maybe != 0 || i < s.start || s.inFence {
+	blank := s.blank
+	if s.maybe == '$' && dollarLineClass(s.lines[i], strings.TrimSpace(s.lines[i]), s.literal) == elements.DollarLineStop &&
+		strings.TrimSpace(s.lines[i]) != "---" {
+		// Una fórmula de una línea detiene la posible fórmula $$ (step la
+		// termina con endMaybeBefore) y se lee como cualquier línea.
+		blank = blank || i > 0 && strings.TrimSpace(s.lines[i-1]) == ""
+	} else if s.maybe != 0 {
+		return false
+	}
+	if i < s.start || s.inFence {
 		return false
 	}
 	line := strings.TrimSpace(s.lines[i])
-	special := s.tag && !s.blank && line != "" && line != "---"
+	special := s.tag && !blank && line != "" && line != "---"
 	open := len(s.open)
 	if s.gridEnd {
 		if line == "" || line == ":::" || containerKind(line) == 'c' {
@@ -236,11 +245,36 @@ func (s *formulaScanner) formulaKind(i int, line string, special bool) byte {
 func (s *formulaScanner) formulaEnd(i int, line string, kind byte) int {
 	switch kind {
 	case 'a':
-		return closeAngleMath(s.lines, i)
+		return s.indexedEnd(i, elements.MathFormAngle)
 	case '$':
-		return closeDollarMath(s.lines, i, s.literal)
+		if dollarMathOneLine(s.lines[i], s.literal) {
+			return i
+		}
+		form := elements.MathFormDollar
+		if s.literal {
+			form = elements.MathFormDollarLiteral
+		}
+		return s.indexedEnd(i, form)
 	}
 	return closeTildeMath(s.lines, i, tildeMathFence(line))
+}
+
+// indexedEnd es closeFlexMath con el elements.MathIndex de las líneas: una
+// fórmula sin cierre no recorre el resto del documento (las líneas de abajo
+// de i están como se escribieron, ver marked).
+func (s *formulaScanner) indexedEnd(i, form int) int {
+	if s.index == nil {
+		s.index = elements.NewMathIndexFor(s.lines)
+	}
+	j, closes := s.index.Stop(form, i+1)
+	if closes {
+		return j
+	}
+	boundary := -1
+	if b := s.index.FirstBoundary(i + 1); b < j {
+		boundary = b
+	}
+	return unclosedEnd(s.lines, i, boundary, j)
 }
 
 // step lee la línea pos y avanza pos, hasta después de su fórmula si la abre.
@@ -253,19 +287,13 @@ func (s *formulaScanner) step() {
 		// antes del límite de lámina o sección, como en closeFlexMath: sin
 		// las líneas en blanco de antes del límite, que se leen como fuera
 		// de ella.
-		s.maybe = 0
-		for j := i - 1; j > s.start && strings.TrimSpace(s.lines[j]) == "" && s.maybeLines != nil && s.maybeLines[j]; j-- {
-			s.maybeLines[j] = false
-		}
-		if i > 0 && strings.TrimSpace(s.lines[i-1]) == "" {
-			s.blank = true
-		}
+		s.endMaybeBefore(i)
 	}
 	if s.maybe != 0 {
 		// La posible fórmula sin marcar cierra como la cerraría el parser,
 		// con la línea como está: es la del texto que deja la regla (ver
 		// unsureFormula). Un "---" la termina sin ser de ella.
-		if line != "---" || s.maybe == '~' {
+		if line != "---" && (s.maybe != '$' || dollarLineClass(s.lines[i], line, s.literal) != elements.DollarLineStop) || s.maybe == '~' {
 			if s.maybeLines != nil {
 				s.maybeLines[i] = true
 			}
@@ -274,7 +302,12 @@ func (s *formulaScanner) step() {
 			}
 			return
 		}
-		s.maybe = 0
+		if line == "---" {
+			s.maybe = 0
+		} else {
+			// Una fórmula de una línea la detiene sin ser de ella.
+			s.endMaybeBefore(i)
+		}
 	}
 	fenced := s.inFence
 	special := s.inFence || (s.tag && !s.blank && line != "" && line != "---")
@@ -346,11 +379,11 @@ func (s *formulaScanner) step() {
 		}
 		s.pos = end + 1
 		s.para, s.list = false, false
-		if kind == '$' && end == i {
+		if kind == '$' {
 			// El texto que sigue al "$$" de una fórmula de una línea es un
 			// párrafo (MathParser lo lee con TextParser), que sigue en la
 			// línea de abajo, o el elemento que abre.
-			if trailing := dollarTrailing(s.lines[i], s.literal); trailing != "" {
+			if trailing := closingTrailing(s.lines, i, end, s.literal); trailing != "" && trailing != "---" && !isThematicBreak(trailing) {
 				if startsElement(trailing) {
 					// Otro elemento que empieza en la línea: una lista sigue.
 					s.list = startsListItem(trailing)
@@ -373,6 +406,10 @@ func (s *formulaScanner) step() {
 		s.list = false
 	case s.para:
 		switch {
+		case s.trailingPara && (line == "---" || elements.FlexMathBoundary(line)):
+			// El texto después de una fórmula termina en un "---" o en un
+			// "# " o "## " (attachTrailingText), en los dos dialectos.
+			s.para, s.trailingPara = false, false
 		case interruptsParagraph(line):
 			s.para, s.list = false, startsListItem(line)
 		case isThematicBreak(line):
@@ -420,32 +457,35 @@ func (s *formulaScanner) unsureFormula(i int, line string, kind byte) {
 	}
 }
 
+// endMaybeBefore termina antes de la línea i la posible fórmula abierta, que
+// no llega a su cierre: sin las líneas en blanco de antes de i, que se leen
+// como fuera de ella (closeFlexMath).
+func (s *formulaScanner) endMaybeBefore(i int) {
+	s.maybe = 0
+	for j := i - 1; j > s.start && strings.TrimSpace(s.lines[j]) == "" && s.maybeLines != nil && s.maybeLines[j]; j-- {
+		s.maybeLines[j] = false
+	}
+	if i > 0 && strings.TrimSpace(s.lines[i-1]) == "" {
+		s.blank = true
+	}
+}
+
 // closesBelow dice si alguna línea de i en adelante cierra la posible
-// fórmula $$ o <<math>> abierta antes de un "---" o del final, con las líneas
-// como están ahora en lines. Se calcula una vez por tipo, de abajo arriba, la
-// primera vez que se pregunta: una fórmula sin cierre con muchos límites
-// adentro no vuelve a recorrer el resto del documento en cada uno.
+// fórmula $$ o <<math>> abierta antes de que otra la detenga o del final
+// (elements.MathIndex).
 func (s *formulaScanner) closesBelow(i int) bool {
-	idx := 0
-	if s.maybe == 'a' {
-		idx = 1
+	if s.index == nil {
+		s.index = elements.NewMathIndexFor(s.lines)
 	}
-	if s.closeBelow[idx] == nil {
-		below := make([]bool, len(s.lines)+1)
-		for j := len(s.lines) - 1; j >= 0; j-- {
-			line := strings.TrimSpace(s.lines[j])
-			switch {
-			case line == "---":
-				below[j] = false
-			case s.maybe == 'a':
-				below[j] = line == "<<end>>" || below[j+1]
-			default:
-				below[j] = dollarMathCloses(s.lines[j], line, s.literal) || below[j+1]
-			}
+	form := elements.MathFormAngle
+	if s.maybe == '$' {
+		form = elements.MathFormDollar
+		if s.literal {
+			form = elements.MathFormDollarLiteral
 		}
-		s.closeBelow[idx] = below
 	}
-	return s.closeBelow[idx][i]
+	_, closes := s.index.Stop(form, i)
+	return closes
 }
 
 // closesMaybe dice si la línea i cierra, inclusive, la posible fórmula
@@ -455,7 +495,7 @@ func (s *formulaScanner) closesMaybe(i int, line string) bool {
 	case 'a':
 		return line == "<<end>>"
 	case '$':
-		return dollarMathCloses(s.lines[i], line, s.literal)
+		return dollarLineClass(s.lines[i], line, s.literal) == elements.DollarLineClose
 	}
 	return len(line) >= s.tildeFence && strings.Trim(line, "~") == ""
 }
@@ -626,28 +666,38 @@ func closeDollarMath(lines []string, start int, literal bool) int {
 	if dollarMathOneLine(lines[start], literal) {
 		return start
 	}
-	return closeFlexMath(lines, start, func(raw, line string) bool { return dollarMathCloses(raw, line, literal) })
+	return closeFlexMath(lines, start, func(raw, line string) int { return dollarLineClass(raw, line, literal) })
 }
 
 // closeFlexMath da la última línea de la fórmula $$ o <<math>> que abre
-// lines[start], con closes como su cierre: la línea que cierra, o, si ninguna
-// cierra antes de un "---" o del final, la última línea con texto antes del
-// primer límite (elements.FlexMathBoundary), del "---" o del final.
-func closeFlexMath(lines []string, start int, closes func(raw, line string) bool) int {
+// lines[start], con class como la clase de cada línea de abajo
+// (elements.DollarLineClass): la línea que cierra, o, si una línea la detiene
+// antes (un "---", una fórmula de una línea "$$ F $$") o no hay cierre, la
+// última línea con texto antes del primer límite (elements.FlexMathBoundary),
+// de esa línea o del final. Es la referencia de formulaScanner.formulaEnd, que
+// lo lee con un elements.MathIndex.
+func closeFlexMath(lines []string, start int, class func(raw, line string) int) int {
 	boundary, stop := -1, len(lines)
 	for j := start + 1; j < len(lines); j++ {
 		line := strings.TrimSpace(lines[j])
-		if line == "---" {
+		c := class(lines[j], line)
+		if c == elements.DollarLineStop {
 			stop = j
 			break
 		}
-		if closes(lines[j], line) {
+		if c == elements.DollarLineClose {
 			return j
 		}
 		if boundary < 0 && elements.FlexMathBoundary(line) {
 			boundary = j
 		}
 	}
+	return unclosedEnd(lines, start, boundary, stop)
+}
+
+// unclosedEnd es la última línea de una fórmula sin cierre que abre en start:
+// la última con texto antes de boundary (si lo hay) o de stop.
+func unclosedEnd(lines []string, start, boundary, stop int) int {
 	end := stop
 	if boundary >= 0 {
 		end = boundary
@@ -683,19 +733,55 @@ func dollarTrailing(raw string, literal bool) string {
 	return trailing
 }
 
-// dollarMathCloses dice si la línea raw (line, recortada), que no es "---",
-// cierra un bloque $$ abierto arriba.
-func dollarMathCloses(raw, line string, literal bool) bool {
-	if literal {
-		return line == "$$" || strings.HasSuffix(strings.TrimSuffix(raw, "\r"), "$$")
+// dollarLineClass es la clase de la línea raw (line, recortada) para un
+// bloque $$ abierto arriba: elements.DollarLineClass o, con math-source-v1
+// (parseLiteral), cierra un "$$" a secas o una línea que termina en "$$" (sin
+// el "\r" de CRLF), y un "---" lo detiene.
+func dollarLineClass(raw, line string, literal bool) int {
+	if !literal {
+		return elements.DollarLineClass(line)
 	}
-	return strings.HasSuffix(line, "$$")
+	switch {
+	case line == "$$", strings.HasSuffix(strings.TrimSuffix(raw, "\r"), "$$"):
+		return elements.DollarLineClose
+	case line == "---":
+		return elements.DollarLineStop
+	}
+	return elements.DollarLineNone
+}
+
+// angleLineClass es la clase de una línea para un <<math>> abierto arriba.
+func angleLineClass(_, line string) int {
+	switch line {
+	case "<<end>>":
+		return elements.DollarLineClose
+	case "---":
+		return elements.DollarLineStop
+	}
+	return elements.DollarLineNone
+}
+
+// closingTrailing es lo que sigue a la fórmula $$ que abre lines[start] y
+// cierra en lines[end]: lo de después del último "$$" de una fórmula de una
+// línea, o del "$$" del principio de una línea de cierre ("$$.", "$$, donde").
+func closingTrailing(lines []string, start, end int, literal bool) string {
+	if end == start {
+		return dollarTrailing(lines[start], literal)
+	}
+	if literal {
+		return ""
+	}
+	t := strings.TrimSpace(lines[end])
+	if strings.HasPrefix(t, "$$") && t != "$$" && t != "$$$$" && elements.DollarLineClass(t) == elements.DollarLineClose {
+		return strings.TrimSpace(t[2:])
+	}
+	return ""
 }
 
 // closeAngleMath da la última línea del bloque <<math>> que abre lines[start]
 // (MathParser.parseAngleForm en flex), como closeDollarMath.
 func closeAngleMath(lines []string, start int) int {
-	return closeFlexMath(lines, start, func(_, line string) bool { return line == "<<end>>" })
+	return closeFlexMath(lines, start, angleLineClass)
 }
 
 // tildeMathFence es mathFenceOpening (core/internal/elements/math.go) para
