@@ -701,7 +701,7 @@ func (p *strictBody) runElement(parser elements.ElementParser, ctx *elements.Par
 		closedCtx.SlideBoundaries = false
 		result, keep := p.tryRead(parser, &closedCtx)
 		b := p.boundaryWithin(ctx, result.ConsumedLines)
-		if b < 0 || !result.Unclosed && !p.closerOpenedAfter(&closedCtx, b, p.currentLine+result.ConsumedLines) {
+		if b < 0 || !result.Unclosed && !p.closerOpenedAfter(parser, &closedCtx, b, p.currentLine+result.ConsumedLines) {
 			keep()
 			return result
 		}
@@ -725,7 +725,15 @@ func (p *strictBody) runElement(parser elements.ElementParser, ctx *elements.Par
 // render" de un <<plantuml>> que sigue hasta su @enduml, el Go de gofmt en la
 // fence de un :::code-group) no tiene ningún elemento que lo reclame y sigue
 // siendo como antes.
-func (p *strictBody) closerOpenedAfter(ctx *elements.ParseContext, b, end int) bool {
+//
+// Solo un cuerpo que termina en una línea de cierre puede tener un cierre
+// ajeno. Un CODE termina por sangría y no tiene ninguna: un "<<math>>" y un
+// "<<end>>" sangrados dentro de él son código, como el "\tSLIDE content" de
+// arriba. Tampoco un <<mermaid>> que termina por sangría.
+func (p *strictBody) closerOpenedAfter(outer elements.ElementParser, ctx *elements.ParseContext, b, end int) bool {
+	if _, code := outer.(*elements.CodeParser); code || !endsWithCloser(p.lines[p.currentLine:end]) {
+		return false
+	}
 	// La última línea es el cierre mismo: no abre el elemento que lo reclama.
 	for i := b + 1; i < end-1; i++ {
 		parser := strictDelimitedOpener(strings.TrimSpace(p.lines[i]), p.slideHeadings)
@@ -745,6 +753,21 @@ func (p *strictBody) closerOpenedAfter(ctx *elements.ParseContext, b, end int) b
 			return true
 		}
 		i += r.ConsumedLines - 1
+	}
+	return false
+}
+
+// endsWithCloser reporta si la última línea no vacía de lines es una línea de
+// cierre de un cuerpo delimitado: "<<end>>", un "<</x>>", un "@enduml" o un
+// ":::".
+func endsWithCloser(lines []string) bool {
+	for i := len(lines) - 1; i >= 0; i-- {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed == "" {
+			continue
+		}
+		return trimmed == "<<end>>" || trimmed == ":::" ||
+			strings.HasPrefix(trimmed, "<</") || strings.HasPrefix(trimmed, "@enduml")
 	}
 	return false
 }

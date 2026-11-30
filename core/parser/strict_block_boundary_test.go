@@ -405,6 +405,10 @@ func TestStrictSlideLine_NestedElementKeepsTheOwnCloser(t *testing.T) {
 		{":::note con :::tip", "  :::note\n  hola\n\tSLIDE content\n  :::tip\n  t\n  :::\n  :::\n", "special_block"},
 		{":::note{typed} con <<chart>>", "  :::note{typed}\n  TEXT\n    hola\n\tSLIDE content\n  <<chart: bar>>\n    data: [[\"Q1\", 45]]\n  <<end>>\n  :::\n", "special_block"},
 		{"fence con :::", "  :::code-group\n  ```md [a]\n\tSLIDE content\n  :::\n  ```\n  :::\n", "code_group"},
+		// Un CODE termina por sangría: la línea SLIDE, el <<math>> y su
+		// <<end>> sangrados son código (revisión de #588).
+		{"CODE con <<math>> y <<end>> sangrados", "  CODE text\n    a\n\tSLIDE content\n    <<math>>\n      x\n    <<end>>\n", "code"},
+		{"<<mermaid>> por sangría con <<chart>> sangrado", "  <<mermaid>>\n    graph TD\n\tSLIDE content\n    <<chart: bar>>\n      data: [[\"Q1\", 45]]\n    A-->B\n", "mermaid"},
 		{"Go con CODE", "  :::code-group\n  ```go [a]\nconst (\n\t\tSLIDE TokenType = iota\n\t\tCODE\n\t\tTEXT\n)\n  ```\n  :::\n", "code_group"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
