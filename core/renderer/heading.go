@@ -5,6 +5,8 @@ package renderer
 
 import (
 	"fmt"
+	"maps"
+	"strings"
 
 	"go.ziradocs.com/core/v2/ast"
 )
@@ -22,6 +24,36 @@ func HeadingHTML(level int, text, anchor string) string {
 	return fmt.Sprintf("<h%d id=\"%s\">%s</h%d>", level, anchor, ProcessInlineMarkdownSecureLine(text), level)
 }
 
+// headingVariables es variables con cada salto de línea (LF, CRLF o CR) de un
+// valor de texto cambiado por un espacio, para sustituir {{variables}} en un
+// encabezado: un encabezado es una línea, en el cuerpo y en el TOC. Es la
+// regla con la que ya se escribían el título del documento que sale del
+// primer `#` y, en el DOCX, el título de una sección y las entradas del TOC
+// (flatVariables en doclang). Antes el mismo `## H {{v}}` con un valor de dos
+// líneas salía con un <br> en el HTML y en el DOCX, y con el salto de línea
+// crudo con --filter (que no trae la fuente del encabezado), y un `# {{v}}`
+// con el salto crudo. Sin ningún valor con un salto devuelve variables. El id
+// de un encabezado no sale de acá: se sigue derivando como antes.
+func headingVariables(variables map[string]interface{}) map[string]interface{} {
+	var flat map[string]interface{}
+	for k, v := range variables {
+		s, ok := v.(string)
+		if !ok || !strings.ContainsAny(s, "\r\n") {
+			continue
+		}
+		if flat == nil {
+			flat = maps.Clone(variables)
+		}
+		flat[k] = lineBreaksToSpaces.Replace(s)
+	}
+	if flat == nil {
+		return variables
+	}
+	return flat
+}
+
+var lineBreaksToSpaces = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
+
 // HeadingContentHTML devuelve el `<hN id>` de un TextElement crudo
 // (encabezado legado) con sus {{variables}} resueltas, con la misma regla que
 // un párrafo: las variables se sustituyen en la fuente y después corre el
@@ -37,6 +69,9 @@ func HeadingHTML(level int, text, anchor string) string {
 // camino, se sustituye sobre Content con ProcessVariablesEscapeValues, que no
 // entra a las etiquetas.
 func HeadingContentHTML(el *ast.TextElement, variables map[string]interface{}) string {
+	if el.Level > 0 {
+		variables = headingVariables(variables)
+	}
 	if el.Level > 0 && el.HeadingSource != "" &&
 		(el.Content == el.HeadingContent || el.Content == HeadingHTML(el.Level, el.HeadingSource, el.HeadingAnchor)) {
 		source, marks := proseLineMarkdownVariables(el.HeadingSource, variables)

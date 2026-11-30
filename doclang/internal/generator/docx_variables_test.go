@@ -256,11 +256,13 @@ func hasParagraph(paras []string, want string) bool {
 }
 
 // Un valor de bloque de YAML (`|` o `>`) trae un salto de línea, también al
-// final. En un encabezado de nivel 2 a 6 el HTML lo escribe como <br>; el
-// DOCX lo escribe como un salto de línea de Word, y en el TOC estático, donde
-// cada entrada es una línea, como un espacio. Antes del arreglo de la
-// revisión el encabezado salía con su HTML crudo (`<h2 id=…>Sub Calle 1
-// fin</h2>`), en el cuerpo y en el TOC, también con typed-headings-v1.
+// final. En un encabezado, como en el HTML, cada salto es un espacio, en el
+// cuerpo y en el TOC estático: el mismo texto que con --filter y que el
+// título de una sección. Antes el DOCX lo escribía como un salto de línea de
+// Word en un encabezado de nivel 2 a 6 (el <br> que el HTML ponía) y como
+// espacio con --filter. Antes del arreglo de la revisión de #567 el
+// encabezado salía con su HTML crudo (`<h2 id=…>Sub Calle 1 fin</h2>`), en
+// el cuerpo y en el TOC, también con typed-headings-v1.
 func TestDOCXVariablesBlockScalarInHeadings(t *testing.T) {
 	const fm = "---\ntitle: T\nvariables:\n  v: |\n    Calle 1\n  w: >\n    Plegado\n  a: ZZ\n"
 	const body = "---\n\n# Uno\n\n## Sub {{v}} fin\n\n### Otro {{w}}\n\nVer [s](#sub-v-fin).\n"
@@ -274,7 +276,7 @@ func TestDOCXVariablesBlockScalarInHeadings(t *testing.T) {
 			if strings.Contains(strings.Join(paras, "|"), "<h") {
 				t.Fatalf("raw heading HTML in the DOCX: %q", paras)
 			}
-			for _, want := range []string{"Heading2: Sub Calle 1\n fin", "Heading3: Otro Plegado\n"} {
+			for _, want := range []string{"Heading2: Sub Calle 1  fin", "Heading3: Otro Plegado "} {
 				if !hasParagraph(paras, want) {
 					t.Errorf("missing %q in %q", want, paras)
 				}
@@ -405,12 +407,12 @@ func TestDOCXVariablesHeadingBacktickValue(t *testing.T) {
 	}
 }
 
-// El salto de línea de un valor vuelve como salto de línea de Word también
-// cuando al encabezado le sigue Markdown (el texto antes de una etiqueta).
+// El salto de línea de un valor es un espacio también cuando al encabezado
+// le sigue Markdown (el texto antes de una etiqueta), y no deja marcas.
 func TestDOCXVariablesHeadingBreakBeforeMarkup(t *testing.T) {
 	src := "---\ntitle: T\nvariables:\n  v: |\n    Calle 1\n  a: ZZ\n---\n\n# Uno\n\n## Sub {{v}} **fin**\n"
 	xml, _ := generateDocxFromSource(t, src, GeneratorOptions{})
-	if paras := docxStyledTexts(xml); !hasParagraph(paras, "Heading2: Sub Calle 1\n fin") {
+	if paras := docxStyledTexts(xml); !hasParagraph(paras, "Heading2: Sub Calle 1  fin") {
 		t.Errorf("paragraphs = %q", paras)
 	}
 }

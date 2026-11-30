@@ -452,15 +452,17 @@ func docxValueMarks(used string) (tick, newline string) {
 }
 
 // rebuildHeading arma el encabezado e desde su fuente con las variables
-// sustituidas fuera de sus code spans, como HeadingContentHTML: los
-// backticks y los saltos de línea de un valor van marcados por el Markdown
-// inline (no forman code spans de la fuente) y después vuelven como un
-// backtick y como un salto de línea, que en el texto del encabezado es un
-// w:br (el <br> del HTML) y dentro de una etiqueta un espacio. Devuelve el
-// HTML interior del encabezado, o ok false si la sustitución no cambia nada.
+// sustituidas fuera de sus code spans, como HeadingContentHTML: los saltos de
+// línea de un valor son un espacio (flatVariables), como en el título de la
+// sección, en el TOC y en el encabezado que llega por --filter (antes salían
+// como un w:br, y con --filter como espacio), y los backticks de un valor van
+// marcados por el Markdown inline (no forman code spans de la fuente) y
+// después vuelven como un backtick. Devuelve el HTML interior del encabezado,
+// o ok false si la sustitución no cambia nada.
 func (g *DOCXGenerator) rebuildHeading(e *ast.TextElement) (c *ast.TextElement, inner string, ok bool) {
+	variables := flatVariables(g.variables)
 	source := e.HeadingSource
-	plain := fieldVariables(source, g.variables)
+	plain := fieldVariables(source, variables)
 	if plain == source {
 		return e, "", false
 	}
@@ -468,55 +470,33 @@ func (g *DOCXGenerator) rebuildHeading(e *ast.TextElement) (c *ast.TextElement, 
 	used.WriteString(source)
 	marked := false
 	for _, m := range docxPlaceholder.FindAllStringSubmatch(source, -1) {
-		if v, ok := g.variables[m[1]]; ok {
+		if v, ok := variables[m[1]]; ok {
 			s := fmt.Sprintf("%v", v)
 			used.WriteString(s)
-			marked = marked || strings.ContainsAny(s, "`\r\n")
+			marked = marked || strings.Contains(s, "`")
 		}
 	}
-	var tick, newline string
+	var tick string
 	if marked {
-		tick, newline = docxValueMarks(used.String())
+		tick, _ = docxValueMarks(used.String())
 	}
 	markedSource := plain
 	if tick != "" {
-		markedVars := make(map[string]interface{}, len(g.variables))
-		for k, v := range g.variables {
-			s := strings.ReplaceAll(fmt.Sprintf("%v", v), "`", tick)
-			markedVars[k] = strings.NewReplacer("\r\n", newline, "\r", newline, "\n", newline).Replace(s)
+		markedVars := make(map[string]interface{}, len(variables))
+		for k, v := range variables {
+			markedVars[k] = strings.ReplaceAll(fmt.Sprintf("%v", v), "`", tick)
 		}
 		markedSource = fieldVariables(source, markedVars)
 	}
 	inner = renderer.ProcessInlineMarkdownSecureLine(markedSource)
 	if tick != "" {
-		inner = docxRestoreMarks(inner, tick, newline)
+		inner = strings.ReplaceAll(inner, tick, "`")
 	}
 	copied := *e
 	copied.HeadingSource = plain
 	copied.Content = fmt.Sprintf("<h%d id=\"%s\">%s</h%d>", e.Level, e.HeadingAnchor, inner, e.Level)
 	copied.HeadingContent = copied.Content
 	return &copied, inner, true
-}
-
-// docxRestoreMarks deshace las marcas de rebuildHeading en el HTML: el
-// backtick vuelve como backtick y el salto de línea como salto de línea en el
-// texto, o como espacio dentro de una etiqueta (un alt, un href).
-func docxRestoreMarks(html, tick, newline string) string {
-	var b strings.Builder
-	restore := func(seg, nl string) {
-		b.WriteString(strings.ReplaceAll(strings.ReplaceAll(seg, tick, "`"), newline, nl))
-	}
-	for {
-		start := strings.IndexByte(html, '<')
-		if start < 0 {
-			restore(html, "\n")
-			return b.String()
-		}
-		end := docxHTMLTagEnd(html, start)
-		restore(html[:start], "\n")
-		restore(html[start:end], " ")
-		html = html[end:]
-	}
 }
 
 // textWithVariables es withVariables para un TextElement. Un encabezado con

@@ -163,7 +163,7 @@ func populateElementHTML(element ast.Element, variables map[string]interface{}) 
 		// Mismo orden que un párrafo y que el legado (HeadingContentHTML):
 		// {{variables}} primero y después el Markdown inline de una línea,
 		// para que el filtro de esquemas vea el destino ya sustituido.
-		text, marks := proseLineMarkdownVariables(elem.Text, variables)
+		text, marks := proseLineMarkdownVariables(elem.Text, headingVariables(variables))
 		elem.TextHTML = marks.html(ProcessInlineMarkdownSecureLine(text))
 
 	case *ast.PointsElement:
