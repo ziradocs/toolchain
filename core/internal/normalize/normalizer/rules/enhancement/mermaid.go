@@ -4,54 +4,30 @@
 package enhancement
 
 import (
-	"regexp"
-	"sort"
 	"strings"
 
+	"go.ziradocs.com/core/v2/internal/fence"
 	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
 )
 
-// mermaidCodeBlockPattern se compila una sola vez a nivel de paquete en vez
-// de en cada llamada a Apply (ver docs/SECURITY_AUDIT_2026-07.md, BA-9).
-// mermaidCodeBlockPattern es un bloque ```mermaid: la apertura, el cuerpo (grupo
-// 1) y la cerca que lo cierra al principio de una línea. El cuerpo es opcional
-// y perezoso (`??`): una cerca vacía, ```mermaid y ``` en la línea siguiente,
-// cierra ahí. Antes el cuerpo exigía su propio salto de línea antes del
-// cierre, así que una cerca vacía no cerraba en su ``` y el bloque llegaba
-// hasta la siguiente línea que empezara con ``` del documento, tragándose el
-// texto, los encabezados y las cercas de en medio (y fmt escribía otra cosa
-// en la segunda pasada).
-var mermaidCodeBlockPattern = regexp.MustCompile(`(?s)` + "`" + `{3}mermaid\s*\n(?:(.*?)\n)??` + "`" + `{3}`)
-
-// mermaidBlocks son los bloques ```mermaid de content que la regla convierte,
-// como FindAllStringSubmatchIndex (el grupo 1 en -1 si la cerca está vacía).
-// Deja fuera un match pegado a otro backtick: es una cerca de cuatro o más
-// (````mermaid, o un cierre ````), que el patrón leería desde su segundo
-// backtick o hasta la mitad de su cierre, dejando un backtick suelto de cada
-// lado; esas las lee el parser, que cierra en ``` o ````.
-func mermaidBlocks(content string) [][]int {
-	var out [][]int
-	for _, m := range mermaidCodeBlockPattern.FindAllStringSubmatchIndex(content, -1) {
-		if m[0] > 0 && content[m[0]-1] == '`' || m[1] < len(content) && content[m[1]] == '`' {
-			continue
-		}
-		out = append(out, m)
-	}
-	return out
-}
-
-// mermaidBody es el cuerpo del bloque m de content: "" en una cerca vacía.
-func mermaidBody(content string, m []int) string {
-	if m[2] < 0 {
-		return ""
-	}
-	return content[m[2]:m[3]]
-}
-
-// MermaidRule convierte bloques de código Mermaid de formato markdown (```mermaid) al formato SlideLang (<<mermaid>>)
+// MermaidRule convierte bloques de código Mermaid de formato markdown
+// (```mermaid) al formato SlideLang (<<mermaid>> … <<end>>).
 //
-// Un bloque que empieza o sigue en una fórmula en bloque se queda como se
-// escribió (#571): en un $$, un "```mermaid" es de la fórmula.
+// Lee las cercas con la regla del parser (internal/fence), de arriba abajo:
+// convierte una cerca que el parser lee como mermaid (```mermaid, ````mermaid,
+// ~~~mermaid: el info string empieza con "mermaid") y que cierra, y no toca
+// nada dentro de otra cerca de código (un ```mermaid dentro de una
+// ````markdown es parte de ese código) ni en una fórmula en bloque (#571: en
+// un $$, un "```mermaid" es de la fórmula). Todas se convierten igual: si una
+// quedara para el parser, conservaría su sangría y fmt, al escribirla como
+// <<mermaid>>, la vería recortada en la segunda pasada. El bloque convertido
+// cierra con <<end>>: sin él, el cuerpo del <<mermaid>> terminaba por
+// sangría, y un párrafo que lo seguía con algo como "A-->B" quedaba dentro del
+// diagrama.
+//
+// Antes buscaba los bloques con un regex sobre todo el texto: entraba en
+// las cercas de código, en las fórmulas que FormulaLines no marcaba después
+// de una cerca de cuatro, y quitaba la línea de cierre.
 type MermaidRule struct {
 	base.MathSource
 }
@@ -62,68 +38,75 @@ func NewMermaidRule() *MermaidRule {
 }
 
 func (r *MermaidRule) Apply(content string) (string, error) {
-	// Buscar todas las coincidencias de bloques mermaid de markdown
-	// (```mermaid\n[contenido]\n```)
-	matches := mermaidBlocks(content)
-	if len(matches) == 0 {
+	if !strings.Contains(content, "mermaid") {
 		return content, nil
 	}
-	// Cada bloque se reemplaza en su lugar, por posición. Antes se
-	// reemplazaba la primera aparición de su texto, que podía ser otra: el
-	// "```mermaid\n```" de una cerca vacía también está dentro de una
-	// ````mermaid vacía de más arriba.
-	return r.replaceBlocks(content, matches, r.blocksInFormulas(content, matches)), nil
-}
-
-// blocksInFormulas da, para cada bloque ```mermaid de content, si alguna de
-// sus líneas es de una fórmula, o nil si ninguno lo es.
-func (r *MermaidRule) blocksInFormulas(content string, blocks [][]int) []bool {
 	lines := strings.Split(content, "\n")
 	math := r.FormulaMarks(lines)
 	if !base.AnyMarked(math) {
-		return nil
+		math = nil
 	}
-	starts := make([]int, len(lines)) // el byte donde empieza cada línea
-	for i, off := 1, 0; i < len(lines); i++ {
-		off += len(lines[i-1]) + 1
-		starts[i] = off
+	inFormula := func(from, to int) bool {
+		return math != nil && base.FirstMarked(math, from, to+1) >= 0
 	}
-	lineAt := func(off int) int {
-		return sort.Search(len(starts), func(i int) bool { return starts[i] > off }) - 1
-	}
-	var out []bool
-	inFormula := false
-	for _, m := range blocks {
-		marked := base.FirstMarked(math, lineAt(m[0]), lineAt(m[1]-1)+1) >= 0
-		inFormula = inFormula || marked
-		out = append(out, marked)
-	}
-	if !inFormula {
-		return nil
-	}
-	return out
-}
-
-// replaceBlocks convierte cada bloque de blocks en su lugar, salvo los que
-// inFormula marca (un bloque de una fórmula se queda como se escribió; nil
-// si ninguno lo es).
-func (r *MermaidRule) replaceBlocks(content string, blocks [][]int, inFormula []bool) string {
-	var b strings.Builder
-	last := 0
-	for k, m := range blocks {
-		if inFormula != nil && inFormula[k] {
+	ix := fence.NewIndex()
+	var out []string
+	changed := false
+	// Los bloques ::: abiertos, para saber si una línea está en una columna
+	// cruda de grid (::: column sin typed), cuyo cuerpo el parser no lee como
+	// elementos: ahí un <<end>> sería texto de la columna y fmt --strict no lo
+	// podría escribir, así que el bloque convertido va sin él, como antes.
+	var blocks []bool // true: una columna cruda
+	for i := 0; i < len(lines); i++ {
+		if t := strings.TrimSpace(lines[i]); strings.HasPrefix(t, ":::") && !inFormula(i, i) {
+			if t == ":::" || t == "::::" {
+				if len(blocks) > 0 {
+					blocks = blocks[:len(blocks)-1]
+				}
+			} else if !strings.HasSuffix(t, ":::") || len(t) == 3 {
+				kind := strings.TrimSpace(strings.TrimLeft(t, ":"))
+				blocks = append(blocks, kind == "column")
+			}
+			out = append(out, lines[i])
 			continue
 		}
-		slideLangBlock := "<<mermaid>>"
-		if cleanContent := r.cleanMermaidContent(mermaidBody(content, m)); strings.TrimSpace(cleanContent) != "" {
-			slideLangBlock += "\n" + cleanContent
+		rawColumn := len(blocks) > 0 && blocks[len(blocks)-1]
+		// El cuerpo de un <<mermaid>> es del diagrama: hasta su <<end>> o
+		// hasta la primera línea con texto sangrada como la etiqueta o menos,
+		// como lo lee el parser. Un ```mermaid ahí adentro (de una cerca
+		// ~~~mermaid sin cierre que fmt escribió como <<mermaid>>) no se
+		// convierte.
+		if end := tagMermaidEnd(lines, i); end > i {
+			out = append(out, lines[i:end+1]...)
+			i = end
+			continue
 		}
-		b.WriteString(content[last:m[0]])
-		b.WriteString(slideLangBlock)
-		last = m[1]
+		// Una línea de una fórmula no abre una cerca: es de la fórmula.
+		f, ok := ix.At(lines, i)
+		if !ok || inFormula(i, i) {
+			out = append(out, lines[i])
+			continue
+		}
+		end, closed, _ := ix.End(lines, i, f)
+		if strings.HasPrefix(f.Info, "mermaid") && closed && !inFormula(i, end) {
+			indent := lines[i][:len(lines[i])-len(strings.TrimLeft(lines[i], " \t"))]
+			out = append(out, indent+"<<mermaid>>")
+			if clean := r.cleanMermaidContent(strings.Join(lines[i+1:end], "\n")); strings.TrimSpace(clean) != "" {
+				out = append(out, strings.Split(clean, "\n")...)
+			}
+			if !rawColumn {
+				out = append(out, indent+"<<end>>")
+			}
+			changed = true
+		} else {
+			out = append(out, lines[i:end+1]...)
+		}
+		i = end
 	}
-	b.WriteString(content[last:])
-	return b.String()
+	if !changed {
+		return content, nil
+	}
+	return strings.Join(out, "\n"), nil
 }
 
 // cleanMermaidContent limpia y formatea correctamente el contenido mermaid
@@ -165,4 +148,30 @@ func (r *MermaidRule) Priority() int {
 
 func (r *MermaidRule) Category() base.RuleCategory {
 	return base.CategoryEnhancement
+}
+
+// tagMermaidEnd es la última línea del <<mermaid>> que abre en lines[i], o i
+// si lines[i] no abre uno o no tiene cuerpo sangrado: su <<end>>, o la última
+// línea antes de la primera con texto sangrada como la etiqueta o menos.
+func tagMermaidEnd(lines []string, i int) int {
+	t := strings.TrimSpace(lines[i])
+	if !strings.HasPrefix(t, "<<mermaid") || !strings.HasSuffix(t, ">>") {
+		return i
+	}
+	indent := len(lines[i]) - len(strings.TrimLeft(lines[i], " \t"))
+	end := i
+	for j := i + 1; j < len(lines); j++ {
+		tj := strings.TrimSpace(lines[j])
+		if tj == "<<end>>" {
+			return j
+		}
+		if tj == "" {
+			continue
+		}
+		if len(lines[j])-len(strings.TrimLeft(lines[j], " \t")) <= indent {
+			break
+		}
+		end = j
+	}
+	return end
 }

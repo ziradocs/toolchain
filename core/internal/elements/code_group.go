@@ -99,12 +99,14 @@ func (p *CodeGroupParser) Parse(ctx *ParseContext, startIndex int) *ParseResult 
 			break
 		}
 
-		// Look for start of code block ```language [label]
-		if strings.HasPrefix(line, "```") {
+		// Look for start of code block ```language [label]. Una pestaña es
+		// una cerca con la regla de internal/fence (```, ```` o ~~~ que
+		// cierra), y cierra donde cierra esa cerca.
+		if f, end, fenceClosed, isFence := ctx.fenceAt(i); isFence {
 			// ```lenguaje [etiqueta]: la etiqueta es todo lo que va entre los
 			// corchetes, espacios incluidos. Antes se partía por espacios y
 			// una etiqueta como [With Visualization] se perdía sin aviso.
-			language, rest, _ := strings.Cut(strings.TrimSpace(line[3:]), " ")
+			language, rest, _ := strings.Cut(f.Info, " ")
 			rest = strings.TrimSpace(rest)
 			label := ""
 			if rest != "" {
@@ -121,10 +123,11 @@ func (p *CodeGroupParser) Parse(ctx *ParseContext, startIndex int) *ParseResult 
 			var content strings.Builder
 			lineCount := 0
 
-			// Collect code content until ```
+			// Collect code content until the fence closes (antes, la
+			// primera ``` exacta)
 			for i < len(ctx.Lines) && !atBoundary(i) {
 				line := ctx.Lines[i]
-				if strings.TrimSpace(line) == "```" {
+				if fenceClosed && i == end {
 					// Found code block end
 					consumed++ // Skip closing ```
 					break

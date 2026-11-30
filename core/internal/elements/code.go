@@ -24,12 +24,19 @@ func (p *CodeParser) CanParse(line string, mode string) bool {
 		return strings.HasPrefix(trimmed, "CODE")
 	}
 
-	// Flex mode: ```language fenced code blocks
+	// Flex mode: ```language o ~~~language (una de tildes, solo si cierra:
+	// canParseAt)
 	if mode == "flex" {
-		return fence.Open(trimmed) > 0
+		_, ok := fence.Open(trimmed)
+		return ok
 	}
 
 	return false
+}
+
+// canParseAt: una cerca de tildes abre un bloque solo si cierra (ver fence).
+func (p *CodeParser) canParseAt(ctx *ParseContext, i int) bool {
+	return p.CanParse(ctx.Lines[i], ctx.Mode) && (ctx.Mode != "flex" || tildeFenceCloses(ctx, i))
 }
 
 // delimitedBody: el cuerpo de un CODE es literal y termina por sangría, así
@@ -207,32 +214,22 @@ func commonIndentPrefix(lines []string) (string, bool) {
 
 // parseFlexCode handles flex mode code parsing: ```language
 func (p *CodeParser) parseFlexCode(ctx *ParseContext, startIndex int, pos diagnostics.Position, line string) (ast.Element, int, error) {
-	// ```lenguaje [archivo] o ```lenguaje title="archivo"
-	language, filename, headerErr := parseFenceInfo(strings.TrimSpace(line[3:]))
-	open := fence.Open(line)
-	consumedLines := 1 // skip opening ``` line
+	// ```lenguaje [archivo] o ```lenguaje title="archivo". El info string es
+	// lo que sigue a todos los caracteres de la cerca: ````python es python
+	// (antes, `python).
+	f, _ := fence.Open(line)
+	language, filename, headerErr := parseFenceInfo(f.Info)
 
-	var content strings.Builder
-	lineCount := 0
+	// El cuerpo llega hasta el cierre de la cerca con la regla de
+	// internal/fence: una línea de solo el mismo carácter, al menos tantos
+	// como la apertura, o el respaldo (la primera ``` exacta) si no hay
+	// ninguna. Antes cerraba siempre la primera ``` exacta, así que una
+	// cerca de cuatro que guardaba un ``` cerraba ahí y su ```` abría otra
+	// hasta el final del documento.
+	_, end, closed, _ := ctx.fenceAt(startIndex)
+	lines, consumedLines := ctx.fenceBody(startIndex, end, closed)
 
-	// Collect content until closing ```
-	for i := startIndex + 1; i < len(ctx.Lines); i++ {
-		line := ctx.Lines[i]
-
-		if fence.Closes(strings.TrimSpace(line), open) {
-			consumedLines++ // count closing ```
-			break
-		}
-
-		if lineCount > 0 {
-			content.WriteString("\n")
-		}
-		content.WriteString(line)
-		lineCount++
-		consumedLines++
-	}
-
-	codeElement := ast.NewCodeElement(pos, language, content.String())
+	codeElement := ast.NewCodeElement(pos, language, strings.Join(lines, "\n"))
 	codeElement.Filename = filename
 	return codeElement, consumedLines, headerErr
 }

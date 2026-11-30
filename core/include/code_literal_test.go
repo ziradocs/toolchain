@@ -225,11 +225,17 @@ func TestExpand_CodeIsWhatTheParserReadsAsCode(t *testing.T) {
 		name, src string
 		kept      bool
 	}{
-		// La cerca de cuatro sigue abierta en ```` (solo ``` la cierra): el
-		// @include es código.
-		{"four-backtick fence, ```` inside", "# A\n\n````js\nq\n````\n@include part2.md\n```\n", true},
-		// La cerca de cuatro cierra en ```: el @include que sigue no es
-		// código y se expande.
+		// La cerca de cuatro cierra en su ```` (internal/fence): el @include
+		// que sigue no es código y se expande. Antes solo ``` la cerraba.
+		{"four-backtick fence closed by ````", "# A\n\n````js\nq\n````\n@include part2.md\n```\n", false},
+		// Una ``` suelta dentro de una cerca de cuatro es un cierre corto: la
+		// cerca cierra ahí (internal/fence) y el @include se expande.
+		{"four-backtick fence, ``` inside", "# A\n\n````js\nq\n```\n@include part2.md\n````\n", false},
+		// Una ``` que cierra una cerca de adentro no la cierra: el @include
+		// es código.
+		{"four-backtick fence, a fence inside", "# A\n\n````md\n```js\nq\n```\n@include part2.md\n````\n", true},
+		// La cerca de cuatro sin ```` más abajo cierra en ``` (el respaldo de
+		// internal/fence): el @include que sigue no es código y se expande.
 		{"four-backtick fence closed by ```", "# A\n\n````js\nq\n```\n@include part2.md\nfin\n", false},
 		// Una pestaña de code-group solo cierra en ``` exacto: ```js adentro
 		// es contenido.
@@ -513,9 +519,11 @@ func TestExpand_OpenBlockClosesAtTheEndOfItsFile(t *testing.T) {
 		{"```chart\n", []string{"```"}, "```chart"},
 		{"```math\n", []string{"```"}, "```math"},
 		// Una cerca de math sin cierre más adelante es de código para el
-		// parser (parseFenceForm), y cierra con ``` exacto.
-		{"````math\nx\n", []string{"```"}, "````math"},
-		{"````js\n", []string{"```"}, "````js"},
+		// parser (parseFenceForm). Una cerca de cuatro se cierra con su
+		// ```` (internal/fence): una ``` solo la cierra si no hay ninguna
+		// ```` más abajo.
+		{"````math\nx\n", []string{"````"}, "````math"},
+		{"````js\n", []string{"````"}, "````js"},
 		{"$$\nx\n", []string{"$$"}, "$$"},
 		// PlantUML nativo: hasta la línea que empieza con @enduml.
 		{"@startuml\nA -> B\n", []string{"@enduml"}, "@startuml"},
@@ -530,7 +538,7 @@ func TestExpand_OpenBlockClosesAtTheEndOfItsFile(t *testing.T) {
 		{":::note\n:::code-group\n", []string{":::"}, ":::code-group"},
 		// Un $$ después de un párrafo es texto del párrafo; lo que queda
 		// abierto es la cerca que sigue.
-		{"texto\n$$\n````\n$$\n", []string{"```"}, "````"},
+		{"texto\n$$\n````\n$$\n", []string{"````"}, "````"},
 	} {
 		files := map[string]string{"/base/open.md": c.open, "/base/after.md": "AFTER"}
 		res, err := ExpandWithOptions(root, "/base", memFS(files), ExpandOptions{KeepIncludesInCode: true})
@@ -629,7 +637,7 @@ func TestExpand_ContextDecidesWhatIsOpen(t *testing.T) {
 // abierto (el párrafo se traga su $$), no cuestan una vuelta cada uno: se
 // leen después de la línea de párrafo a la que van pegados. Los que se
 // corrigen en contexto (un $$ dentro de un ::: info es texto; una ````math sin
-// cierre dentro de un ::: info es código y cierra con ```) se corrigen sin
+// cierre dentro de un ::: info es código y cierra con ````) se corrigen sin
 // mover lo demás: el cierre del archivo de antes, el @include que quedó en
 // código y las líneas de cada bloque.
 func TestExpand_ContextCorrectionsKeepTheRest(t *testing.T) {
@@ -651,14 +659,17 @@ func TestExpand_ContextCorrectionsKeepTheRest(t *testing.T) {
 	if len(res.OpenAtEnd) != 3 || res.OpenAtEnd[0].Path != "js.md" || res.OpenAtEnd[1].Path != "q.md" || res.OpenAtEnd[2].Path != "js.md" {
 		t.Fatalf("OpenAtEnd = %+v, want js.md, q.md and js.md closed", res.OpenAtEnd)
 	}
+	// Cada cerca se cierra con la que la cierra con la regla de
+	// internal/fence: tantos backticks como su apertura.
+	closer := func(opening string) string { return opening[:len(opening)-len(strings.TrimLeft(opening, "`"))] }
 	for _, b := range res.OpenAtEnd {
-		if !slices.Equal(b.Closers, []string{"```"}) {
-			t.Errorf("%s closed with %q, want ```", b.Path, b.Closers)
+		if !slices.Equal(b.Closers, []string{closer(b.Opening)}) {
+			t.Errorf("%s closed with %q, want %s", b.Path, b.Closers, closer(b.Opening))
 		}
 	}
 	lines := strings.Split(res.Text, "\n")
 	for _, b := range res.OpenAtEnd {
-		if lines[b.Line-1] != "```" || strings.TrimSpace(lines[b.OpenerLine-1]) != b.Opening {
+		if lines[b.Line-1] != closer(b.Opening) || strings.TrimSpace(lines[b.OpenerLine-1]) != b.Opening {
 			t.Errorf("%s: line %d is %q and opener line %d is %q", b.Path, b.Line, lines[b.Line-1], b.OpenerLine, lines[b.OpenerLine-1])
 		}
 	}
@@ -732,8 +743,8 @@ func TestExpand_SameFileManyTimesClosesInEveryCopy(t *testing.T) {
 		t.Fatalf("%d open blocks, want 12", len(res.OpenAtEnd))
 	}
 	for _, b := range res.OpenAtEnd {
-		if b.Line == 0 || !slices.Equal(b.Closers, []string{"```"}) {
-			t.Errorf("block %+v, want closed with ```", b)
+		if b.Line == 0 || !slices.Equal(b.Closers, []string{"````"}) {
+			t.Errorf("block %+v, want closed with ````", b)
 		}
 	}
 	if got := lineClasses(res.Text); got["Fin."] != classNone && strings.Count(res.Text, "Fin.") != 1 {

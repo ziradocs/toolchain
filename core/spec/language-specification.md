@@ -329,6 +329,82 @@ SlideLang uses, those `contentHTML` fields are the one-paragraph inline
 Markdown that the SlideLang slide template draws: a numbered list stays as
 lines joined with `<br>`, a nested list is flat and paragraphs are joined.
 
+**Code fences (flex).** One rule decides where every flex fence opens and
+closes, the same for a code block, a code-group tab and a ```` ```mermaid ````,
+```` ```plantuml ````, ```` ```chart ```` or ```` ```map ```` fence, and for
+the prepasses and the normalizer that need to know what is code:
+
+- A line of three or more backticks, or three or more tildes, opens a fence.
+  The info string (the language, a filename, a `[label]`) is what follows all
+  the fence characters: ```` ````python ```` is `python`.
+- As in CommonMark, the fence closes on a line of only its own character, at
+  least as many as the opening: a fence of four backticks does not close on
+  ```` ``` ````, so it can hold a fence of three, and a fence of three closes
+  on ```` ``` ```` or on ```` ```` ````.
+- A backtick fence with no such line closes on the first line that is exactly
+  ```` ``` ````, as before, or runs to the end. A tilde fence with no closing
+  line is not a fence: its line is text, as before. A tilde fence that closes
+  interrupts a paragraph, as a backtick fence does.
+- A short close: inside the fence, an opening with an info string (a
+  ```` ```js ```` inside a ```` ````md ````) is an inner fence. The first line
+  of only the fence character that is not the close of such an inner fence
+  closes the outer fence (a stray ```` ``` ```` inside a ```` ```` ````): the
+  author closed a four-backtick fence with three, and the closing line further
+  down belongs to another fence, with or without an info string. So
+  ```` ```` ````, `a`, ```` ``` ````, `---`, `## Two`, ```` ``` ````, `b`,
+  ```` ``` ````, `---`, `## Three`, ```` ```` ````, `c`, ```` ```` ```` is three
+  slides with the code blocks `a`, `b` and `c`, as before. The exception is a
+  line that starts inner fences without an info string that, read one after
+  another, end right at the closing line (```` ```` ````, ```` ``` ````, `x`,
+  ```` ``` ````, ```` ```` ```` is a fence of four that holds a fence of three,
+  as in CommonMark). A line of only the character whose own close comes after
+  an opening with an info string at least as long as the line is not read as
+  an inner fence: in
+  ```` ```` ````, `a`, ```` ``` ````, `t`, ```` ```python ````, `b`,
+  ```` ``` ````, … , ```` ```` ```` the four-backtick fence is `a`. An opening
+  with an info string that does not close before the closing line is content
+  of the outer fence, as in CommonMark.
+- A backtick fence that its author left open after a complete inner block
+  closes on the fallback, the first line that is exactly ```` ``` ````, as
+  before, when it runs into another slide or section and its CommonMark
+  closing line belongs to another fence. It runs into another slide or
+  section when a line between that ```` ``` ```` and the closing line is `---`
+  or a heading (`#`, `##`, … followed by a space). Its closing line belongs to
+  another fence when, between that ```` ``` ```` and the closing line, there
+  is an opening with an info string at least as long as the fence (the closing line
+  is its close), or when, reading the fences that follow one after another,
+  closing on the CommonMark line leaves one of them open and closing on the
+  ```` ``` ```` leaves none, or leaves one only further down. So
+  ```` ````markdown ````, ```` ```python ````, `print(1)`, ```` ``` ````,
+  `---`, `## Two`, … , `## Three`, ```` ```` ````, `b`, ```` ```` ```` is
+  three slides: the four-backtick fence holds the Python block, and `b` is the
+  code of the third slide. A well-formed fence of four that holds Markdown
+  with ```` ``` ```` inside still reads as in CommonMark when no slide or
+  section ends inside it after that ```` ``` ````, or when what follows
+  closes.
+- `~~~math` and ```` ```math ```` are math fences, read by their own rule (see
+  Math).
+
+**This is a behavior change.** Up to v2.63.0 a fence closed on the first line
+that was exactly ```` ``` ````, whatever its opening: a ```` ````python ````
+fence closed on its ```` ```` ```` only by luck and otherwise took the rest of
+the document; a fence of four that held a ```` ``` ```` closed there, and its
+```` ```` ```` opened another fence; its language kept the extra backtick
+(`` `python ``); and a ```` ~~~ ```` line was text (```` ~~~mermaid ```` was a
+paragraph). A visible consequence of the tilde fences: a ```` ~~~ ```` line
+used as a decorative separator is now the opening of a code fence when another
+line of tildes, at least as long, comes further down, as in CommonMark and on
+GitHub. Everything between the two is code, and in a deck the slides between
+them are lost: `## One`, `~~~`, `---`, `## Two`, `text`, `~~~` is one slide
+whose body is a code block. Write the separator as `***` or `---`, or escape it.
+`fmt` writes a code block or a code-group tab with a fence one
+backtick longer than the longest line of only backticks in its content, so it
+reads back the same. When a stray ```` ``` ```` in the content would short-close
+that fence, it writes a tilde fence by the same rule (one tilde longer than the
+longest line of only tildes). Content with a lone line of backticks and a lone
+line of tildes has no fence that reads it back the same, and `fmt` rejects it
+by name.
+
 `CODE typescript renewals.ts` records `renewals.ts` as the block's filename
 (`CodeElement.filename`, schema 2.19.0, inferred capability
 `code-filename-v1`); a flex fence takes it after the language or as
@@ -1247,8 +1323,15 @@ markdown_element ::= heading | paragraph | list | code_block |
 ```
 
 Flex normalization may rewrite lines before the parser reads them (a
-```` ```mermaid ```` fence becomes `<<mermaid>>` without its closing fence; a
-run of tab-separated lines becomes a table with a header and a separator).
+```` ```mermaid ```` fence becomes `<<mermaid>>` … `<<end>>`; a run of
+tab-separated lines becomes a table with a header and a separator). The
+normalizer reads fences with the rule above: it does not rewrite anything
+inside a code fence (a ```` ```mermaid ```` inside a ```` ````markdown ```` is
+code, and a `## comment` inside a ```` ```bash ```` stays as written), and
+every fence the parser reads as mermaid (```` ```mermaid ````, ```` ````mermaid ````,
+`~~~mermaid`) is converted the same way. Up to v2.63.0 the converted block had
+no `<<end>>`, so a paragraph right after it with something like `A-->B` became
+part of the diagram.
 Positions in the AST (`position`, `endPosition`, `rowPositions`) and in every
 diagnostic count the lines of the source, not those of the normalized text:
 the parser maps each line it read back to the source line it came from. A
@@ -1676,9 +1759,9 @@ PlantUML block; a `$$` block; a `:::code-group`, with its open tab and its
 legacy `:::code-item` blocks) that the file opens and does not close ends where
 the file ends, as an unclosed fence ends with its container block in CommonMark
 (§4.5). The expansion adds the closing lines that what is open needs
-(```` ``` ```` for a code, diagram, chart or map fence; `@enduml`; `$$`;
-```` ``` ```` for an open tab, `:::` for each open `:::code-item` and `:::` for
-the group, in that order). Their origin is the `@include` line. **This is a
+(the fence's own run, ```` ``` ```` or ```` ```` ```` or `~~~`, for a code,
+diagram, chart or map fence; `@enduml`; `$$`; the tab's run for an open tab,
+`:::` for each open `:::code-item` and `:::` for the group, in that order). Their origin is the `@include` line. **This is a
 behavior change: the including document no longer closes a block that an
 included file opens.** A file that opens a fence for the lines after its
 `@include` to fill and close now gets that fence closed at its own end, and
@@ -1686,9 +1769,10 @@ those lines are read on their own; `doclang build` warns with `INCLUDE002` on
 the `@include` line, naming the file and the line that opens the block. A math
 fence is never left open: the parser reads it as math only when a closing
 fence follows, so an unclosed ```` ```math ```` or ```` ````math ```` is a code
-fence (closed by an exact ```` ``` ````) and an unclosed `~~~math` is text,
-which takes in nothing. Flex has no `~~~` code fences. A `$$` line right after
-a paragraph line is text of that paragraph.
+fence and an unclosed `~~~math` is text, which takes in nothing. A `~~~` code
+fence that does not close in the file can close in the including document, so
+the file is parsed. A `$$` line right after a paragraph line is text of that
+paragraph.
 
 What a file leaves open is read on that file alone, without the parser, with
 the parser's opening and closing rules for these blocks. When those rules
@@ -1887,8 +1971,10 @@ without the `#`, in bold, as a paragraph of its own (`<p
 class="grid-column-subtitle"><strong>x</strong></p>`). It is not a heading: it
 has no id, it is not in the table of contents and a `#id` link does not reach
 it. Whether a line is a subtitle is decided on the source, before `{{variables}}`
-are substituted. A line with five `#`, a `<h3>` written in the source and, in a
-raw column, an indented line stay text as written (in a typed column the parser
+are substituted. A line with five `#`, a `<h3>` written in the source, a `###`
+followed only by spaces, a line inside a code fence of the column (the
+`## comment` of a ```` ```bash ````, by the code-fence rule) and, in a raw
+column, an indented line stay text as written (in a typed column the parser
 drops a line's indentation, so an indented `### x` is a subtitle there). In a
 typed column the subtitle is the whole text element the line starts (the parser
 joins to it the lines that follow up to a blank line in flex, and the whole
@@ -1944,8 +2030,8 @@ first such marker of a map is reported. In the fenced JSON form the error stays
 on the opening line.
 See [figures and media](../../docs/portable-figures-media.md).
 
-The fenced form (`` ```lang `` … `` ``` ``, four backticks also accepted for
-the opener/closer) exists so a markdown-savvy author or an LLM writing loose
+The fenced form (`` ```lang `` … `` ``` ``, with any fence of the code-fence
+rule: four or more backticks, or tildes) exists so a markdown-savvy author or an LLM writing loose
 markdown can drop in a code fence instead of learning the native tag — it is
 recognized in **flex mode only** (strict is keyword-driven and has no fence
 syntax at all). For charts and maps, the fenced body must be a single JSON

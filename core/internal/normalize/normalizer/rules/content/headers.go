@@ -6,6 +6,7 @@ package content
 import (
 	"strings"
 
+	"go.ziradocs.com/core/v2/internal/fence"
 	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
 )
 
@@ -48,9 +49,19 @@ func (r *HeadersRule) rewrite(lines []string, math func(int) bool) bool {
 	inSlideContent := false
 	slideHasTitle := false
 	startLine := r.analyzer.SkipFrontmatter(lines)
+	// Una línea de una cerca de código (internal/fence) es código: un
+	// "## comentario" de un ```bash no se toca. Antes se volvía
+	// "**comentario**" dentro del código.
+	code := fence.Lines(lines, nil)
 
 	for i := startLine; i < len(lines); i++ {
 		line := strings.TrimSpace(lines[i])
+		if code[i] {
+			if line != "" {
+				inSlideContent = inSlideContent || slideHasTitle
+			}
+			continue
+		}
 
 		// Detectar separadores de slides
 		if line == "---" {

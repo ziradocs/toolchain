@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.ziradocs.com/core/v2/internal/elements"
+	"go.ziradocs.com/core/v2/internal/fence"
 )
 
 // Tipos de región literal que reconoce literalScanner: el cuerpo de un CODE
@@ -41,17 +42,38 @@ type literalScanner struct {
 	literal          string
 	codeHeaderIndent int
 	diagramIndent    int
-	groupFence       bool
-	fenceClose       string
+	// groupFence: una pestaña de un :::code-group está abierta. fenceEnd es
+	// la línea donde cierra la cerca abierta (de código o de una pestaña),
+	// con la regla del parser (internal/fence); -1 si llega al final.
+	groupFence bool
+	fenceEnd   int
+
+	lines []string
+	index *fence.Index
 }
 
 func newLiteralScanner(strict, flexCodeHeaders bool) literalScanner {
-	return literalScanner{strict: strict, flexCodeHeaders: flexCodeHeaders, codeHeaderIndent: -1, diagramIndent: -1, fenceClose: "```"}
+	return literalScanner{strict: strict, flexCodeHeaders: flexCodeHeaders, codeHeaderIndent: -1, diagramIndent: -1, fenceEnd: -1, index: fence.NewIndex()}
 }
 
-// step consume line y devuelve la región literal en la que está ("" si en
-// ninguna).
-func (s *literalScanner) step(line string) string {
+// fenceAt dice si la línea i abre una cerca de código con la regla del parser
+// (una de tildes, solo si cierra) y dónde cierra (-1: llega al final).
+func (s *literalScanner) fenceAt(i int) (bool, int) {
+	f, ok := s.index.At(s.lines, i)
+	if !ok {
+		return false, -1
+	}
+	end, closed, _ := s.index.End(s.lines, i, f)
+	if !closed {
+		return true, -1
+	}
+	return true, end
+}
+
+// step consume la línea i de s.lines y devuelve la región literal en la que
+// está ("" si en ninguna).
+func (s *literalScanner) step(i int) string {
+	line := s.lines[i]
 	trimmed := strings.TrimSpace(line)
 	indent := len(line) - len(strings.TrimLeft(line, " \t"))
 	// El cuerpo de un CODE son las líneas con más sangría que su cabecera
@@ -74,7 +96,7 @@ func (s *literalScanner) step(line string) string {
 		current := s.literal
 		switch s.literal {
 		case literalFence:
-			if trimmed == s.fenceClose {
+			if i == s.fenceEnd {
 				s.literal = ""
 			}
 		case literalDiagram:
@@ -90,24 +112,26 @@ func (s *literalScanner) step(line string) string {
 				s.literal = ""
 			}
 		case literalGroup:
-			if strings.HasPrefix(trimmed, "```") {
-				s.groupFence = !s.groupFence
-			}
-			if trimmed == ":::" && !s.groupFence {
+			switch {
+			case s.groupFence:
+				if i == s.fenceEnd {
+					s.groupFence = false
+				}
+			case trimmed == ":::":
 				s.literal = ""
+			default:
+				if ok, end := s.fenceAt(i); ok {
+					s.groupFence, s.fenceEnd = true, end
+				}
 			}
 		}
-		if s.literal != "" || trimmed == s.fenceClose || trimmed == "<<end>>" || trimmed == ":::" || trimmed == "$$" || trimmed == "@enduml" {
+		if s.literal != "" || current == literalFence || trimmed == "<<end>>" || trimmed == ":::" || trimmed == "$$" || trimmed == "@enduml" {
 			return current
 		}
 	}
-	if strings.HasPrefix(trimmed, "```") {
+	if ok, end := s.fenceAt(i); ok {
 		s.literal = literalFence
-		if strings.HasPrefix(trimmed, "````") {
-			s.fenceClose = "````"
-		} else {
-			s.fenceClose = "```"
-		}
+		s.fenceEnd = end
 		return s.literal
 	}
 	if trimmed == "$$" {
@@ -150,8 +174,9 @@ func (s *literalScanner) step(line string) string {
 func literalLineKinds(lines []string, from int, strict, flexCodeHeaders bool) []string {
 	kinds := make([]string, len(lines))
 	s := newLiteralScanner(strict, flexCodeHeaders)
+	s.lines = lines
 	for i := from; i < len(lines); i++ {
-		kinds[i] = s.step(lines[i])
+		kinds[i] = s.step(i)
 	}
 	return kinds
 }

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"go.ziradocs.com/core/v2/internal/fence"
 	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
 )
 
@@ -34,30 +35,17 @@ func (r *MermaidSyntaxFixerRule) Apply(content string) (string, error) {
 	result := make([]string, 0, len(lines))
 
 	i := 0
-	inCodeBlock := false
-	codeBlockDelimiter := ""
+	// Las líneas de una cerca de código, con la regla del parser
+	// (internal/fence): una de cuatro que guarda un ``` sigue abierta hasta
+	// su ````, y una de tildes que cierra también es código. Antes se
+	// alternaba con cada línea que empezaba con ```.
+	code := fence.Lines(lines, math)
 
 	for i < len(lines) {
 		line := lines[i]
 
-		// Detectar inicio/fin de bloques de código markdown
-		if strings.HasPrefix(strings.TrimSpace(line), "```") || strings.HasPrefix(strings.TrimSpace(line), "````") {
-			if !inCodeBlock {
-				inCodeBlock = true
-				codeBlockDelimiter = strings.TrimSpace(line)
-			} else if strings.TrimSpace(line) == strings.Split(codeBlockDelimiter, ":")[0] ||
-				strings.TrimSpace(line) == "```" ||
-				strings.TrimSpace(line) == "````" {
-				inCodeBlock = false
-				codeBlockDelimiter = ""
-			}
-			result = append(result, line)
-			i++
-			continue
-		}
-
-		// Si estamos dentro de un bloque de código markdown, no procesar
-		if inCodeBlock {
+		// Dentro de una cerca de código markdown, no procesar
+		if code[i] {
 			result = append(result, line)
 			i++
 			continue
@@ -71,19 +59,22 @@ func (r *MermaidSyntaxFixerRule) Apply(content string) (string, error) {
 			// Capturar todas las líneas del bloque mermaid
 			start := i
 			var mermaidLines []string
+			body := newMermaidBody(lines, i-1)
 			for i < len(lines) {
 				currentLine := lines[i]
 				trimmed := strings.TrimSpace(currentLine)
 
 				// Si es una línea vacía, la incluimos
 				if trimmed == "" {
+					body.ends(currentLine)
 					mermaidLines = append(mermaidLines, currentLine)
 					i++
 					continue
 				}
 
-				// Detectar si es el fin del bloque mermaid
-				if r.isEndOfMermaidBlock(currentLine, lines, i) {
+				// Detectar si es el fin del bloque mermaid (también por sangría,
+				// como el parser: mermaidBodyEnds)
+				if r.isEndOfMermaidBlock(currentLine, lines, i) || body.ends(currentLine) {
 					break
 				}
 

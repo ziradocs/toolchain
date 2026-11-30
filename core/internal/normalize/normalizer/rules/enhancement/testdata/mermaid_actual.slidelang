@@ -12,6 +12,7 @@ author: "Test"
   B -->|No| D[Hacer otra cosa]
   C --> E[Fin]
   D --> E
+<<end>>
 
 ### Sequence Diagram
 
@@ -25,6 +26,7 @@ author: "Test"
   S->>DB: Query
   DB-->>S: Results
   S-->>U: Response
+<<end>>
 
 ## Diagrama Complejo
 
@@ -39,6 +41,7 @@ author: "Test"
 
   C --> C1[Cifrado de archivos]
   C --> C2[Demanda de rescate]
+<<end>>
 
 **Descripción del diagrama:** Este diagrama muestra la distribución de amenazas.
 

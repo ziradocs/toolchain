@@ -71,9 +71,8 @@ var nestedContentParsers = []ElementParser{
 // línea del elemento; no como error, para que ningún documento que compila
 // deje de compilar. opener es la línea que abre el bloque, para el mensaje.
 func tryParseNestedContent(ctx *ParseContext, i int, opener string) (ast.Element, int, []diagnostics.Diagnostic, bool) {
-	line := ctx.Lines[i]
 	for _, parser := range nestedContentParsers {
-		if !parser.CanParse(line, ctx.Mode) {
+		if !canParseAt(parser, ctx, i) {
 			continue
 		}
 		result := parser.Parse(ctx, i)

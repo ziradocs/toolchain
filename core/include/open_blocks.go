@@ -450,15 +450,19 @@ const (
 // openState es lo que gate encuentra abierto al final de unas líneas.
 type openState struct {
 	kind bodyKind
-	// diagram: una cerca de diagrama, chart o mapa, que cierra también con
-	// ```` (las de código, solo con ```); uml: un @startuml, que cierra con
-	// @enduml.
+	// diagram: una cerca de diagrama, chart o mapa; uml: un @startuml, que
+	// cierra con @enduml.
 	diagram bool
 	uml     bool
 	opener  int    // índice de la línea que lo abre
 	open    string // secuencia de apertura de una cerca de math, o "$$"
-	tab     int    // backticks de la pestaña abierta de un code-group, o 0
-	items   int    // :::code-item abiertos dentro de un code-group
+	// fence es la cerca abierta (de código, diagrama, chart o mapa, o la
+	// pestaña de un code-group), y end la línea del archivo donde cierra con
+	// la regla de internal/fence (-1: no cierra en el archivo).
+	fence fence.Fence
+	end   int
+	tab   bool // un code-group tiene una pestaña abierta (fence, end)
+	items int  // :::code-item abiertos dentro de un code-group
 }
 
 // gate lee lines con las reglas de apertura y cierre del parser flex para los
@@ -475,6 +479,28 @@ func gate(lines []string, afterProse bool) (st openState, sure bool) {
 	// antes del archivo en el documento); blocks: bloques ::: de prosa
 	// abiertos. Un $$ ahí es texto para el parser, no math.
 	prose, blocks := afterProse, 0
+	ix := fence.NewIndex()
+	// fenceEnd es dónde cierra en el archivo la cerca que abre en i, con la
+	// regla del parser (internal/fence), o -1. Una de tildes que no cierra en
+	// el archivo puede cerrar en el documento que lo incluye: gate no está
+	// seguro.
+	fenceEnd := func(i int, f fence.Fence) int {
+		end, closed, ok := ix.End(lines, i, f)
+		if !ok {
+			return -2
+		}
+		if !closed {
+			return -1
+		}
+		// Una cerca que en el archivo solo cierra por el respaldo (una ```
+		// exacta, sin cierre de CommonMark) puede cerrar en otra línea del
+		// documento que lo incluye, si este trae uno más abajo: lo decide el
+		// parser.
+		if !f.Closes(strings.TrimSpace(lines[end])) {
+			sure = false
+		}
+		return end
+	}
 	for i, line := range lines {
 		t := strings.TrimSpace(line)
 		if t == "" {
@@ -486,7 +512,7 @@ func gate(lines []string, afterProse bool) (st openState, sure bool) {
 		indented := t != line && (line[0] == ' ' || line[0] == '\t')
 		switch st.kind {
 		case bodyFence:
-			if st.uml && strings.HasPrefix(t, "@enduml") || !st.uml && (t == "```" || st.diagram && t == "````") {
+			if st.uml && strings.HasPrefix(t, "@enduml") || !st.uml && i == st.end {
 				st = openState{kind: bodyNone, opener: -1}
 			}
 			continue
@@ -511,13 +537,19 @@ func gate(lines []string, afterProse bool) (st openState, sure bool) {
 			}
 			continue
 		case bodyCodeGroup:
+			f, isFence := fence.Open(t)
 			switch {
-			case st.tab > 0:
-				if fence.Closes(t, st.tab) {
-					st.tab = 0
+			case st.tab:
+				if i == st.end {
+					st.tab = false
 				}
-			case fence.Open(t) > 0:
-				st.tab = fence.Open(t)
+			case isFence:
+				switch end := fenceEnd(i, f); end {
+				case -2:
+					sure = false
+				default:
+					st.tab, st.fence, st.end = true, f, end
+				}
 			case strings.HasPrefix(t, ":::code-item"):
 				st.items++
 			case t == ":::" || t == "::::":
@@ -557,7 +589,8 @@ func gate(lines []string, afterProse bool) (st openState, sure bool) {
 			case mathFenceCloses(lines[i+1:], open):
 				st = openState{kind: bodyMath, opener: i, open: open}
 			case open[0] == '`':
-				st = openState{kind: bodyFence, opener: i}
+				f, _ := fence.Open(t)
+				st = openState{kind: bodyFence, opener: i, fence: f, end: fenceEnd(i, f)}
 			default:
 				prose = true
 				continue
@@ -573,8 +606,17 @@ func gate(lines []string, afterProse bool) (st openState, sure bool) {
 			if afterProse || blocks > 0 {
 				sure = false
 			}
-		case fence.Open(t) > 0:
-			st = openState{kind: bodyFence, opener: i, diagram: diagramFence(t)}
+		case strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~"):
+			f, _ := fence.Open(t)
+			end := fenceEnd(i, f)
+			if end == -2 {
+				// Una cerca de tildes que no cierra en el archivo es texto,
+				// salvo que cierre en el documento que lo incluye.
+				sure = false
+				prose = true
+				continue
+			}
+			st = openState{kind: bodyFence, opener: i, diagram: diagramFence(t), fence: f, end: end}
 		default:
 			prose = !strings.HasPrefix(t, "#")
 			continue
@@ -599,13 +641,13 @@ func mathFenceCloses(lines []string, open string) bool {
 }
 
 // diagramFence dice si trimmed abre una cerca de diagrama, chart o mapa, con
-// la regla de sus parsers (```mermaid…, ```plantuml…, ```chart, ```map, con
-// tres o cuatro backticks): cierran en ``` o en ````.
+// la regla de sus parsers (```mermaid…, ~~~plantuml…, ```chart, ````map).
 func diagramFence(trimmed string) bool {
-	info := strings.TrimPrefix(strings.TrimPrefix(trimmed, "````"), "```")
-	if info == trimmed || strings.HasPrefix(info, "`") {
+	f, ok := fence.Open(trimmed)
+	if !ok {
 		return false
 	}
+	info := f.Info
 	return strings.HasPrefix(info, "mermaid") || strings.HasPrefix(info, "plantuml") || info == "chart" || info == "map"
 }
 
@@ -637,13 +679,18 @@ func (st openState) closers() []string {
 		if st.uml {
 			return []string{"@enduml"}
 		}
+		if st.fence.Len >= 3 {
+			// La cerca que cierra la apertura con la regla de CommonMark: una
+			// ``` no cierra una de cuatro (internal/fence).
+			return []string{strings.Repeat(string(st.fence.Char), st.fence.Len)}
+		}
 		return []string{"```"}
 	case bodyMath:
 		return []string{st.open}
 	case bodyCodeGroup:
 		var c []string
-		if st.tab > 0 {
-			c = append(c, "```")
+		if st.tab {
+			c = append(c, strings.Repeat(string(st.fence.Char), max(st.fence.Len, 3)))
 		}
 		for range st.items {
 			c = append(c, ":::")
@@ -659,8 +706,8 @@ func (st openState) closers() []string {
 // o, si está seguro, qué deja abierto y con qué se cierra: eso lo comprueba un
 // parse del texto expandido (checkClosersInContext), uno para todos los
 // archivos. Si gate no está seguro, parsedClosureOf lo decide con el parser
-// sobre el archivo solo. ~~~ solo cuenta como apertura de una cerca de math:
-// el parser flex no tiene cercas de código con ~~~.
+// sobre el archivo solo. Una cerca de tildes abre un bloque solo si cierra
+// (internal/fence).
 //
 // Si glued, en el documento la línea anterior al archivo es texto de un
 // párrafo (proseLine), sin línea vacía en medio: el archivo se lee después de
@@ -704,8 +751,9 @@ func parsedClosureOf(prefix, lines []string) closure {
 	// que gate encuentra abierto adentro.
 	opening := strings.TrimSpace(lines[opener])
 	switch {
-	case kind == bodyFence && strings.HasPrefix(opening, "```"):
-		st = openState{kind: bodyFence}
+	case kind == bodyFence && (strings.HasPrefix(opening, "```") || strings.HasPrefix(opening, "~~~")):
+		f, _ := fence.Open(opening)
+		st = openState{kind: bodyFence, fence: f}
 	case kind == bodyFence && strings.HasPrefix(opening, "@startuml"):
 		st = openState{kind: bodyFence, uml: true}
 	case kind == bodyMath && strings.HasPrefix(opening, "$$"):

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"go.ziradocs.com/core/v2/internal/fence"
 	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
 )
 
@@ -84,17 +85,17 @@ func (r *InlineHTMLTagsRule) Apply(content string) (string, error) {
 // de una fórmula (math): en un $$, un "<sub>" es de la fórmula (#571).
 func (r *InlineHTMLTagsRule) rewrite(lines []string, math func(int) bool) bool {
 	modified := false
-	inFence := false
 	inEmbeddedBlock := false
+	// Las líneas de una cerca de código, con la regla del parser
+	// (internal/fence). Antes se alternaba con cada línea que empezaba con
+	// ``` o ~~~, y una cerca de cuatro que guardaba un ``` dejaba fuera de la
+	// cerca lo que seguía.
+	code := fence.Lines(lines, nil)
 
 	for i := r.analyzer.SkipFrontmatter(lines); i < len(lines); i++ {
 		trimmed := strings.TrimSpace(lines[i])
 
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			inFence = !inFence
-			continue
-		}
-		if inFence {
+		if code[i] {
 			continue
 		}
 

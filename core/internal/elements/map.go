@@ -29,6 +29,11 @@ type MapParser struct{}
 // La regla es la de matchesMediaTag (media.go), que ya litigó exactamente esto
 // para `<<video`/`<<audio`: la línea cierra con ">>", y lo que sigue a `<<map`
 // es ese ">>" o un espacio (vienen atributos).
+// canParseAt: una cerca ~~~map abre solo si cierra (ver fence).
+func (p *MapParser) canParseAt(ctx *ParseContext, i int) bool {
+	return p.CanParse(ctx.Lines[i], ctx.Mode) && tildeFenceCloses(ctx, i)
+}
+
 func (p *MapParser) CanParse(line string, mode string) bool {
 	trimmed := strings.TrimSpace(line)
 	if mode != "strict" && mode != "flex" {
@@ -133,7 +138,7 @@ func (p *MapParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	// delimita el cuerpo sin ambigüedad, así que no hace falta el loop de
 	// propiedades key:value de abajo).
 	if ctx.Mode == "flex" && isFencedBlockOpener(line, "map") {
-		body, consumed := collectFencedBody(ctx.Lines, startIndex)
+		body, consumed := collectFencedBody(ctx, startIndex)
 		trimmedBody := strings.TrimSpace(body)
 
 		var parsed mapJSONBody

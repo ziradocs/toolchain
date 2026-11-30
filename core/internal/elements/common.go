@@ -11,6 +11,7 @@ import (
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
+	"go.ziradocs.com/core/v2/internal/fence"
 	"go.ziradocs.com/core/v2/util"
 )
 
@@ -94,6 +95,11 @@ type ParseContext struct {
 	// cierra o se detiene una fórmula de flex abierta (ver MathIndex). Nil:
 	// MathParser arma uno para Lines.
 	MathIndex *MathIndex
+
+	// FenceIndex lo comparten, igual, las láminas o secciones de un parser
+	// flex: dónde cierra cada cerca de código (ver fence.Index). Nil: el
+	// primer parser que lo necesita arma uno para Lines.
+	FenceIndex *fence.Index
 
 	// SlideBoundaries lo fija strictBody en el cuerpo de un SLIDE de una
 	// presentación strict: ahí el separador de láminas también abre la lámina
@@ -238,6 +244,62 @@ func (ctx *ParseContext) ErrorDiagnostic(err error, opening int, source string) 
 	return d
 }
 
+// fenceIndex da el fence.Index de ctx.Lines (se arma la primera vez).
+func (ctx *ParseContext) fenceIndex() *fence.Index {
+	if ctx.FenceIndex == nil {
+		ctx.FenceIndex = fence.NewIndex()
+	}
+	return ctx.FenceIndex
+}
+
+// fenceAt dice si ctx.Lines[i] abre una cerca de código con la regla de
+// internal/fence (una de tildes, solo si cierra), y dónde termina: end es la
+// línea que la cierra (closed en true) o la última línea.
+func (ctx *ParseContext) fenceAt(i int) (f fence.Fence, end int, closed, ok bool) {
+	ix := ctx.fenceIndex()
+	if f, ok = ix.At(ctx.Lines, i); !ok {
+		return fence.Fence{}, 0, false, false
+	}
+	end, closed, _ = ix.End(ctx.Lines, i, f)
+	return f, end, closed, true
+}
+
+// fenceBody son las líneas entre la apertura de una cerca en start y end
+// (lo que devolvió fenceAt), y cuántas líneas ocupa el bloque entero.
+func (ctx *ParseContext) fenceBody(start, end int, closed bool) (body []string, consumed int) {
+	stop, consumed := len(ctx.Lines), len(ctx.Lines)-start
+	if closed {
+		stop, consumed = end, end-start+1
+	}
+	return append([]string(nil), ctx.Lines[start+1:stop]...), consumed
+}
+
+// lookaheadParser lo implementa un ElementParser que no decide con su línea
+// sola: una cerca de tildes abre un bloque solo si cierra más abajo.
+type lookaheadParser interface {
+	canParseAt(ctx *ParseContext, i int) bool
+}
+
+// canParseAt es parser.CanParse para ctx.Lines[i], con las líneas de abajo
+// si el parser las necesita (lookaheadParser).
+func canParseAt(parser ElementParser, ctx *ParseContext, i int) bool {
+	if lp, ok := parser.(lookaheadParser); ok {
+		return lp.canParseAt(ctx, i)
+	}
+	return parser.CanParse(ctx.Lines[i], ctx.Mode)
+}
+
+// tildeFenceCloses dice si ctx.Lines[i] abre una cerca de tildes que cierra más
+// abajo, o si no es una cerca de tildes (entonces decide
+// CanParse).
+func tildeFenceCloses(ctx *ParseContext, i int) bool {
+	f, ok := fence.Open(strings.TrimSpace(ctx.Lines[i]))
+	if !ok || f.Char != '~' {
+		return true
+	}
+	return ctx.fenceIndex().Close(ctx.Lines, i, f) >= 0
+}
+
 // ElementParser define la interfaz común para parsers de elementos
 type ElementParser interface {
 	// CanParse determina si este parser puede manejar la línea dada
@@ -282,7 +344,7 @@ func (r *Registry) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		if ctx.ListStart && isPoints && (points.isListItem(strings.TrimSpace(line)) || malformedPointMarker(strings.TrimSpace(line))) {
 			return parser.Parse(ctx, startIndex)
 		}
-		if parser.CanParse(line, ctx.Mode) {
+		if canParseAt(parser, ctx, startIndex) {
 			return parser.Parse(ctx, startIndex)
 		}
 	}
@@ -673,7 +735,7 @@ func IsNewElement(line string, mode string) bool {
 			strings.HasPrefix(trimmed, "- ") || // Lists
 			strings.HasPrefix(trimmed, "* ") || // Lists
 			strings.HasPrefix(trimmed, "+ ") || // Lists
-			strings.HasPrefix(trimmed, "```") || // Code blocks
+			strings.HasPrefix(trimmed, "```") || // Code blocks (una de tildes la corta el que tiene las líneas de abajo)
 			strings.HasPrefix(trimmed, "![") || // Images
 			strings.HasPrefix(trimmed, "|") || // Tables
 			strings.HasPrefix(trimmed, "> ") || // Quotes
@@ -765,38 +827,40 @@ func closesInlineTagOnce(rest string) bool {
 	return len(rest) >= 2 && strings.Index(rest, ">>") == len(rest)-2
 }
 
-// collectFencedBody recoge las líneas entre un fence de markdown ya abierto
-// en lines[startIndex] (` ```lang ` o ` ````lang `) y su cierre — una línea
-// que, sola, es exactamente ``` ``` “ o ```` ```` ````. A diferencia del
-// cuerpo de un `<<chart>>`/`<<map>>` sin fence (que necesita balancear
-// llaves o rastrear sangría porque no tiene un terminador propio, ver
-// ChartParser.parseJSONBlock), un fence SIEMPRE delimita su cuerpo sin
-// ambigüedad — el mismo motivo por el que MermaidParser.Parse (mermaid.go)
-// no necesita ninguno de esos mecanismos para su propia forma ` ```mermaid `.
-// Si el archivo termina sin cierre, devuelve todo lo que había hasta EOF
-// (consumed = len(lines)-startIndex, igual que quedarse sin `<<end>>`).
+// collectFencedBody recoge las líneas entre la cerca de markdown que abre en
+// ctx.Lines[startIndex] (```lang, ````lang, ~~~lang) y su cierre, con la
+// regla de internal/fence: una línea de solo el mismo carácter, al menos
+// tantos como la apertura, o, si no hay ninguna, el respaldo de una cerca de
+// backticks (la primera línea que es exactamente ```). Antes cerraba en ```
+// o en ````, también una cerca de cuatro que guardaba una línea ```. Un fence
+// SIEMPRE delimita su cuerpo sin ambigüedad, a diferencia del cuerpo de un
+// `<<chart>>`/`<<map>>` sin fence (ver ChartParser.parseJSONBlock). Si el
+// archivo termina sin cierre, devuelve todo lo que había hasta EOF.
 //
 // Devuelve el cuerpo SIN el fence de apertura/cierre y consumed = total de
 // líneas ocupadas por el bloque completo (apertura + cuerpo + cierre).
-func collectFencedBody(lines []string, startIndex int) (body string, consumed int) {
-	consumed = 1 // la línea de apertura
-	var bodyLines []string
-	for i := startIndex + 1; i < len(lines); i++ {
-		trimmed := strings.TrimSpace(lines[i])
-		if trimmed == "```" || trimmed == "````" {
-			consumed++
-			return strings.Join(bodyLines, "\n"), consumed
-		}
-		bodyLines = append(bodyLines, lines[i])
-		consumed++
+func collectFencedBody(ctx *ParseContext, startIndex int) (body string, consumed int) {
+	_, end, closed, ok := ctx.fenceAt(startIndex)
+	if !ok {
+		return "", 1
 	}
-	return strings.Join(bodyLines, "\n"), consumed
+	lines, consumed := ctx.fenceBody(startIndex, end, closed)
+	return strings.Join(lines, "\n"), consumed
 }
 
-// isFencedBlockOpener reporta si trimmedLine abre un fence de markdown para
-// lang (` ```lang ` o ` ````lang `, sin nada más en la línea — el corpus
+// isFencedBlockOpener reporta si trimmedLine abre una cerca de markdown para
+// lang (```lang, ````lang o ~~~lang, sin nada más en la línea: el corpus
 // real y MermaidParser no toleran sufijos). Compartido por Chart/Map para no
-// duplicar la condición en cada CanParse.
+// duplicar la condición en cada CanParse. Una de tildes abre solo si cierra
+// (ver canParseAt de cada uno).
 func isFencedBlockOpener(trimmedLine, lang string) bool {
-	return trimmedLine == "```"+lang || trimmedLine == "````"+lang
+	f, ok := fence.Open(trimmedLine)
+	return ok && f.Info == lang
+}
+
+// fenceInfoHasPrefix dice si trimmedLine abre una cerca cuyo info string
+// empieza con lang (```mermaid…, ~~~plantuml…).
+func fenceInfoHasPrefix(trimmedLine, lang string) bool {
+	f, ok := fence.Open(trimmedLine)
+	return ok && strings.HasPrefix(f.Info, lang)
 }

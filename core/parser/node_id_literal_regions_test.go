@@ -50,7 +50,7 @@ func TestNodeIDPrePass_LiteralRegions(t *testing.T) {
 		// Un ::: dentro de una pestaña no cierra el code-group.
 		{"::: inside a code-group tab", "# A\n\n:::code-group\n```js [a]\n:::\n<!-- node-id: n1 -->\n```\n:::\n", true},
 		// Una cerca de cuatro solo cierra con cuatro para el pre-pase.
-		{"four-backtick fence", "# A\n\n````js\nq\n```\n<!-- node-id: n1 -->\nfin\n````\n", true},
+		{"four-backtick fence", "# A\n\n````md\n```js\nq\n```\n<!-- node-id: n1 -->\nfin\n````\n", true},
 		// Fuera de toda región, la anotación se aplica.
 		{"outside", "# A\n\n<!-- node-id: n1 -->\nTexto.\n", false},
 	} {
