@@ -102,10 +102,7 @@ func (v *rawVariables) UnmarshalYAML(value *yaml.Node) error {
 	if err := datesAsText(value, map[*yaml.Node]*yaml.Node{}).Decode(&m); err != nil {
 		return err
 	}
-	for k, x := range m {
-		m[k] = positiveZero(x)
-	}
-	*v = m
+	*v = positiveZero(m).(map[string]interface{})
 	return nil
 }
 
@@ -113,6 +110,12 @@ func (v *rawVariables) UnmarshalYAML(value *yaml.Node) error {
 // ast), y así el JSON del AST también dice 0 con filtro y sin filtro: un -0
 // vuelve del JSON como el entero 0. Sin esto, `fmt` escribía `-0` y en la
 // segunda pasada `0`.
+//
+// Un mapa se copia en uno nuevo en vez de reescribirse mientras se recorre:
+// una clave NaN (`.nan`) no es igual a sí misma, así que x[k] = … con k NaN
+// no reemplaza su entrada sino que agrega otra, y el recorrido podía volver a
+// pasar por las nuevas. `m: {.nan: "a"}` salía con 2, 3, 7 u 8 entradas NaN
+// según la corrida.
 func positiveZero(v interface{}) interface{} {
 	switch x := v.(type) {
 	case float64:
@@ -124,13 +127,23 @@ func positiveZero(v interface{}) interface{} {
 			x[i] = positiveZero(e)
 		}
 	case map[string]interface{}:
-		for k, e := range x {
-			x[k] = positiveZero(e)
+		if x == nil {
+			return x
 		}
+		out := make(map[string]interface{}, len(x))
+		for k, e := range x {
+			out[k] = positiveZero(e)
+		}
+		return out
 	case map[interface{}]interface{}:
-		for k, e := range x {
-			x[k] = positiveZero(e)
+		if x == nil {
+			return x
 		}
+		out := make(map[interface{}]interface{}, len(x))
+		for k, e := range x {
+			out[k] = positiveZero(e)
+		}
+		return out
 	}
 	return v
 }
