@@ -5,6 +5,7 @@ package parser
 
 import (
 	"encoding/json"
+	"math"
 	"reflect"
 	"testing"
 )
@@ -86,5 +87,36 @@ func TestFrontMatterParser_VariableNegativeZero(t *testing.T) {
 	}
 	if got := string(data); got != `{"l":[0],"m":{"a":0},"nz":0}` {
 		t.Errorf("JSON = %s, want -0 written as 0", got)
+	}
+}
+
+// Una clave NaN (`.nan`) en un mapa de `variables:` salía repetida un número
+// de veces distinto en cada corrida: positiveZero reescribía el mapa mientras
+// lo recorría, y como NaN no es igual a sí misma cada asignación agregaba una
+// entrada. Ahora sale una sola entrada, siempre.
+func TestFrontMatterVariables_NaNKeyOnce(t *testing.T) {
+	src := "---\ntitle: T\nvariables:\n  m: {.nan: \"a\\n\", \"b\\nc\": \"y\\n\"}\n  l: [{.nan: -0.0}]\n---\n"
+	for i := 0; i < 50; i++ {
+		fm, _, diags := (&FrontMatterParser{}).Parse(src)
+		if fm == nil {
+			t.Fatalf("no frontmatter: %v", diags)
+		}
+		mm, ok := fm.Variables["m"].(map[interface{}]interface{})
+		if !ok || len(mm) != 2 {
+			t.Fatalf("run %d: want 2 entries in m, got %d: %v", i, len(mm), fm.Variables["m"])
+		}
+		l, ok := fm.Variables["l"].([]interface{})
+		if !ok || len(l) != 1 {
+			t.Fatalf("want l with one map, got %v", fm.Variables["l"])
+		}
+		inner, ok := l[0].(map[interface{}]interface{})
+		if !ok || len(inner) != 1 {
+			t.Fatalf("run %d: want one entry in l[0], got %v", i, l[0])
+		}
+		for _, v := range inner {
+			if f, ok := v.(float64); !ok || f != 0 || math.Signbit(f) {
+				t.Errorf("want -0.0 as 0, got %#v", v)
+			}
+		}
 	}
 }
