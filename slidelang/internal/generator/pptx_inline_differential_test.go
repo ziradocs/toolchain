@@ -8,6 +8,7 @@ package generator
 import (
 	"html"
 	"math/rand"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -23,16 +24,18 @@ import (
 //
 // El HTML se vuelve lo que el PPTX tiene que mostrar, carácter por carácter:
 // los formatos que el PPTX tiene (negrita, cursiva, código, subrayado, color,
-// idioma y tamaño) son atributos de cada carácter, y los que no tiene
-// (resaltado, tachado, vínculo, subíndice y superíndice) vuelven al
-// Markdown que el PPTX escribe en su lugar. El PPTX tiene que decir
-// exactamente eso.
+// idioma, tamaño y el hipervínculo de un vínculo externo) son atributos de
+// cada carácter, y los que no tiene (resaltado, tachado, subíndice y
+// superíndice) vuelven al Markdown que el PPTX escribe en su lugar. Un
+// vínculo interno o relativo es su texto, sin Markdown. El PPTX tiene que
+// decir exactamente eso.
 
 var pptxDiffAlphabet = []string{
 	"*", "**", "***", "`", "``", "\\", "\\`", "\\*", "a", "b", "c", "1", " ", " ", "x*y",
 	"[", "]", "(u)", "[t](u)", "{.danger}", "{.sub}", "{.sup}", "{.kbd}", "{.nope}", "{lang=fr}",
 	"[k]{.kbd}", "[2]{.sub}", "[n]{.sup}", "[h]{lang=fr}", "[r]{.info}", "[u]{.underline}",
 	"[g]{.large}", "[s]{.small}", "[w]{.highlight-info}", "~~", "==", "_", "!", "<", "&", "é",
+	"[w](https://e.com/x)", "[i](#id)", "[m](mailto:a@b.c)", " [j](javascript:x)", "](https://e.com)",
 }
 
 // pptxDiffCases son cadenas de una o dos líneas como las recibe el PPTX (sin
@@ -48,6 +51,12 @@ func pptxDiffCases(seed int64, n int) (srcs, pages []string) {
 		// Un "- " al principio es una viñeta para el HTML (<ul>) y texto
 		// para el PPTX; no es Markdown inline.
 		if s == "" || strings.HasPrefix(s, "- ") {
+			continue
+		}
+		// Una imagen inline con un destino que el HTML bloquea sale en el
+		// HTML como su texto alternativo y en el PPTX como su Markdown, como
+		// toda imagen inline: no es de lo que esta prueba compara.
+		if strings.Contains(s, "![") && strings.Contains(s, "javascript:") {
 			continue
 		}
 		// Una de cada cinco lleva una segunda línea: el HTML la une con un
@@ -66,7 +75,7 @@ func pptxDiffCases(seed int64, n int) (srcs, pages []string) {
 // pptxDiffAttr es el formato de un carácter.
 type pptxDiffAttr struct {
 	bold, italic, code, underline bool
-	color, lang, size             string
+	color, lang, size, link       string
 }
 
 type pptxDiffChar struct {
@@ -133,8 +142,6 @@ func pptxDiffExpected(page string) (out []pptxDiffChar, ok bool) {
 				}
 			case "del":
 				emit("~~", cur())
-			case "a":
-				emit("]("+f.attrs["href"]+")", cur())
 			case "sub", "sup":
 				mark := "_"
 				if name == "sup" {
@@ -168,7 +175,10 @@ func pptxDiffExpected(page string) (out []pptxDiffChar, ok bool) {
 			if _, has := attrs["title"]; has {
 				return nil, false
 			}
-			emit("[", cur())
+			// Externo: el hipervínculo. Interno (#id) o relativo: texto.
+			if u, err := url.Parse(attrs["href"]); err == nil && u.Scheme != "" {
+				a.link = attrs["href"]
+			}
 		case "span":
 			if l, has := attrs["lang"]; has {
 				a.lang = l
@@ -222,7 +232,7 @@ func pptxDiffExpected(page string) (out []pptxDiffChar, ok bool) {
 func pptxDiffGot(segs []pptxInlineSegment) []pptxDiffChar {
 	var out []pptxDiffChar
 	for _, s := range segs {
-		a := pptxDiffAttr{bold: s.bold, italic: s.italic, code: s.code, underline: s.underline, lang: s.lang}
+		a := pptxDiffAttr{bold: s.bold, italic: s.italic, code: s.code, underline: s.underline, lang: s.lang, link: s.link}
 		if s.color != nil {
 			a.color = "?"
 			for name, style := range pptxSpanTokenStyle {
@@ -255,7 +265,7 @@ func pptxDiffString(cs []pptxDiffChar) string {
 			for _, on := range []struct {
 				ok   bool
 				name string
-			}{{a.bold, "B"}, {a.italic, "I"}, {a.code, "C"}, {a.underline, "U"}, {a.color != "", a.color}, {a.lang != "", "lang=" + a.lang}, {a.size != "", a.size}} {
+			}{{a.bold, "B"}, {a.italic, "I"}, {a.code, "C"}, {a.underline, "U"}, {a.color != "", a.color}, {a.lang != "", "lang=" + a.lang}, {a.size != "", a.size}, {a.link != "", "link=" + a.link}} {
 				if on.ok {
 					f = append(f, on.name)
 				}

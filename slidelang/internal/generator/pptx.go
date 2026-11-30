@@ -748,6 +748,10 @@ type pptxInlineSegment struct {
 	// resuelve pptxResolveScripts y no salen de pptxSplitLine.
 	script     int
 	scriptMark string
+	// link es el destino de un vínculo externo (http, https, mailto, tel,
+	// ftp) que el segmento lleva como hipervínculo de PowerPoint
+	// (Paragraph.Hyperlink); "" si no es parte de uno (ver pptxLinkKind).
+	link string
 }
 
 var (
@@ -1055,6 +1059,9 @@ func pptxApplySegments(para *pptx.Paragraph, segments []pptxInlineSegment, base 
 		// barata de mantener.
 		if seg.lang != "" && a11y.IsValidLangTag(seg.lang) {
 			para.Lang(seg.lang)
+		}
+		if seg.link != "" {
+			para.Hyperlink(seg.link)
 		}
 	}
 }
