@@ -87,3 +87,34 @@ func TestExpand_CRLFIncludesMatchLF(t *testing.T) {
 		}
 	}
 }
+
+// Un archivo incluido que empieza con un BOM UTF-8 dejaba su primera línea
+// con el BOM adelante: en un documento, "# Inc" salía como párrafo; en una
+// presentación, "SLIDE content" era "unexpected content". Ahora se expande
+// como su versión sin BOM, con o sin frontmatter, y también el raíz.
+func TestExpand_IncludedFileWithBOMExpandsLikeWithout(t *testing.T) {
+	for name, tc := range map[string]struct{ root, frag string }{
+		"documento":              {"---\ntitle: D\n---\n\n# A\n\n@include frag.doclang\n", "# Inc\n\ntexto\n"},
+		"documento, frontmatter": {"# A\n\n@include frag.doclang\n", "---\ntitle: F\n---\n# Inc\n"},
+		"presentación":           {"---\nmode: strict\n---\n\nSLIDE content\n  title: \"A\"\n\n@include frag.doclang\n", "SLIDE content\n  title: \"Inc\"\n"},
+		"raíz sin frontmatter":   {"@include frag.doclang\n", "# Inc\n"},
+		"CRLF en el archivo":     {"# A\n\n@include frag.doclang\n", "# Inc\r\n\r\ntexto\r\n"},
+	} {
+		for _, rootBOM := range []string{"", "\ufeff"} {
+			want, wantSources, err := ExpandWithSourceMap(tc.root, "/base", memFS(map[string]string{"/base/frag.doclang": tc.frag}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, sources, err := ExpandWithSourceMap(rootBOM+tc.root, "/base", memFS(map[string]string{"/base/frag.doclang": "\ufeff" + tc.frag}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != want || strings.Contains(got, "\ufeff") {
+				t.Errorf("%s (BOM en el raíz %v): got %q, want %q", name, rootBOM != "", got, want)
+			}
+			if !reflect.DeepEqual(sources, wantSources) {
+				t.Errorf("%s: the source map differs:\n got %+v\nwant %+v", name, sources, wantSources)
+			}
+		}
+	}
+}

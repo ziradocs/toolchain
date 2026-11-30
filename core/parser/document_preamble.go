@@ -20,7 +20,7 @@ import "strings"
 // había. FrontMatterParser (compartido con slidelang, que exige `---` en la
 // primera línea) no cambia: esto corre solo en las entradas de documentos.
 func normalizeDocumentStart(content string) string {
-	content = strings.TrimPrefix(content, "\xef\xbb\xbf")
+	content = stripBOM(content)
 
 	lines := strings.Split(content, "\n")
 	lead := 0
@@ -46,4 +46,10 @@ func normalizeDocumentStart(content string) string {
 	out = append(out, lines[:lead]...)
 	out = append(out, lines[closing+1:]...)
 	return strings.Join(out, "\n")
+}
+
+// stripBOM quita un BOM UTF-8 (U+FEFF) al principio de content. Uno en otro
+// lugar es texto y se queda.
+func stripBOM(content string) string {
+	return strings.TrimPrefix(content, "\ufeff")
 }

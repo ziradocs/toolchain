@@ -22,7 +22,11 @@
 //
 // Los finales de línea del contenido raíz y de cada archivo incluido se leen
 // como LF (lineend.ToLF, como en el parser): el texto expandido no tiene
-// CRLF, también si el raíz y un archivo incluido usan finales distintos.
+// CRLF, también si el raíz y un archivo incluido usan finales distintos. Un
+// BOM UTF-8 al principio de cada uno tampoco pasa al texto expandido, como
+// el parser lo quita al principio del archivo: en un archivo incluido dejaba
+// su primera línea con el BOM adelante (un `# Título` como párrafo, un
+// `SLIDE content` como "unexpected content").
 package include
 
 import (
@@ -308,7 +312,7 @@ func displayPath(docDir, file string) string {
 // archivo que las escribió (SourceMap.MapDiagnostics). El texto expandido y
 // los errores son exactamente los de Expand.
 func ExpandWithSourceMap(content, baseDir string, read ReadFunc) (string, SourceMap, error) {
-	content, read = lineend.ToLF(content), readLF(read)
+	content, read = strings.TrimPrefix(lineend.ToLF(content), "\ufeff"), readLF(read)
 	lines, origins, err := expand(content, "", 1, baseDir, read, map[string]bool{}, 0)
 	if err != nil {
 		return "", SourceMap{}, err
@@ -430,7 +434,7 @@ type Expansion struct {
 // archivo solo cuando gate no puede decidir. Los errores salen en el mismo
 // orden que en Expand.
 func ExpandWithOptions(content, baseDir string, read ReadFunc, opts ExpandOptions) (Expansion, error) {
-	content, read = lineend.ToLF(content), readLF(read)
+	content, read = strings.TrimPrefix(lineend.ToLF(content), "\ufeff"), readLF(read)
 	if !opts.KeepIncludesInCode {
 		text, sources, err := ExpandWithSourceMap(content, baseDir, read)
 		if err != nil {
@@ -895,13 +899,18 @@ func openInclude(line, incPath, baseDir string, read ReadFunc, visited map[strin
 }
 
 // readLF es read con los finales de línea de lo que lee como LF
-// (lineend.ToLF). ToLF es idempotente, así que envolverla dos veces (de
-// ExpandWithOptions a ExpandWithSourceMap) no cambia nada.
+// (lineend.ToLF) y sin el BOM UTF-8 de su principio. Las dos cosas son
+// idempotentes, así que envolverla dos veces (de ExpandWithOptions a
+// ExpandWithSourceMap) no cambia nada.
 func readLF(read ReadFunc) ReadFunc {
 	return func(path string) ([]byte, error) {
 		data, err := read(path)
-		if err != nil || !bytes.Contains(data, []byte("\r\n")) && !bytes.HasSuffix(data, []byte("\r")) {
+		if err != nil {
 			return data, err
+		}
+		data = bytes.TrimPrefix(data, []byte("\ufeff"))
+		if !bytes.Contains(data, []byte("\r\n")) && !bytes.HasSuffix(data, []byte("\r")) {
+			return data, nil
 		}
 		return []byte(lineend.ToLF(string(data))), nil
 	}

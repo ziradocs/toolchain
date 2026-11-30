@@ -332,10 +332,8 @@ func TestCRLF_VerbatimBlocksMatchLF(t *testing.T) {
 				"LF y CRLF mezclados":  mixedEndings(c.src),
 				"CRLF sin salto final": toCRLF(strings.TrimSuffix(c.src, "\n")),
 			}
-			if !c.slides {
-				// Una presentación exige el "---" en el primer byte.
-				variants["BOM y CRLF"] = "\xef\xbb\xbf" + toCRLF(c.src)
-			}
+			// Un BOM antes del "---" no cuenta, también en una presentación.
+			variants["BOM y CRLF"] = "\xef\xbb\xbf" + toCRLF(c.src)
 			for name, src := range variants {
 				lf := c.src
 				if name == "CRLF sin salto final" {

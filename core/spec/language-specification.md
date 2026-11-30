@@ -66,6 +66,15 @@ block (a fence or a `CODE`), of each block of a `:::code-group`, of a
 `<<math>>`, with or without `math-source-v1`), the text of an untyped column
 and presenter notes. `fmt` writes LF.
 
+A UTF-8 byte order mark (U+FEFF) at the very start of a source, presentation or
+document, or of a file it `@include`s, is not part of the text: the source
+reads like its version without it, with the same AST, positions and
+diagnostics, so the `---` that follows it opens the frontmatter. A U+FEFF
+anywhere else is text. `fmt` (in both CLIs) writes the source without it, so
+`fmt --check` reports a source that starts with one as not canonical. A
+presentation still needs its `---` on the first line; a document may have
+blank lines before it.
+
 A `\r` in the middle of a line is not a line ending and stays in its line: a
 file that uses only `\r` is a single line (without the `\r` at its end), so
 its front matter is not recognized.
