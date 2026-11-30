@@ -45,25 +45,27 @@ import (
 // archivo de un @include después del lint y una línea escrita en el mensaje
 // quedaría contada sobre el contenido expandido.
 //
-// En SlideLang corren ANCHOR001 y ANCHOR002, siempre en la etiqueta. El HTML
-// de un deck le pone a una figura, una tabla o una ecuación numerada el mismo
-// id que en un documento, para que su \ref llegue a su lámina, pero los
-// encabezados del deck no evitan los ids de las etiquetas, así que un
-// encabezado y una etiqueta (`### Intro` y `label: "heading:intro"` comparten
-// heading-intro) o dos etiquetas pueden repetir un id, y un vínculo llega al
-// primero de los dos. Cuentan solo los encabezados que el generador de slides
-// dibuja con id: los de la lámina y los de una columna de grid
-// (slideHeadings). Un `### x` dentro de un bloque ::: sale como texto del
-// bloque, sin id, aunque el AST lo traiga como encabezado. ANCHOR003 no se da
-// en un deck (un encabezado no tiene id: y su id sale único del conteo), y
-// ANCHOR004 queda solo para documentos: el deck no dibuja id="" (una etiqueta
-// sin caracteres para un id no lleva id), así que su mensaje no vale ahí.
+// En SlideLang corren ANCHOR001, ANCHOR002 y ANCHOR004, siempre en la
+// etiqueta. El HTML de un deck le pone a una figura, una tabla o una ecuación
+// numerada el mismo id que en un documento, para que su \ref llegue a su
+// lámina, pero los encabezados del deck no evitan los ids de las etiquetas,
+// así que un encabezado y una etiqueta (`### Intro` y
+// `label: "heading:intro"` comparten heading-intro) o dos etiquetas pueden
+// repetir un id, y un vínculo llega al primero de los dos. Cuentan solo los
+// encabezados que el generador de slides dibuja con id: los de la lámina y
+// los de una columna de grid (slideHeadings). Un `### x` dentro de un bloque
+// ::: sale como texto del bloque, sin id, aunque el AST lo traiga como
+// encabezado. Una etiqueta sin caracteres para un id (ANCHOR004) sale sin id
+// en un deck, no con id="", así que el mensaje es otro que en un documento.
+// ANCHOR003 no se da en un deck: un encabezado no tiene id: y su id sale
+// único del conteo. Una etiqueta con el id de un elemento del visor
+// (ANCHOR005) la avisa slidelang, que es quien sabe qué ids usa su visor.
 //
 // DialectAny (quien llama no declaró dialecto) se comporta como SlideLang, y
 // es una decisión: todo caller del árbol que no declara dialecto es de
 // SlideLang (el CLI, el MCP y el WASM de slidelang), y lo que corre ahí
-// (ANCHOR001 y ANCHOR002 en la etiqueta) también es un choque en un
-// documento. ANCHOR003 y ANCHOR004 darían mensajes de documento en un deck.
+// también es un problema en un documento. ANCHOR003 daría un mensaje de
+// documento en un deck.
 type AnchorCollisionRule struct {
 	dialect Dialect
 }
@@ -228,7 +230,13 @@ func slideAnchorDiagnostics(owners []anchorOwner) []diagnostics.Diagnostic {
 		}
 	}
 	for i, o := range owners {
-		if o.heading || o.id == "" {
+		if o.heading {
+			continue
+		}
+		if o.id == "" {
+			diags = append(diags, diagnostics.NewWarning(fmt.Sprintf(
+				`Label %q has no letter or digit usable in an id (an id keeps only a-z and 0-9, joined by -), so the deck draws the %s without an id and a \ref{%s} links to "#", which leads to no slide; change the label: to one with ASCII letters or digits`,
+				o.label, o.kind, o.label), o.pos, "linter").WithRuleID("ANCHOR004"))
 			continue
 		}
 		j := first[o.id]

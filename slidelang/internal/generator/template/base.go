@@ -465,11 +465,12 @@ func (tb *TemplateBuilder) buildHTMLBody() string {
 			{{if $slide.BleedImages}}
 			<div class="slidelang-slide-bleed">
 				{{range $slide.BleedImages}}
-				{{if .Source}}<img src="{{if .InlinedSource}}{{.InlinedSource}}{{else}}{{.Source}}{{end}}"
+				{{if .Source}}<img {{if .HasLabelAnchor}}id="{{.LabelAnchor}}" {{end}}src="{{if .InlinedSource}}{{.InlinedSource}}{{else}}{{.Source}}{{end}}"
 					 alt="{{.Alt}}"
 					 {{if .ImageTitle}}title="{{.ImageTitle}}"{{end}}
 					 {{if .ImageFit}}data-fit="{{.ImageFit}}"{{end}}
 					 {{if .ImageFocus}}style="object-position: {{.ImageFocus}};"{{end}}>
+				{{else if .HasLabelAnchor}}<span id="{{.LabelAnchor}}" class="slidelang-slide-bleed-anchor"></span>
 				{{end}}
 				{{end}}
 			</div>

@@ -1024,8 +1024,14 @@ heading and labeled object DocLang draws.
 SlideLang heading anchors use the same suffix counting, with the `heading-` prefix, without
 reserving label anchors. A deck draws a numbered labeled object (a figure, a table or an
 equation whose label the cross-reference pass numbered) with the same `id` a document gives
-it: on the `<img>` (or the blocked-image marker), the `<table>` and the equation block. A label
-whose anchor is empty draws no `id`. Only one slide is shown at a time, so the viewer follows a
+it: on the `<img>` (or the blocked-image marker), the `<table>` and the equation block. An image
+with `bleed: true` is drawn in the slide's background layer, and its `<img>` carries the `id`
+there (with no drawable source, an empty marker in that layer does). A label whose anchor is
+empty draws no `id`. A label whose anchor is an `id` the slide viewer uses for itself (the slide
+counter, a menu button such as `next-slide-btn`, or one it builds with a number, such as
+`slidelang-slide-2` or `slidelang-element-math-1-0`; the list is read from the viewer's own
+template and scripts) draws no `id` either, so the viewer keeps working: `slidelang build` warns
+with `ANCHOR005` on the label. Only one slide is shown at a time, so the viewer follows a
 link to an `id` on another slide (a `\ref`, or a link to a heading) by going to that slide and
 scrolling it to the target; a
 link to an `id` on the current slide, or to one that is on no slide, behaves as before. In the
@@ -1036,7 +1042,9 @@ warns with `ANCHOR001` on the label, also when no `\ref` points at it yet. Two l
 same anchor also repeat it, and the second `\ref` reaches the first object: `ANCHOR002`, on the
 second label. Only the headings a deck draws with an `id` count: those of the slide and of a
 grid column. A `### x` inside a `:::` block is drawn as text of the block, without `id`, so it
-does not count. `ANCHOR003` and `ANCHOR004` are document-only. The text of a `\ref` is the same
+does not count. A label whose anchor is empty gets `ANCHOR004`, with its own message, since a
+deck draws that object without an `id` rather than with `id=""`: its `\ref` links to `#`.
+`ANCHOR003` is document-only. The text of a `\ref` is the same
 as in a document (`Figura 1`, `Tabla 1`, `Ecuación 1`), while a deck shows a number only on
 the equation (`(1)`), not on the caption of a figure or a table. In PPTX a link, a `\ref`
 included, is written as its Markdown text, with no destination.

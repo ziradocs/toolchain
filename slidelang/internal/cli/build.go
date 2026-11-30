@@ -26,6 +26,7 @@ import (
 	"go.ziradocs.com/slidelang/v2/internal/generator"
 	genconfig "go.ziradocs.com/slidelang/v2/internal/generator/config"
 	"go.ziradocs.com/slidelang/v2/internal/generator/css/themes"
+	"go.ziradocs.com/slidelang/v2/internal/lintrules"
 )
 
 // maxInputSizeEnvVar permite ajustar el límite de tamaño de entrada sin
@@ -551,7 +552,9 @@ func runBuild(opts *BuildOptions, customRules []linter.Rule, rulePacks []linter.
 		}
 		policy = p
 	}
-	linterInstance := linter.New().WithPolicy(policy).WithThemeVariables(resolvedTheme.Variables)
+	// ANCHOR005 depende de cómo dibuja el deck el visor de slides, así que
+	// vive en slidelang (internal/lintrules), no en core.
+	linterInstance := linter.New().WithPolicy(policy).WithThemeVariables(resolvedTheme.Variables).AddRule(lintrules.ViewerIDRule{})
 
 	for _, rule := range customRules {
 		linterInstance.AddRule(rule)

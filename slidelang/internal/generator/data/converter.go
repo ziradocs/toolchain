@@ -904,6 +904,29 @@ func labelAnchor(element ast.Element) (string, bool) {
 	return id, id != ""
 }
 
+// DropLabelAnchors le quita el id de etiqueta a cada objeto cuyo id es uno
+// que el visor usa para sí mismo (reserved): el visor lo necesita para
+// funcionar, así que gana él, y el linter avisa de la etiqueta. Recorre las
+// láminas, sus capas bleed y las columnas tipadas, a cualquier profundidad.
+func (p *PresentationData) DropLabelAnchors(reserved func(id string) bool) {
+	var drop func([]ElementData)
+	drop = func(elements []ElementData) {
+		for i := range elements {
+			e := &elements[i]
+			if e.HasLabelAnchor && reserved(e.LabelAnchor) {
+				e.LabelAnchor, e.HasLabelAnchor = "", false
+			}
+			for j := range e.Columns {
+				drop(e.Columns[j].Elements)
+			}
+		}
+	}
+	for i := range p.ContentBlocks {
+		drop(p.ContentBlocks[i].Elements)
+		drop(p.ContentBlocks[i].BleedImages)
+	}
+}
+
 // nestedElementID construye el ID de un elemento anidado en una columna
 // tipada de un GridElement (issue #373) a partir del ID del grid y la
 // posición columna/elemento. Lo usan tanto convertColumns (para

@@ -6,9 +6,11 @@
 package generator
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -46,7 +48,11 @@ func slideOf(html, id string) int {
 		if m[0] > at {
 			break
 		}
-		slide = int(html[m[2]] - '0')
+		n, err := strconv.Atoi(html[m[2]:m[3]])
+		if err != nil {
+			return -1
+		}
+		slide = n
 	}
 	return slide
 }
@@ -103,5 +109,69 @@ func TestDeckRefAnchorsInColumnsAndEmptyAnchors(t *testing.T) {
 	}
 	if strings.Contains(html, `id=""`) {
 		t.Errorf("a label with no characters for an id drew id=\"\"")
+	}
+}
+
+// slideOf cuenta láminas de más de un dígito, y una ecuación en la lámina 11
+// lleva su id ahí.
+func TestDeckRefAnchorPastSlideTen(t *testing.T) {
+	var src strings.Builder
+	src.WriteString("---\ntitle: Deck\nmode: flex\n---\n\n# Uno\n\nVer \\ref{eq:once}.\n\n")
+	for i := 1; i <= 11; i++ {
+		fmt.Fprintf(&src, "# Lámina %d\n\nTexto %d.\n\n", i, i)
+	}
+	src.WriteString("<<math>>\nx = 11\nlabel: \"eq:once\"\n<<end>>\n")
+	html := deckHTML(t, src.String())
+	if got := slideOf(html, "eq-once"); got != 11 {
+		t.Errorf("id=\"eq-once\" is on slide %d, want 11", got)
+	}
+}
+
+// Una imagen bleed etiquetada se dibuja en la capa del fondo de su lámina, no
+// en el flujo, y lleva su id ahí; sin fuente dibujable lleva el id en una
+// marca vacía de esa capa. Con una ecuación más abajo cuya etiqueta da el
+// mismo id, el \ref de la ecuación llega a la imagen, que va primero (lo
+// que ANCHOR002 avisa).
+func TestDeckRefReachesABleedImage(t *testing.T) {
+	src := "---\nmode: strict\ntitle: \"Bleed\"\n---\n\n" +
+		"SLIDE content\n  title: \"Uno\"\n  TEXT\n    Ver \\ref{fig:bleed}, \\ref{fig:roto} y \\ref{Fig: A!}.\n\n" +
+		"SLIDE content\n  title: \"Dos\"\n  IMAGE \"fondo.png\" \"Fondo\"\n    label: \"fig:bleed\"\n    bleed: true\n" +
+		"  IMAGE \"javascript:alert(1)\" \"Roto\"\n    label: \"fig:roto\"\n    bleed: true\n" +
+		"  IMAGE \"otro.png\" \"Otro\"\n    label: \"fig:a\"\n    bleed: true\n\n" +
+		"SLIDE content\n  title: \"Tres\"\n  <<math>>\n    x = 1\n    label: \"Fig: A!\"\n  <<end>>\n"
+	html := deckHTML(t, src)
+	for _, want := range []string{`<img id="fig-bleed" src="fondo.png"`, `<span id="fig-roto" class="slidelang-slide-bleed-anchor"></span>`, `<img id="fig-a" src="otro.png"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("HTML lacks %s", want)
+		}
+	}
+	for id, slide := range map[string]int{"fig-bleed": 1, "fig-roto": 1, "fig-a": 1} {
+		if got := slideOf(html, id); got != slide {
+			t.Errorf("id=%q is on slide %d, want %d", id, got, slide)
+		}
+	}
+	if n := strings.Count(html, ` id="fig-a"`); n != 2 {
+		t.Errorf("id=\"fig-a\" appears %d times, want 2 (the bleed image and the equation)", n)
+	}
+}
+
+// Una etiqueta con el id de un elemento del visor no se lo quita al visor:
+// el objeto sale sin id, y el contador y el botón Siguiente siguen siendo los
+// únicos con el suyo.
+func TestDeckLabelDoesNotTakeAViewerID(t *testing.T) {
+	src := "---\ntitle: Deck\nmode: flex\n---\n\n# Uno\n\nVer \\ref{slidelang-current-slide} y \\ref{next-slide-btn}.\n\n" +
+		"# Dos\n\n<<math>>\nx = 1\nlabel: \"slidelang-current-slide\"\n<<end>>\n\n<<math>>\ny = 2\nlabel: \"next-slide-btn\"\n<<end>>\n\n" +
+		"<<math>>\nz = 3\nlabel: \"slidelang-slide-0\"\n<<end>>\n\n<<math>>\nw = 4\nlabel: \"eq:bien\"\n<<end>>\n"
+	html := deckHTML(t, src)
+	for _, id := range []string{"slidelang-current-slide", "slidelang-slide-0"} {
+		if n := strings.Count(html, ` id="`+id+`"`); n != 1 {
+			t.Errorf("id=%q appears %d times, want only the viewer's", id, n)
+		}
+	}
+	if strings.Contains(html, `id="next-slide-btn"`) {
+		t.Errorf("the equation took the id the viewer gives its Next button")
+	}
+	if !strings.Contains(html, `<div class="slidelang-math-block" id="eq-bien">`) {
+		t.Errorf("an ordinary label lost its id")
 	}
 }

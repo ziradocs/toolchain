@@ -203,9 +203,6 @@ func TestAnchorCollisionRule_NoCollisionNoWarning(t *testing.T) {
 			"SECTION \"Otra\"\n  level: 2\n  id: otra-id\n\n" +
 			anchorStrictMath("eq:euler") + anchorStrictMath("notas") + anchorStrictMath("eq:otra"), true},
 		{"slides", "---\ntitle: Deck\nmode: flex\n---\n\n# Uno\n\n### Intro\n\n" + anchorMath("eq:intro") + anchorMath("fig:a") + "Ver \\ref{eq:intro}.\n", false},
-		// Un deck no dibuja id="" (una etiqueta sin caracteres para un id
-		// no lleva id), así que ANCHOR004 es solo de documentos.
-		{"slides, etiqueta sin caracteres para un id", "---\ntitle: Deck\nmode: flex\n---\n\n# Uno\n\n" + anchorMath("fig:a") + anchorMath("日本") + anchorMath("---"), false},
 		// El generador de slides dibuja un bloque ::: desde su Content: el
 		// ### de adentro sale como texto, sin id, aunque el AST lo traiga
 		// como encabezado. Tampoco dentro de una columna tipada.
@@ -245,6 +242,10 @@ func TestAnchorCollisionRule_Slides(t *testing.T) {
 		// segunda llega a la primera.
 		{"dos etiquetas", front + anchorMath("fig:a") + "# Dos\n\n" + anchorMath("Fig: A!") + "Ver \\ref{Fig: A!}.\n", []string{"ANCHOR002 15:1"},
 			[]string{`Label "Fig: A!"`, `"fig-a"`, `label "fig:a" earlier in the deck`, `id="fig-a"`, `a \ref{Fig: A!} reaches the equation labeled "fig:a"`}},
+		// Una etiqueta sin caracteres para un id: el deck la dibuja sin id y
+		// su \ref lleva a "#".
+		{"etiqueta sin caracteres para un id", front + anchorMath("fig:a") + anchorMath("日本") + "Ver \\ref{日本}.\n", []string{"ANCHOR004 13:1"},
+			[]string{`Label "日本"`, "draws the equation without an id", `a \ref{日本} links to "#"`, "change the label:"}},
 		// Tres etiquetas y un encabezado con el mismo id: un aviso por cada
 		// etiqueta que no es la primera, y el de la primera por el
 		// encabezado de más abajo.
@@ -261,7 +262,7 @@ func TestAnchorCollisionRule_Slides(t *testing.T) {
 				}
 			}
 			for _, d := range diags {
-				for _, wrong := range []string{"start with", "draw no id", "heading's id:"} {
+				for _, wrong := range []string{"start with", "draw no id", "heading's id:", `id=""`} {
 					if strings.Contains(d.Message, wrong) {
 						t.Errorf("message %q says %q, which is not true of a deck", d.Message, wrong)
 					}
