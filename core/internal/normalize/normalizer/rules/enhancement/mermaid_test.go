@@ -266,3 +266,47 @@ Regular content here.`
 		}
 	}
 }
+
+// Una cerca ```mermaid vacía cierra en su ``` y no llega hasta la siguiente
+// línea con ``` del documento.
+func TestMermaidRule_EmptyFenceClosesOnItsOwnFence(t *testing.T) {
+	rule := NewMermaidRule()
+	tests := []struct{ in, want string }{
+		{"```mermaid\n```\n\ntexto\n\n## Dos\n\n```js\nx\n```\n", "<<mermaid>>\n\ntexto\n\n## Dos\n\n```js\nx\n```\n"},
+		{"```mermaid\n```\n\n```mermaid\n```\n", "<<mermaid>>\n\n<<mermaid>>\n"},
+		{"```mermaid\n\n```\ntexto\n```\n", "<<mermaid>>\ntexto\n```\n"},
+		{"```mermaid\ngraph TD\n```\n\n```mermaid\n```\n", "<<mermaid>>\n  graph TD\n\n<<mermaid>>\n"},
+		// Una cerca de cuatro backticks no es de la regla: la lee el parser.
+		// Antes el patrón la leía desde su segundo backtick y dejaba uno
+		// suelto de cada lado.
+		{"````mermaid\n````\n\ntexto\n", "````mermaid\n````\n\ntexto\n"},
+		{"````mermaid\ngraph TD\n````\n", "````mermaid\ngraph TD\n````\n"},
+		{"```mermaid\ngraph TD\n````\n", "```mermaid\ngraph TD\n````\n"},
+		// Cada bloque se reemplaza en su lugar: el texto de la cerca vacía de
+		// abajo también está dentro de la de cuatro de arriba.
+		{"````mermaid\n````\n\n```mermaid\n```\n", "````mermaid\n````\n\n<<mermaid>>\n"},
+	}
+	for _, tt := range tests {
+		got, err := rule.Apply(tt.in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != tt.want {
+			t.Errorf("Apply(%q)\n got %q\nwant %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+// Lo mismo cuando otro bloque del texto está en una fórmula
+// (replaceBlocks con bloques marcados): la cerca vacía no tiene cuerpo y no se lee fuera
+// del texto.
+func TestMermaidRule_EmptyFenceNextToAFormula(t *testing.T) {
+	in := "$$\n```mermaid\nx\n```\n$$\n\n```mermaid\n```\n\ntexto\n"
+	got, err := NewMermaidRule().Apply(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "$$\n```mermaid\nx\n```\n$$\n\n<<mermaid>>\n\ntexto\n"; got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}

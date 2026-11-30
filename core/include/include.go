@@ -415,8 +415,7 @@ type Expansion struct {
 // está dentro de un diagrama o de math del padre (el archivo es parte de ese
 // cuerpo); uno dentro de un bloque ::: de prosa sí, como contenido del bloque. La normalización de flex corre sobre todo el texto
 // expandido: donde lee distinto algo según lo que lo rodea, el resultado
-// todavía puede diferir (un ```mermaid vacío en un documento sin frontmatter
-// se lee mal también sin ningún @include). Los `@include`
+// todavía puede diferir. Los `@include`
 // del frontmatter del raíz se
 // expanden antes que nada, y el dialecto sale del frontmatter ya expandido.
 // Un `@include` que queda en código no se abre: su ruta no se resuelve ni se

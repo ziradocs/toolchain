@@ -2875,13 +2875,12 @@ func renderGridElement(elem *ast.GridElement, variables map[string]interface{}, 
 
 		// Si la columna tiene contenido de texto
 		if column.Content != "" {
-			content := ProcessTextWithVariablesAndMarkdownSecure(column.Content, variables)
-			html.WriteString(content)
+			html.WriteString(renderRawColumnContent(column.Content, variables))
 		}
 
 		// Si la columna tiene elementos anidados
 		for _, element := range column.Elements {
-			html.WriteString(RenderElementToHTML(element, variables, ctx))
+			html.WriteString(renderColumnElement(element, variables, ctx))
 		}
 
 		html.WriteString("</div>")
@@ -2889,6 +2888,110 @@ func renderGridElement(elem *ast.GridElement, variables map[string]interface{}, 
 
 	html.WriteString("</div>")
 	return html.String()
+}
+
+// columnSubtitlePattern es una línea "## x", "### x" o "#### x" de una
+// columna de grid, sin sangría: un subtítulo de columna. El grupo 1 es su
+// texto. Es la misma regla que el DOCX de doclang (columnSubtitlePattern en
+// doclang/internal/generator/docx.go, issue #562).
+var columnSubtitlePattern = regexp.MustCompile(`^#{2,4} (.+)`)
+
+// renderColumnSubtitle escribe text, el texto de un subtítulo de columna sin
+// sus "#", como un párrafo en negritas: <p class="grid-column-subtitle">
+// <strong>…</strong></p>. No es un encabezado: no lleva <hN> ni id, no entra
+// al TOC ni a la cuenta de ids únicos, y un vínculo #id no llega a él (ver
+// "Typed columns" en core/spec/language-specification.md). Las {{variables}}
+// se sustituyen como en un párrafo, y el Markdown inline se aplica línea por
+// línea sin HTML de bloque: un valor de dos líneas queda en dos líneas, con
+// un <br>, como en el DOCX, y un "- " no abre una lista dentro del <strong>.
+func renderColumnSubtitle(text string, variables map[string]interface{}) string {
+	source, marks := proseVariables(text, variables)
+	return `<p class="grid-column-subtitle"><strong>` + marks.html(ProcessInlineMarkdownSecureMultiline(source)) + `</strong></p>`
+}
+
+// renderRawColumnContent escribe el cuerpo de una columna cruda. Una línea
+// "### x" sin sangría (columnSubtitlePattern) es un subtítulo de columna
+// (renderColumnSubtitle), decidido sobre la fuente, antes de sustituir las
+// {{variables}}. El resto del cuerpo, en tramos entre subtítulos y sin las
+// líneas en blanco de sus orillas, sale como siempre
+// (ProcessTextWithVariablesAndMarkdownSecure). Sin ningún subtítulo el HTML
+// es el mismo de antes, byte por byte.
+//
+// Una línea con cinco "#", una sangrada y un <h3> escrito en la fuente
+// siguen siendo texto tal cual, como en el DOCX. Antes la línea salía con sus
+// "#" a la vista y pegada a lo que seguía: "### Notas", una línea en blanco y
+// "c1" daban "### Notasc1".
+func renderRawColumnContent(content string, variables map[string]interface{}) string {
+	if !strings.Contains(content, "#") {
+		return ProcessTextWithVariablesAndMarkdownSecure(content, variables)
+	}
+	lines := strings.Split(content, "\n")
+	hasSubtitle := false
+	for _, line := range lines {
+		if columnSubtitlePattern.MatchString(line) {
+			hasSubtitle = true
+			break
+		}
+	}
+	if !hasSubtitle {
+		return ProcessTextWithVariablesAndMarkdownSecure(content, variables)
+	}
+	var b strings.Builder
+	var chunk []string
+	flush := func() {
+		for len(chunk) > 0 && strings.TrimSpace(chunk[0]) == "" {
+			chunk = chunk[1:]
+		}
+		for len(chunk) > 0 && strings.TrimSpace(chunk[len(chunk)-1]) == "" {
+			chunk = chunk[:len(chunk)-1]
+		}
+		if len(chunk) > 0 {
+			b.WriteString(ProcessTextWithVariablesAndMarkdownSecure(strings.Join(chunk, "\n"), variables))
+		}
+		chunk = nil
+	}
+	for _, line := range lines {
+		if m := columnSubtitlePattern.FindStringSubmatch(line); m != nil {
+			flush()
+			b.WriteString(renderColumnSubtitle(m[1], variables))
+			continue
+		}
+		chunk = append(chunk, line)
+	}
+	flush()
+	return b.String()
+}
+
+// renderColumnElement es RenderElementToHTML para un elemento de una columna
+// tipada. Un TextElement sin Level ni HTML crudo cuya primera línea es
+// "### x" (columnSubtitlePattern) no es un encabezado: el parser lo deja como
+// texto (una línea de encabezado en una columna tipada nunca es un
+// encabezado tipado) y sale como subtítulo de columna (renderColumnSubtitle)
+// con todo lo que el parser le unió, igual que en el DOCX. El parser une
+// esas líneas con espacio; solo un texto que llega por un --filter puede
+// traer un salto de línea, y entonces la primera línea es el subtítulo y el
+// resto un párrafo. Un encabezado de verdad (Level > 0, como el de un bloque
+// ::: dentro de la columna) sigue siendo encabezado.
+func renderColumnElement(element ast.Element, variables map[string]interface{}, ctx *RenderContext) string {
+	text, ok := element.(*ast.TextElement)
+	if !ok || text.Level != 0 || text.IsRawHTML {
+		return RenderElementToHTML(element, variables, ctx)
+	}
+	first, rest, _ := strings.Cut(text.Content, "\n")
+	m := columnSubtitlePattern.FindStringSubmatch(first)
+	if m == nil {
+		return RenderElementToHTML(element, variables, ctx)
+	}
+	// variables ya trae la marca de código literal y las imágenes inline del
+	// subtítulo las resuelve el RenderElementToHTML del grid, que envuelve a
+	// este.
+	out := renderColumnSubtitle(m[1], variables)
+	if strings.TrimSpace(rest) != "" {
+		para := *text
+		para.Content = rest
+		out += RenderElementToHTML(&para, variables, ctx)
+	}
+	return out
 }
 
 // QuizPollResultLabel devuelve el porcentaje de la opción i ("40%") o "" si

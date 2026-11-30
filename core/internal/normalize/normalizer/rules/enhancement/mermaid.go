@@ -13,7 +13,40 @@ import (
 
 // mermaidCodeBlockPattern se compila una sola vez a nivel de paquete en vez
 // de en cada llamada a Apply (ver docs/SECURITY_AUDIT_2026-07.md, BA-9).
-var mermaidCodeBlockPattern = regexp.MustCompile(`(?s)` + "`" + `{3}mermaid\s*\n(.*?)\n` + "`" + `{3}`)
+// mermaidCodeBlockPattern es un bloque ```mermaid: la apertura, el cuerpo (grupo
+// 1) y la cerca que lo cierra al principio de una línea. El cuerpo es opcional
+// y perezoso (`??`): una cerca vacía, ```mermaid y ``` en la línea siguiente,
+// cierra ahí. Antes el cuerpo exigía su propio salto de línea antes del
+// cierre, así que una cerca vacía no cerraba en su ``` y el bloque llegaba
+// hasta la siguiente línea que empezara con ``` del documento, tragándose el
+// texto, los encabezados y las cercas de en medio (y fmt escribía otra cosa
+// en la segunda pasada).
+var mermaidCodeBlockPattern = regexp.MustCompile(`(?s)` + "`" + `{3}mermaid\s*\n(?:(.*?)\n)??` + "`" + `{3}`)
+
+// mermaidBlocks son los bloques ```mermaid de content que la regla convierte,
+// como FindAllStringSubmatchIndex (el grupo 1 en -1 si la cerca está vacía).
+// Deja fuera un match pegado a otro backtick: es una cerca de cuatro o más
+// (````mermaid, o un cierre ````), que el patrón leería desde su segundo
+// backtick o hasta la mitad de su cierre, dejando un backtick suelto de cada
+// lado; esas las lee el parser, que cierra en ``` o ````.
+func mermaidBlocks(content string) [][]int {
+	var out [][]int
+	for _, m := range mermaidCodeBlockPattern.FindAllStringSubmatchIndex(content, -1) {
+		if m[0] > 0 && content[m[0]-1] == '`' || m[1] < len(content) && content[m[1]] == '`' {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// mermaidBody es el cuerpo del bloque m de content: "" en una cerca vacía.
+func mermaidBody(content string, m []int) string {
+	if m[2] < 0 {
+		return ""
+	}
+	return content[m[2]:m[3]]
+}
 
 // MermaidRule convierte bloques de código Mermaid de formato markdown (```mermaid) al formato SlideLang (<<mermaid>>)
 //
@@ -31,43 +64,20 @@ func NewMermaidRule() *MermaidRule {
 func (r *MermaidRule) Apply(content string) (string, error) {
 	// Buscar todas las coincidencias de bloques mermaid de markdown
 	// (```mermaid\n[contenido]\n```)
-	matches := mermaidCodeBlockPattern.FindAllStringSubmatch(content, -1)
+	matches := mermaidBlocks(content)
 	if len(matches) == 0 {
 		return content, nil
 	}
-	if spans := r.blocksInFormulas(content); spans != nil {
-		return r.applyOutsideFormulas(content, spans), nil
-	}
-
-	result := content
-
-	// Procesar cada bloque mermaid encontrado (en orden inverso para mantener índices)
-	for i := len(matches) - 1; i >= 0; i-- {
-		match := matches[i]
-		if len(match) >= 2 {
-			fullMatch := match[0]      // Todo el bloque ```mermaid...```
-			mermaidContent := match[1] // Solo el contenido interno
-
-			// Limpiar y formatear el contenido mermaid
-			cleanContent := r.cleanMermaidContent(mermaidContent)
-
-			// Crear el bloque en formato SlideLang
-			slideLangBlock := "<<mermaid>>"
-			if strings.TrimSpace(cleanContent) != "" {
-				slideLangBlock += "\n" + cleanContent
-			}
-
-			// Reemplazar en el contenido
-			result = strings.Replace(result, fullMatch, slideLangBlock, 1)
-		}
-	}
-
-	return result, nil
+	// Cada bloque se reemplaza en su lugar, por posición. Antes se
+	// reemplazaba la primera aparición de su texto, que podía ser otra: el
+	// "```mermaid\n```" de una cerca vacía también está dentro de una
+	// ````mermaid vacía de más arriba.
+	return r.replaceBlocks(content, matches, r.blocksInFormulas(content, matches)), nil
 }
 
 // blocksInFormulas da, para cada bloque ```mermaid de content, si alguna de
 // sus líneas es de una fórmula, o nil si ninguno lo es.
-func (r *MermaidRule) blocksInFormulas(content string) []bool {
+func (r *MermaidRule) blocksInFormulas(content string, blocks [][]int) []bool {
 	lines := strings.Split(content, "\n")
 	math := r.FormulaMarks(lines)
 	if !base.AnyMarked(math) {
@@ -83,7 +93,7 @@ func (r *MermaidRule) blocksInFormulas(content string) []bool {
 	}
 	var out []bool
 	inFormula := false
-	for _, m := range mermaidCodeBlockPattern.FindAllStringIndex(content, -1) {
+	for _, m := range blocks {
 		marked := base.FirstMarked(math, lineAt(m[0]), lineAt(m[1]-1)+1) >= 0
 		inFormula = inFormula || marked
 		out = append(out, marked)
@@ -94,17 +104,18 @@ func (r *MermaidRule) blocksInFormulas(content string) []bool {
 	return out
 }
 
-// applyOutsideFormulas es Apply cuando algún bloque es de una fórmula: los
-// demás se convierten igual, en su lugar.
-func (r *MermaidRule) applyOutsideFormulas(content string, inFormula []bool) string {
+// replaceBlocks convierte cada bloque de blocks en su lugar, salvo los que
+// inFormula marca (un bloque de una fórmula se queda como se escribió; nil
+// si ninguno lo es).
+func (r *MermaidRule) replaceBlocks(content string, blocks [][]int, inFormula []bool) string {
 	var b strings.Builder
 	last := 0
-	for k, m := range mermaidCodeBlockPattern.FindAllStringSubmatchIndex(content, -1) {
-		if inFormula[k] {
+	for k, m := range blocks {
+		if inFormula != nil && inFormula[k] {
 			continue
 		}
 		slideLangBlock := "<<mermaid>>"
-		if cleanContent := r.cleanMermaidContent(content[m[2]:m[3]]); strings.TrimSpace(cleanContent) != "" {
+		if cleanContent := r.cleanMermaidContent(mermaidBody(content, m)); strings.TrimSpace(cleanContent) != "" {
 			slideLangBlock += "\n" + cleanContent
 		}
 		b.WriteString(content[last:m[0]])

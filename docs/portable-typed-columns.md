@@ -155,8 +155,10 @@ design says so instead of hiding it:
 - **Headings.** `###` and `SECTION` are not typed inside a column. A flex
   `### Title` becomes a `TextElement` (the registry has no heading parser) and a
   strict `SECTION` is an error. Writing the heading as `TEXT` with a `###`
-  line gives the same AST in both. Typed headings in columns can follow later
-  without changing this design.
+  line gives the same AST in both. The HTML, PDF and DOCX of a document draw
+  an unindented `##` to `####` line of a column as a column subtitle (bold, no
+  id, not in the TOC; see "Typed columns" in the spec). Typed headings in
+  columns can follow later without changing this design.
 - **Normalization.** `flex-full` and `auto` run the content normalizer, which
   can rewrite an annotated source; identity binding is rejected in that case,
   as it is today everywhere else. Equivalence is asserted with the normalizer

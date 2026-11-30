@@ -1510,7 +1510,24 @@ func formatMermaid(e *ast.MermaidElement) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return open + "\n" + indent(e.Content, 2), nil
+	return diagramBody(open, e.Content), nil
+}
+
+// diagramBody escribe un <<mermaid>> con su cuerpo sangrado dos espacios y
+// sin <<end>>: el cuerpo termina donde la sangría vuelve a la de la etiqueta.
+// Un cuerpo vacío sí lleva su <<end>>: sin él, el parser toma como sangría
+// del cuerpo la de la línea que sigue, que es la del elemento hermano, y la
+// segunda lectura se traga ese elemento como cuerpo del diagrama (un TEXT
+// después de un ```mermaid vacío pasaba a ser el diagrama en el segundo
+// fmt). Un cuerpo de puros espacios es vacío para el parser. Un <<plantuml>>
+// no pasa por acá: su cuerpo nunca queda vacío (el parser le pone
+// @startuml/@enduml) y el parser no lee un <<end>> que no venga después de
+// @enduml.
+func diagramBody(open, content string) string {
+	if strings.TrimSpace(content) == "" {
+		return open + "\n<<end>>"
+	}
+	return open + "\n" + indent(content, 2)
 }
 
 // diagramTagOpen emite la apertura de un diagrama con su pie opcional
@@ -1539,7 +1556,8 @@ func diagramTagOpen(tag, title string) (string, error) {
 // opcionales, el mismo patrón que TABLE/IMAGE: quote() + checkQuotable() —
 // consistencia de round-trip, no una forma alterna sin comillas.
 //
-// A DIFERENCIA de formatMermaid (que no emite <<end>> — su contenido nunca
+// A DIFERENCIA de formatMermaid (que no emite <<end>> salvo con el cuerpo
+// vacío, ver diagramBody — su contenido nunca
 // coincide en indentación con la etiqueta label: opcional), acá SIEMPRE se
 // emite <<end>> explícito: el contenido LaTeX + una línea label: quedan a
 // la MISMA indentación de 2 espacios que el elemento hermano siguiente, así
