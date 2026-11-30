@@ -257,7 +257,8 @@ list is not ZiraDocs-only:
   same anchor, two equal `id:` values) or a label has no character for an
   anchor. On a `.slidelang` `ANCHOR001`, `ANCHOR002` and `ANCHOR004` run, on
   the label, plus `ANCHOR005` for a label whose anchor is an id of the slide
-  viewer (`next-slide-btn`, `slidelang-slide-2`), which the deck then drops: a
+  viewer or of a diagram it draws (`next-slide-btn`, `slidelang-slide-2`,
+  Mermaid's `arrowhead`), which the deck then drops: a
   deck draws a numbered labeled object with its label's id, so a label whose
   anchor is a heading's, or another label's, repeats that id, and a link
   reaches whichever comes first. A heading inside a `:::` block does not

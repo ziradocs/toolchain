@@ -51,7 +51,9 @@ Intro paragraph.
   In PPTX bold, italic and code carry over, and a link is its text: a
   PowerPoint hyperlink when it points outside (`https:`, `mailto:`), plain
   text when it is internal (`#id`, a `\ref`) or relative, in the title as in
-  a body paragraph. Strikethrough and inline images stay as literal Markdown.
+  a body paragraph and a `###`. Strikethrough and inline images stay as
+  literal Markdown, except an image whose destination the HTML blocks
+  (`javascript:`, `data:`), which is its alt text, as in the HTML.
   Keep titles that also ship as PPTX to bold, italic, code and links.
 - Without a `layout:` block, a slide is typed `title` (the deck's first
   `# ` heading only) or `content` (everything else).
