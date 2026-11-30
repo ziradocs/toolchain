@@ -6,11 +6,11 @@
 package generator
 
 import (
-	"fmt"
 	"strings"
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/renderer"
+	"go.ziradocs.com/slidelang/v2/internal/generator/data"
 )
 
 // {{variables}} en el texto del PPTX.
@@ -75,58 +75,11 @@ type pptxVariables struct {
 	prose, line func(string) string
 }
 
-// pptxFlatVariables es variables con cada valor cuyo texto (`%v`, como lo
-// escribe renderer.ProcessVariables) tiene un salto de línea escrito en una
-// línea (pptxFlatAny: cada texto, también los de una lista o un mapa, con
-// pptxFlatten). Devuelve variables si ningún valor tiene un salto.
+// pptxFlatVariables es variables con cada valor que tiene un salto de línea
+// escrito en una línea (data.OneLineVariables), la regla que también usan el
+// título, el heading, el subtítulo y el kicker de una lámina en el HTML.
 func pptxFlatVariables(variables map[string]interface{}) map[string]interface{} {
-	var flat map[string]interface{}
-	for k, val := range variables {
-		s := fmt.Sprintf("%v", val)
-		if !strings.ContainsAny(s, "\r\n") {
-			continue
-		}
-		if flat == nil {
-			flat = make(map[string]interface{}, len(variables))
-			for k2, v2 := range variables {
-				flat[k2] = v2
-			}
-		}
-		// Los textos de adentro primero, para que el salto final de uno no
-		// deje un espacio antes del "]"; después lo que quede en el texto
-		// entero, como el salto de una clave de mapa (revisión de #594).
-		flat[k] = pptxFlatten(fmt.Sprintf("%v", pptxFlatAny(val)))
-	}
-	if flat == nil {
-		return variables
-	}
-	return flat
-}
-
-// pptxFlatten escribe en una línea el texto s de un valor, con la regla de
-// los encabezados de core (oneLineValue en core/renderer): sus saltos de línea
-// del principio y del final se van, y cada salto o cada secuencia de saltos de
-// adentro (con las líneas vacías y los espacios que los rodean) es un solo
-// espacio.
-func pptxFlatten(s string) string {
-	if !strings.ContainsAny(s, "\r\n") {
-		return s
-	}
-	var parts []string
-	for _, line := range strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s), "\n") {
-		if strings.TrimSpace(line) != "" {
-			parts = append(parts, line)
-		}
-	}
-	for i := range parts {
-		if i > 0 {
-			parts[i] = strings.TrimLeft(parts[i], " \t")
-		}
-		if i < len(parts)-1 {
-			parts[i] = strings.TrimRight(parts[i], " \t")
-		}
-	}
-	return strings.Join(parts, " ")
+	return data.OneLineVariables(variables)
 }
 
 // pptxSubstituter es renderer.ProcessVariables con variables fijas, la misma
@@ -301,33 +254,4 @@ func pptxChecklistItemsWithVariables(items []ast.ChecklistItem, f func(string) s
 		out[i] = item
 	}
 	return out
-}
-
-// pptxFlatAny es v con cada texto, también los de una lista o un mapa (claves
-// incluidas) a cualquier profundidad, escrito en una línea (pptxFlatten): así "%v" de una
-// lista ["uno\ndos\n"] es "[uno dos]" y no "[uno dos ]".
-func pptxFlatAny(v interface{}) interface{} {
-	switch x := v.(type) {
-	case string:
-		return pptxFlatten(x)
-	case []interface{}:
-		out := make([]interface{}, len(x))
-		for i, e := range x {
-			out[i] = pptxFlatAny(e)
-		}
-		return out
-	case map[string]interface{}:
-		out := make(map[string]interface{}, len(x))
-		for k, e := range x {
-			out[pptxFlatten(k)] = pptxFlatAny(e)
-		}
-		return out
-	case map[interface{}]interface{}:
-		out := make(map[interface{}]interface{}, len(x))
-		for k, e := range x {
-			out[pptxFlatAny(k)] = pptxFlatAny(e)
-		}
-		return out
-	}
-	return v
 }

@@ -346,6 +346,9 @@ func PrepareTemplateDataWithOptions(astNode *ast.AST, themeName string, opts Tem
 	plantumlOfflineCache := make(map[string]htmltemplate.HTML)
 
 	sectionIndexes := layouts.SectionIndexBySlide(astNode)
+	// El encabezado de una lámina es de una línea: un valor con saltos va en
+	// una línea, como en el PPTX y en los encabezados de los documentos.
+	lineVariables := OneLineVariables(variables)
 	for i, slide := range astNode.ContentBlocks {
 		// Detectar elementos interactivos
 		hasInteractive, interactiveElements := detectInteractiveElements(slide.Elements, offline, opts.UtilitiesEnabled)
@@ -353,10 +356,10 @@ func PrepareTemplateDataWithOptions(astNode *ast.AST, themeName string, opts Tem
 		// Extraer presenter notes de los elementos
 		notes := extractPresenterNotes(slide.Elements, variables)
 
-		title, titleHTML := slideHeaderLine(slide.Title, variables)
-		heading, headingHTML := slideHeaderLine(slide.Heading, variables)
-		subtitle, subtitleHTML := slideHeaderLine(slide.Subtitle, variables)
-		kicker, kickerHTML := slideHeaderLine(slide.Kicker, variables)
+		title, titleHTML := slideHeaderLine(slide.Title, lineVariables)
+		heading, headingHTML := slideHeaderLine(slide.Heading, lineVariables)
+		subtitle, subtitleHTML := slideHeaderLine(slide.Subtitle, lineVariables)
+		kicker, kickerHTML := slideHeaderLine(slide.Kicker, lineVariables)
 		slideData := SlideData{
 			Type:      slide.BlockType,
 			Title:     title,

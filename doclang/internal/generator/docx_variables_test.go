@@ -483,3 +483,24 @@ func TestDOCXVariablesListValueInHeadingIsOneLine(t *testing.T) {
 		}
 	}
 }
+
+// Los espacios del final de la última línea de un valor (y del principio de
+// la primera) se van en un encabezado del DOCX, y dos claves de un mapa que
+// quedan iguales en una línea dan siempre la misma, como en core y en
+// slidelang.
+func TestDOCXFlatten_TrimsEdgesAndCollidingKeysAreDeterministic(t *testing.T) {
+	if got := docxFlatten("uno  \ndos \n"); got != "uno dos" {
+		t.Errorf("docxFlatten = %q, want %q", got, "uno dos")
+	}
+	v := map[string]interface{}{"a\n": "uno", "a": "dos", "\na": "tres"}
+	for i := 0; i < 50; i++ {
+		if got := fmt.Sprintf("%v", flatVariables(map[string]interface{}{"m": v})["m"]); got != "map[a:uno]" {
+			t.Fatalf("got %q, want map[a:uno]", got)
+		}
+	}
+	src := "---\ntitle: T\nvariables:\n  t: |\n    uno  \n    dos \n  z: x\n---\n\n# Uno\n\n## H {{t}} más\n"
+	xml, _ := generateDocxFromSource(t, src, GeneratorOptions{})
+	if paras := docxStyledTexts(xml); !hasParagraph(paras, "Heading2: H uno dos más") {
+		t.Errorf("paragraphs = %q", paras)
+	}
+}
