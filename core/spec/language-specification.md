@@ -1065,9 +1065,18 @@ dropped, so the reformatted source gives that heading a suffix, and an `id:` the
 derives only past a label is dropped as derivable, so the heading keeps its anchor but it now
 depends on the label. `doclang fmt` always formats the source and is not affected.
 
-In DOCX a labeled object has no bookmark, so a link to a label's anchor, a `\ref` or one
-written by hand, stays link-styled text with a warning: before, when a heading shared that
-anchor, it was a hyperlink to the heading. In Markdown, where a labeled object has no anchor
+In DOCX a link to a label's anchor, a `\ref` or one written by hand, is a hyperlink to a
+bookmark on the paragraph where that object starts: the paragraph of the equation or the image
+(or of its unavailable-content marker) and, in a table, the first paragraph of its first cell
+(a table with no columns is written as its caption alone, and the bookmark goes there). It is
+written only when a link points at the object. It is named `_Lbl<n>`, a hidden bookmark that
+cannot be a heading's `_Toc<n>`, and its `w:id` comes after those of the headings. When a heading
+and a label share an anchor, the link goes to whichever comes first in the document, as in the
+HTML. A link whose anchor is no heading's is also matched against a heading's derived anchor
+(`#Sección-Dos` reaches `seccion-dos`), but never against a label's anchor, which must be
+written exactly, as in the HTML. Before, a labeled object had no bookmark: such a link stayed
+link-styled text with a warning, and when a heading shared that anchor it was a hyperlink to
+the heading. In Markdown, where a labeled object has no anchor
 either, a level 2-6 heading writes its new `{#id}`, and so does a section with `--toc`; a
 section without `--toc` writes no `{#id}`, so a Markdown reader still gives that section the
 label's anchor and takes a `\ref` there, as before.

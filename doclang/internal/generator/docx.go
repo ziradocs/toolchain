@@ -82,11 +82,12 @@ type DOCXGenerator struct {
 	renderLine int
 	// unavailable junta lo que quedó como marcador (docx_unavailable.go).
 	unavailable unavailableCollector
-	// anchorLinks son los runs de links internos (#ancla) y headingAnchors
-	// las anclas de los encabezados escritos, para resolveAnchorLinks (ver
+	// anchorLinks son los runs de links internos (#ancla) y anchorTargets
+	// las anclas de los encabezados y de los objetos etiquetados escritos,
+	// en orden de documento, para resolveAnchorLinks (ver
 	// docx_hyperlinks.go).
-	anchorLinks    []docxAnchorLink
-	headingAnchors []docxHeadingAnchor
+	anchorLinks   []docxAnchorLink
+	anchorTargets []docxAnchorTarget
 }
 
 // runCtx es el contexto de la generación en curso, o Background fuera de
@@ -201,7 +202,7 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	g.ctx = opts.runContext()
 	g.opts = opts
 	g.unavailable = unavailableCollector{}
-	g.anchorLinks, g.headingAnchors = nil, nil
+	g.anchorLinks, g.anchorTargets = nil, nil
 	g.headingInner = nil
 	g.logger.Info("DOCX", "Building DOCX document...")
 	// Listas nativas (docx_lists.go): un numbering.xml por documento.
@@ -1404,9 +1405,9 @@ func (g *DOCXGenerator) renderElement(doc domain.Document, elem ast.Element) err
 	case *ast.CodeElement:
 		return g.renderCode(doc, e)
 	case *ast.TableElement:
-		return g.renderTable(doc, e)
+		return g.withLabelAnchor(doc, e.Label, e.Number, func() error { return g.renderTable(doc, e) })
 	case *ast.ImageElement:
-		return g.renderImage(doc, e)
+		return g.withLabelAnchor(doc, e.Label, e.Number, func() error { return g.renderImage(doc, e) })
 	case *ast.MediaElement:
 		return g.renderMedia(doc, e)
 	case *ast.MermaidElement:
@@ -1434,7 +1435,7 @@ func (g *DOCXGenerator) renderElement(doc domain.Document, elem ast.Element) err
 	case *ast.GridElement:
 		return g.renderGrid(doc, e)
 	case *ast.MathElement:
-		return g.renderMath(doc, e)
+		return g.withLabelAnchor(doc, e.Label, e.Number, func() error { return g.renderMath(doc, e) })
 	case *ast.DirectiveNode:
 		// Same rationale as markdown.go's case: a directive (@notes,
 		// @timer, …) is slidelang presenter-notes metadata with no

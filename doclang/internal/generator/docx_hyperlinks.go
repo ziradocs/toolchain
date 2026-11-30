@@ -12,25 +12,30 @@ import (
 	docx "github.com/mmonterroca/docxgo/v2"
 	"github.com/mmonterroca/docxgo/v2/domain"
 	"go.ziradocs.com/core/v2/renderer"
+	"go.ziradocs.com/core/v2/xref"
 )
 
 // Los links del .docx son hipervínculos de Word: un destino absoluto
 // (https:, mailto:…) es un w:hyperlink externo, con su relación en el .rels,
 // y uno interno (#ancla) es un w:hyperlink con w:anchor hacia el marcador del
-// encabezado cuyo id en el HTML es esa ancla. Antes solo se pintaban con el
-// color y el subrayado de un link, sin destino: un comentario decía que
-// docxgo no lo soportaba, pero desde v2.x NewHyperlinkField + Run.AddField
-// escriben los dos.
+// encabezado, la figura, la tabla o la ecuación cuyo id en el HTML es esa
+// ancla. Antes solo se pintaban con el color y el subrayado de un link, sin
+// destino: un comentario decía que docxgo no lo soportaba, pero desde v2.x
+// NewHyperlinkField + Run.AddField escriben los dos.
 //
-// Lo que docxgo no expone es nombrar un marcador. Al escribir el documento
-// (generateHeadingBookmarks) le pone a cada párrafo con estilo Heading* del
-// cuerpo, en orden, un marcador _Toc<n> desde 0 (en un documento nuevo), y
-// pisa cualquier otro. Así que un link interno no puede apuntar a un
-// marcador propio: apunta al _Toc<n> que le va a tocar a su encabezado, que
-// resolveAnchorLinks calcula con la misma regla justo antes de guardar.
-// TestDOCXInternalLinksTargetTheirHeading abre el .docx y comprueba que cada
-// w:anchor sea el w:bookmarkStart del encabezado correcto: si una versión de
-// docxgo cambia la regla, esa prueba falla en vez de dejar links rotos.
+// Al escribir el documento, docxgo (generateHeadingBookmarks) le pone a cada
+// párrafo con estilo Heading* del cuerpo, en orden, un marcador _Toc<n> con
+// w:id n desde 0 (en un documento nuevo), y pisa cualquier otro que tenga.
+// Así que un link a un encabezado no puede apuntar a un marcador propio:
+// apunta al _Toc<n> que le va a tocar a su encabezado, que resolveAnchorLinks
+// calcula con la misma regla justo antes de guardar. Un objeto etiquetado no
+// es un encabezado, y su párrafo sí conserva el marcador que se le pone con
+// SetBookmark: se llama _Lbl<k>, con w:id desde el número de encabezados, así
+// que no choca ni con un _Toc<n> ni con su w:id.
+// TestDOCXInternalLinksTargetTheirHeading y
+// TestDOCXRefsTargetTheirLabeledObject abren el .docx y comprueban que cada
+// w:anchor sea el w:bookmarkStart del párrafo correcto: si una versión de
+// docxgo cambia la regla, esas pruebas fallan en vez de dejar links rotos.
 
 // docxAnchorLink es un run de la etiqueta de un link interno que espera su
 // marcador.
@@ -39,11 +44,12 @@ type docxAnchorLink struct {
 	anchor string
 }
 
-// docxHeadingAnchor es el ancla (el id del encabezado en el HTML) de un
-// párrafo de encabezado del cuerpo.
-type docxHeadingAnchor struct {
-	para   domain.Paragraph
-	anchor string
+// docxAnchorTarget es el ancla (el id en el HTML) de un párrafo del cuerpo:
+// un encabezado, o el párrafo en el que empieza un objeto etiquetado.
+type docxAnchorTarget struct {
+	para    domain.Paragraph
+	anchor  string
+	labeled bool
 }
 
 // docxURLScheme reconoce un destino con esquema (RFC 3986). Un destino
@@ -76,57 +82,122 @@ func (g *DOCXGenerator) linkRun(r domain.Run, dest string) {
 // en p.
 func (g *DOCXGenerator) recordHeadingAnchor(p domain.Paragraph, anchor string) {
 	if anchor != "" {
-		g.headingAnchors = append(g.headingAnchors, docxHeadingAnchor{para: p, anchor: anchor})
+		g.anchorTargets = append(g.anchorTargets, docxAnchorTarget{para: p, anchor: anchor})
 	}
 }
 
+// withLabelAnchor escribe un objeto etiquetado con render y anota su ancla,
+// la misma que le da el HTML (xref.AnchorID, solo si xref lo numeró), en el
+// párrafo donde empieza: el de la imagen o la ecuación (o el de su marcador
+// de no disponible), y en una tabla el primer párrafo de su primera celda.
+// Una tabla sin columnas sale solo con su leyenda, y el ancla va en ella.
+func (g *DOCXGenerator) withLabelAnchor(doc domain.Document, label string, number int, render func() error) error {
+	anchor := ""
+	if label != "" && number > 0 {
+		anchor = xref.AnchorID(label)
+	}
+	if anchor == "" {
+		return render()
+	}
+	paragraphs, tables := len(doc.Paragraphs()), len(doc.Tables())
+	if err := render(); err != nil {
+		return err
+	}
+	var para domain.Paragraph
+	if t := doc.Tables(); len(t) > tables {
+		if rows := t[tables].Rows(); len(rows) > 0 {
+			if cells := rows[0].Cells(); len(cells) > 0 {
+				if ps := cells[0].Paragraphs(); len(ps) > 0 {
+					para = ps[0]
+				}
+			}
+		}
+	} else if ps := doc.Paragraphs(); len(ps) > paragraphs {
+		para = ps[paragraphs]
+	}
+	if para != nil {
+		g.anchorTargets = append(g.anchorTargets, docxAnchorTarget{para: para, anchor: anchor, labeled: true})
+	}
+	return nil
+}
+
 // resolveAnchorLinks le da a cada link interno pendiente el marcador del
-// primer encabezado con esa ancla (como un navegador con dos id iguales).
-// Primero se busca el ancla tal cual; si no hay, la que resulta de derivarla
-// como el id de un encabezado (renderer.DeriveAnchor, sobre el ancla ya
-// decodificada): así [x](#sección-dos), [x](#Seccion-Dos) o
+// primer encabezado u objeto etiquetado con esa ancla, en orden de documento
+// (como un navegador con dos id iguales). Primero se busca el ancla tal cual;
+// si no hay, la que resulta de derivarla como el id de un encabezado
+// (renderer.DeriveAnchor, sobre el ancla ya decodificada), solo entre los
+// encabezados: así [x](#sección-dos), [x](#Seccion-Dos) o
 // [x](#secci%C3%B3n-dos), como los escribe un Markdown pensado para GitHub,
-// llegan al encabezado "Sección dos" (id seccion-dos). Un ancla sin
-// encabezado (una figura, una tabla, un id que no existe) se queda como
-// texto con estilo de link, con un aviso: un w:anchor sin marcador no lleva a
-// ningún lado.
+// llegan al encabezado "Sección dos" (id seccion-dos). El id de un objeto
+// etiquetado no sale de esa regla, sino de xref.AnchorID, así que ahí solo
+// vale el ancla exacta, como en el HTML. Un ancla sin destino (un id que no
+// existe) se queda como texto con estilo de link, con un aviso: un w:anchor
+// sin marcador no lleva a ningún lado. Un objeto etiquetado recibe su
+// marcador solo si un link llega a él.
 func (g *DOCXGenerator) resolveAnchorLinks(doc domain.Document) {
 	if len(g.anchorLinks) == 0 {
 		return
 	}
-	anchorOf := make(map[domain.Paragraph]string, len(g.headingAnchors))
-	for _, h := range g.headingAnchors {
-		anchorOf[h.para] = h.anchor
-	}
-	bookmarks := map[string]string{}
-	n := 0
+	tocName := map[domain.Paragraph]string{}
+	headings := 0
 	for _, p := range doc.Paragraphs() {
 		styled, ok := p.(interface{ StyleName() string })
 		if !ok || !strings.HasPrefix(styled.StyleName(), "Heading") {
 			continue
 		}
-		name := fmt.Sprintf("_Toc%d", n)
-		n++
-		if a, ok := anchorOf[p]; ok {
-			if _, taken := bookmarks[a]; !taken {
-				bookmarks[a] = name
-			}
+		tocName[p] = fmt.Sprintf("_Toc%d", headings)
+		headings++
+	}
+	first := map[string]docxAnchorTarget{}
+	firstHeading := map[string]docxAnchorTarget{}
+	for _, t := range g.anchorTargets {
+		if _, ok := tocName[t.para]; !ok && !t.labeled {
+			continue
 		}
+		if _, taken := first[t.anchor]; !taken {
+			first[t.anchor] = t
+		}
+		if _, taken := firstHeading[t.anchor]; !taken && !t.labeled {
+			firstHeading[t.anchor] = t
+		}
+	}
+	labelName := map[domain.Paragraph]string{}
+	bookmarkOf := func(t docxAnchorTarget) (string, bool) {
+		if !t.labeled {
+			name, ok := tocName[t.para]
+			return name, ok
+		}
+		if name, ok := labelName[t.para]; ok {
+			return name, true
+		}
+		bookmarkable, ok := t.para.(interface{ SetBookmark(id, name string) })
+		if !ok {
+			return "", false
+		}
+		k := len(labelName)
+		name := fmt.Sprintf("_Lbl%d", k)
+		bookmarkable.SetBookmark(fmt.Sprintf("%d", headings+k), name)
+		labelName[t.para] = name
+		return name, true
 	}
 	unresolved := map[string]bool{}
 	for _, l := range g.anchorLinks {
-		name, ok := bookmarks[l.anchor]
+		t, ok := first[l.anchor]
 		if !ok {
 			decoded := l.anchor
 			if u, err := url.PathUnescape(decoded); err == nil {
 				decoded = u
 			}
-			name, ok = bookmarks[renderer.DeriveAnchor(decoded)]
+			t, ok = firstHeading[renderer.DeriveAnchor(decoded)]
+		}
+		name := ""
+		if ok {
+			name, ok = bookmarkOf(t)
 		}
 		if !ok {
 			if !unresolved[l.anchor] {
 				unresolved[l.anchor] = true
-				g.logger.Warn("DOCX: link to #%s left as text: no heading has that anchor", l.anchor)
+				g.logger.Warn("DOCX: link to #%s left as text: no heading, figure, table or equation has that anchor", l.anchor)
 			}
 			continue
 		}
