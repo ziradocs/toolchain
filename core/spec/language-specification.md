@@ -1429,18 +1429,26 @@ not) and their table-of-contents entries, a value with line breaks (LF, CRLF or
 CR) is written on one line, in the HTML, the PDF, the DOCX, the PPTX, the AST's
 `contentHTML`, `textHTML` and `langRuns`, with or without `--filter`: the line
 breaks at its start and end are dropped (the one a YAML block scalar `|` or `>`
-leaves at its end included), and each line break or run of them inside it,
-with the blank lines between them and the spaces around them, is one space.
+leaves at its end included), with the spaces and tabs at the start of its
+first line and at the end of its last one, and each line break or run of them
+inside it, with the blank lines between them and the spaces around them, is
+one space. A value with no line break is written as it is.
 With `v: |` holding `uno` and `dos`, `## H {{v}}` is `H uno dos` and
 `## H {{v}} más` is `H uno dos más`, also with a blank line between `uno` and
 `dos`. A list or a map is written as always (`[a b]`, `map[k:v]`) with each text
-in it on one line: with `l: ["uno\ndos"]`, `## H {{l}}` is `H [uno dos]`. The
-document title taken from the first `#`, the DOCX section titles and the PPTX
-one-line fields use the same rule. In v2.63.0 a level 2-6 heading wrote a line
+in it on one line, keys included: with `l: ["uno\ndos"]`, `## H {{l}}` is
+`H [uno dos]`. Two keys of a map that become the same on one line (`"a\n"` and
+`"a"`) keep the value of the last one in the order of the original keys, so
+the result is the same in every build and every output. The document title
+taken from the first `#`, the DOCX section titles, the PPTX one-line fields and
+a slide's `title:`, `heading:`, `subtitle:` and `kicker:` (in the HTML, the
+PPTX and the AST's `titleHTML`, `headingHTML`, `subtitleHTML` and
+`kickerHTML`) use the same rule. In v2.63.0 a level 2-6 heading wrote a line
 break (`<br>`, and a Word line break in the DOCX), a raw line break with
-`--filter`, and a section title a raw line break in the HTML; from #589 until
-this change each line break was a space, so a final one left a trailing space
-and a blank line two spaces. The anchors do not change: a section title's anchor
+`--filter`, and a section title a raw line break in the HTML; from #589 each
+line break was a space, so a final one left a trailing space and a blank line
+two spaces; until this change the spaces at the end of the last line stayed and
+a slide's `title:` kept the line breaks in the HTML. The anchors do not change: a section title's anchor
 still drops the break (`# Cap {{v}}` gives `cap-unodos`), and a level 2-6
 heading's anchor does not substitute variables. The Markdown output writes
 `{{v}}` as written, as before.

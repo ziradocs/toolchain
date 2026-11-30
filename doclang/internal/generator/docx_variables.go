@@ -85,10 +85,12 @@ func flatVariables(variables map[string]interface{}) map[string]interface{} {
 	return flat
 }
 
-// docxFlatten escribe en una línea el texto s de un valor: sus saltos de línea del
-// principio y del final se van, y cada salto o cada secuencia de saltos de
-// adentro (LF, CRLF o CR, con las líneas vacías o de puros espacios que haya
-// entre ellos y los espacios que los rodean) es un solo espacio. Con un
+// docxFlatten escribe en una línea el texto s de un valor que tiene saltos de
+// línea: sus saltos del principio y del final se van, con los espacios y tabs
+// del principio de la primera línea y del final de la última, y cada salto o
+// cada secuencia de saltos de adentro (LF, CRLF o CR, con las líneas vacías o
+// de puros espacios que haya entre ellos y los espacios que los rodean) es un
+// solo espacio. Con un
 // bloque `|` de YAML de dos líneas, "uno\ndos\n" es "uno dos"; con una línea
 // vacía en medio, también. Un texto sin saltos queda igual.
 // Es la regla de los encabezados de core (oneLineValue en core/renderer).
@@ -99,15 +101,7 @@ func docxFlatten(s string) string {
 	var parts []string
 	for _, line := range strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s), "\n") {
 		if strings.TrimSpace(line) != "" {
-			parts = append(parts, line)
-		}
-	}
-	for i := range parts {
-		if i > 0 {
-			parts[i] = strings.TrimLeft(parts[i], " \t")
-		}
-		if i < len(parts)-1 {
-			parts[i] = strings.TrimRight(parts[i], " \t")
+			parts = append(parts, strings.Trim(line, " \t"))
 		}
 	}
 	return strings.Join(parts, " ")
@@ -709,15 +703,32 @@ func docxFlatAny(v interface{}) interface{} {
 		}
 		return out
 	case map[string]interface{}:
+		// En el orden de las claves originales: dos que quedan iguales en una
+		// línea ("a\n" y "a") dan siempre la misma, la última en ese orden.
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
 		out := make(map[string]interface{}, len(x))
-		for k, e := range x {
-			out[docxFlatten(k)] = docxFlatAny(e)
+		for _, k := range keys {
+			out[docxFlatten(k)] = docxFlatAny(x[k])
 		}
 		return out
 	case map[interface{}]interface{}:
-		out := make(map[interface{}]interface{}, len(x))
+		// Pares clave y valor, no solo claves: una clave NaN (".nan" en YAML)
+		// no es igual a sí misma y x[k] no la encontraría.
+		type entry struct{ k, v interface{} }
+		entries := make([]entry, 0, len(x))
 		for k, e := range x {
-			out[docxFlatAny(k)] = docxFlatAny(e)
+			entries = append(entries, entry{k, e})
+		}
+		sort.SliceStable(entries, func(i, j int) bool {
+			return fmt.Sprintf("%T %v", entries[i].k, entries[i].k) < fmt.Sprintf("%T %v", entries[j].k, entries[j].k)
+		})
+		out := make(map[interface{}]interface{}, len(x))
+		for _, e := range entries {
+			out[docxFlatAny(e.k)] = docxFlatAny(e.v)
 		}
 		return out
 	}

@@ -127,10 +127,16 @@ func BlockTitleHTML(text string, variables map[string]interface{}) string {
 }
 
 func populateContentBlockHTML(block *ast.ContentBlock, variables map[string]interface{}, blockLine func(string, map[string]interface{}) string) {
-	block.TitleHTML = blockLine(block.Title, variables)
-	block.HeadingHTML = blockLine(block.Heading, variables)
-	block.SubtitleHTML = blockLine(block.Subtitle, variables)
-	block.KickerHTML = blockLine(block.Kicker, variables)
+	// El título, el heading, el subtítulo y el kicker son de una línea: un
+	// valor con saltos va en una línea (headingVariables), como en el HTML y
+	// el PPTX de slidelang y en el <h1> de un documento. Antes el titleHTML de
+	// una lámina con un mapa cuya clave traía un salto decía "map[a :x]" (con
+	// marcas de código literal, un <br>) y el PPTX "map[a:x]".
+	line := headingVariables(variables)
+	block.TitleHTML = blockLine(block.Title, line)
+	block.HeadingHTML = blockLine(block.Heading, line)
+	block.SubtitleHTML = blockLine(block.Subtitle, line)
+	block.KickerHTML = blockLine(block.Kicker, line)
 	for _, elem := range block.Elements {
 		populateElementHTML(elem, variables)
 	}

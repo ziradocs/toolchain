@@ -5,6 +5,7 @@ package renderer
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -296,13 +297,69 @@ func TestOneLineValue(t *testing.T) {
 		"uno":                "uno",
 		"uno\ndos\n":         "uno dos",
 		"uno\n\n\ndos":       "uno dos",
-		"uno \n \t\n  dos  ": "uno dos  ",
+		"uno \n \t\n  dos  ": "uno dos",
+		"uno  \ndos ":        "uno dos",
 		"\r\nuno\r\ndos\r":   "uno dos",
 		"\n\n":               "",
-		"  a\nb":             "  a b",
+		"  a\nb":             "a b",
+		"sin saltos  ":       "sin saltos  ",
 	} {
 		if got := oneLineValue(in); got != want {
 			t.Errorf("oneLineValue(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// Con espacios al final de la última línea (o al principio de la primera), un
+// encabezado salía con un espacio final o con uno doble: con t: | de líneas
+// "uno  " y "dos ", "## H {{t}} más" era "H uno dos  más".
+func TestHeadingVariables_SpacesAroundTheValueLinesGo(t *testing.T) {
+	pos := diagnostics.NewPosition(1, 1)
+	vars := map[string]interface{}{"t": "uno  \ndos \n"}
+	for src, want := range map[string]string{
+		"H {{t}}":     `<h2 id="h-t">H uno dos</h2>`,
+		"H {{t}} más": `<h2 id="h-t">H uno dos más</h2>`,
+	} {
+		legacy := LegacyHeadingElement(ast.NewHeadingElement(pos, 2, src, "h-t"))
+		if got := HeadingContentHTML(legacy, vars); got != want {
+			t.Errorf("%q: got %q, want %q", src, got, want)
+		}
+	}
+}
+
+// Dos claves de un mapa que quedan iguales en una línea ("a\n" y "a") dan
+// siempre la misma: la última en el orden de las claves originales. Antes
+// ganaba la que tocara según el orden del mapa, distinto en cada corrida.
+func TestOneLineAny_CollidingKeysAreDeterministic(t *testing.T) {
+	v := map[string]interface{}{"a\n": "uno", "a": "dos", "\na": "tres"}
+	for i := 0; i < 50; i++ {
+		got := fmt.Sprintf("%v", oneLineAny(v))
+		if got != "map[a:uno]" {
+			t.Fatalf("got %q, want map[a:uno] (the last of \"\\na\", \"a\", \"a\\n\")", got)
+		}
+	}
+}
+
+// El titleHTML de una lámina (y su heading, subtítulo y kicker) va en una
+// línea, como el PPTX: un mapa con una clave "a\n" daba "map[a :x]".
+func TestPopulateInlineHTML_BlockTitleIsOneLine(t *testing.T) {
+	doc := &ast.AST{ContentBlocks: []ast.ContentBlock{{Title: "M {{m}}", Subtitle: "S {{v}} fin"}}}
+	vars := map[string]interface{}{"m": map[string]interface{}{"a\n": "x"}, "v": "uno\ndos\n"}
+	for _, opts := range []InlineHTMLOptions{{}, {LiteralCode: true}, {PlainBlockTitles: true}} {
+		d := *doc
+		d.ContentBlocks = []ast.ContentBlock{doc.ContentBlocks[0]}
+		PopulateInlineHTMLWithOptions(&d, vars, opts)
+		if b := d.ContentBlocks[0]; b.TitleHTML != "M map[a:x]" || b.SubtitleHTML != "S uno dos fin" {
+			t.Errorf("%+v: titleHTML %q, subtitleHTML %q", opts, b.TitleHTML, b.SubtitleHTML)
+		}
+	}
+}
+
+// Una clave NaN (".nan" en YAML) no es igual a sí misma: su valor se
+// conserva al aplanar el mapa (revisión de #598).
+func TestOneLineAny_NaNKeyKeepsItsValue(t *testing.T) {
+	got := fmt.Sprintf("%v", oneLineAny(map[interface{}]interface{}{math.NaN(): "uno\ndos", "a": "x"}))
+	if got != "map[a:x NaN:uno dos]" {
+		t.Errorf("got %q, want map[a:x NaN:uno dos]", got)
 	}
 }
