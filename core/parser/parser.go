@@ -236,9 +236,9 @@ func sourceNestedListTypes(fm *ast.FrontMatterNode) bool {
 
 // Parse parsea una PRESENTACIÓN (`.slidelang`). Como en ParseDocument, los
 // finales de línea se leen como LF antes que nada (lineend.ToLF), en todos
-// los modos, y un BOM UTF-8 al principio del archivo no es parte del texto:
-// sin quitarlo, el `---` de la primera línea no se reconocía y el build
-// fallaba con "Missing FrontMatter delimiter". A diferencia de un documento
+// los modos, y los BOM UTF-8 del principio del archivo no son parte del texto
+// (stripBOM): sin quitarlos, el `---` de la primera línea no se reconocía y
+// el build fallaba con "Missing FrontMatter delimiter". A diferencia de un documento
 // (normalizeDocumentStart), el `---` sigue teniendo que estar en la primera
 // línea.
 func (p *Parser) Parse(content string, filePath string) (*ast.AST, []diagnostics.Diagnostic) {

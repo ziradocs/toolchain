@@ -425,3 +425,69 @@ func TestStrictSlideLine_NestedElementKeepsTheOwnCloser(t *testing.T) {
 		})
 	}
 }
+
+// Sintaxis de slidelang escrita dentro de una fence de un :::code-group, con
+// una línea SLIDE no canónica, es código: un elemento que abre debajo de esa
+// línea dentro de la fence no reclama el ":::" del grupo (revisión de #588).
+// Antes de la regla de familias y de fences el grupo se partía en una lámina
+// sin título, o el build fallaba.
+func TestStrictSlideLine_SlidelangInAFenceStaysCode(t *testing.T) {
+	head := quoteBoundaryFrontMatter + "SLIDE content\n  title: \"A\"\n"
+	next := "\nSLIDE content\n  title: \"B\"\n  TEXT\n    fin\n"
+	goGroup := "  :::code-group\n  ```go [a.go]\n\tconst (\n\t\tSLIDE TokenType = iota\n\t)\n  ```\n  :::\n"
+	for _, tc := range []struct {
+		name, body string
+		groups     int
+	}{
+		{"<<math>> sin cerrar", "  :::code-group\n  ```slidelang [ej]\n\tSLIDE content\n  <<math>>\n  x\n  ```\n  :::\n", 1},
+		{"<<math>> sin cerrar y otro grupo con Go", "  :::code-group\n  ```slidelang [ej]\n\tSLIDE content\n  <<math>>\n  x\n  ```\n  :::\n" + goGroup, 2},
+		{"fragmento sangrado con tab", "  :::code-group\n  ```slidelang [ej]\n\tSLIDE content\n\t  <<math>>\n\t    x\n  ```\n  :::\n", 1},
+		{"<<grid>> sangrado con tab", "  :::code-group\n  ```slidelang [ej]\n\tSLIDE content\n\t  <<grid>>\n\t    <<column>>\n\t      a\n  ```\n  :::\n", 1},
+		{":::tip sin cerrar", "  :::code-group\n  ```slidelang [ej]\n\tSLIDE content\n  :::tip\n  x\n  ```\n  :::\n", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, eol := range []string{"\n", "\r\n"} {
+				doc, diags := New(util.NewNoop()).Parse(strings.ReplaceAll(head+tc.body+next, "\n", eol), "s.slidelang")
+				if errs := errorsOf(diags); len(errs) > 0 {
+					t.Fatalf("want no errors, got %q", errs)
+				}
+				if doc == nil || len(doc.ContentBlocks) != 2 || doc.ContentBlocks[1].Title != "B" {
+					t.Fatalf("want slides A and B, got %+v", doc)
+				}
+				els := doc.ContentBlocks[0].Elements
+				if len(els) != tc.groups {
+					t.Fatalf("want %d code groups in slide A, got %+v", tc.groups, els)
+				}
+				for _, el := range els {
+					if _, ok := el.(*ast.CodeGroupElement); !ok {
+						t.Errorf("want a code group, got %T", el)
+					}
+				}
+			}
+		})
+	}
+}
+
+// Una línea SLIDE dentro de un elemento anidado que cierra (el Go de gofmt en
+// un :::code-group, el "\tSLIDE ->> API" de un <<mermaid>> con su <<end>>, el
+// de un <<plantuml>> que reclama el cierre) es de ese elemento, no la lámina
+// que corta al de arriba: queda como en v2.63.0 (revisión de #588).
+func TestStrictSlideLine_SlideLineInsideANestedElementDoesNotCut(t *testing.T) {
+	head := quoteBoundaryFrontMatter + "SLIDE content\n  title: \"A\"\n"
+	next := "\nSLIDE content\n  title: \"B\"\n  TEXT\n    fin\n"
+	for _, tc := range []struct{ name, body string }{
+		{"Go en un :::code-group", "  <<math>>\n    x\n  :::code-group\n  ```go [a.go]\n\tconst (\n\t\tSLIDE TokenType = iota\n\t)\n  ```\n  :::\n  <<math>>\n    y\n  <<end>>\n"},
+		{"<<mermaid>> con tab", "  <<math>>\n    x\n  <<mermaid>>\n\tsequenceDiagram\n\tSLIDE ->> API: render\n  <<end>>\n  <<math>>\n    y\n  <<end>>\n"},
+		{"<<plantuml>> que reclama", "  <<plantuml>>\n    C -> D\n  <<end>>\n  :::code-group\n  ```go [a.go]\n\tconst (\n\t\tSLIDE TokenType = iota\n\t)\n  ```\n  :::\n  <<plantuml>>\n\t@startuml\n\tSLIDE -> API: render\n\t@enduml\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, diags := New(util.NewNoop()).Parse(head+tc.body+next, "s.slidelang")
+			if errs := errorsOf(diags); len(errs) > 0 {
+				t.Fatalf("want no errors, got %q", errs)
+			}
+			if doc == nil || len(doc.ContentBlocks) != 2 || doc.ContentBlocks[1].Title != "B" {
+				t.Fatalf("want slides A and B only, got %+v", doc)
+			}
+		})
+	}
+}

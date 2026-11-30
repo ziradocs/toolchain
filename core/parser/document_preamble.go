@@ -48,8 +48,12 @@ func normalizeDocumentStart(content string) string {
 	return strings.Join(out, "\n")
 }
 
-// stripBOM quita un BOM UTF-8 (U+FEFF) al principio de content. Uno en otro
-// lugar es texto y se queda.
+// stripBOM quita los BOM UTF-8 (U+FEFF) del principio de content, todos los
+// que haya seguidos: una herramienta que agrega el suyo a un archivo que ya
+// lo traía deja dos. Quitarlos todos hace que quitar dos veces dé lo mismo
+// que quitar una, así que build (que los quita al expandir los @include y
+// otra vez al parsear) lee lo mismo que fmt, el MCP y el WASM, que solo
+// parsean. Un U+FEFF después de otro carácter es texto y se queda.
 func stripBOM(content string) string {
-	return strings.TrimPrefix(content, "\ufeff")
+	return strings.TrimLeft(content, "\ufeff")
 }

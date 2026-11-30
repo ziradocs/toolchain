@@ -67,7 +67,8 @@ block (a fence or a `CODE`), of each block of a `:::code-group`, of a
 and presenter notes. `fmt` writes LF.
 
 A UTF-8 byte order mark (U+FEFF) at the very start of a source, presentation or
-document, or of a file it `@include`s, is not part of the text: the source
+document, or of a file it `@include`s, is not part of the text, and neither is a
+run of them (a tool that adds its own to a file that had one leaves two): the source
 reads like its version without it, with the same AST, positions and
 diagnostics, so the `---` that follows it opens the frontmatter. A U+FEFF
 anywhere else is text. `fmt` (in both CLIs) writes the source without it, so
@@ -202,9 +203,19 @@ opened after that line reaches it. Read as the slide the `slide_line` opens, a
 next `<<plantuml>>` with its `@enduml`, or a block with its `:::` after an
 unclosed `:::code-group`, owns that closer, so the element above ends at the
 `slide_line` and the slide below is read as it would be after a `SLIDE` at
-column 0. An element that opens after the `slide_line` and closes before the
-closer above (a `:::tip` inside a `:::note`, a `<<chart>>` inside a
-`:::note{typed}`) leaves that closer to the element above. Up to v2.63.0 the
+column 0. Only an element whose own closer is of the same kind can own it: a
+`:::` belongs to a `:::` block or a `:::code-group`, and an `<<end>>`, a
+`<</x>>` or an `@enduml` to one of the `<<…>>` elements. The element must be in
+the body of that slide (indented two spaces) and not inside a code fence that
+closes before it (its first fence line is a bare ```` ``` ````), and a
+`slide_line` inside a nested element that closes before the closer (the Go of
+gofmt in a `:::code-group`, a `<<mermaid>>` with its `<<end>>`) belongs to that
+element and opens nothing. An element that opens after the `slide_line` and
+closes before the closer above (a `:::tip` inside a `:::note`, a `<<chart>>`
+inside a `:::note{typed}`) leaves that closer to the element above, and so does
+a `CODE` or a `<<mermaid>>` that ends by indentation, which has no closer. So
+slidelang written in a fence of a `:::code-group`, with a `<tab>SLIDE content`
+line and a `<<math>>` or a `:::tip` below it, is code. Up to v2.63.0 the
 element above took the closer of the slide below and kept that slide inside
 it, with no diagnostic.
 

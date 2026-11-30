@@ -62,3 +62,22 @@ func TestParse_BOMOnlyAtTheStart(t *testing.T) {
 		t.Errorf("a blank line before the --- is still not frontmatter in a presentation, got %+v", doc)
 	}
 }
+
+// Dos BOM seguidos (una herramienta que agrega el suyo a un archivo que ya lo
+// traía) se quitan los dos: build los quitaba al expandir los @include y otra
+// vez al parsear, y compilaba, mientras que fmt, el MCP y el WASM, que solo
+// parsean, daban "Missing FrontMatter delimiter".
+func TestParse_RunOfBOMsReadsLikeWithout(t *testing.T) {
+	src := "---\nmode: strict\n---\n\nSLIDE content\n  title: \"A\"\n  POINTS: uno\n"
+	want, wantDiags := parser.New(util.NewNoop()).Parse(src, "s.slidelang")
+	for _, bom := range []string{"\ufeff\ufeff", "\ufeff\ufeff\ufeff"} {
+		got, diags := parser.New(util.NewNoop()).Parse(bom+src, "s.slidelang")
+		if got == nil || !reflect.DeepEqual(astJSON(t, got), astJSON(t, want)) || !reflect.DeepEqual(diagKeys(diags), diagKeys(wantDiags)) {
+			t.Errorf("%d BOMs: got %v %v, want the source without them", len([]rune(bom)), got, diagKeys(diags))
+		}
+		doc, _ := parser.New(util.NewNoop()).ParseDocument(bom+"---\ntitle: D\n---\n\n# A\n", "d.doclang")
+		if doc == nil || doc.FrontMatter == nil || doc.FrontMatter.Title != "D" {
+			t.Errorf("%d BOMs in a document: the frontmatter is not read", len([]rune(bom)))
+		}
+	}
+}
