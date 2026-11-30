@@ -5,9 +5,9 @@ package generator
 
 import (
 	"fmt"
-	"net/url"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	docx "github.com/mmonterroca/docxgo/v2"
 	"github.com/mmonterroca/docxgo/v2/domain"
@@ -123,14 +123,16 @@ func (g *DOCXGenerator) withLabelAnchor(doc domain.Document, label string, numbe
 
 // resolveAnchorLinks le da a cada link interno pendiente el marcador del
 // primer encabezado u objeto etiquetado con esa ancla, en orden de documento
-// (como un navegador con dos id iguales). Primero se busca el ancla tal cual;
-// si no hay, la que resulta de derivarla como el id de un encabezado
-// (renderer.DeriveAnchor, sobre el ancla ya decodificada), solo entre los
+// (como un navegador con dos id iguales). Como un navegador, primero se busca
+// el ancla tal cual y, si no hay, decodificada (percentDecodeFragment):
+// [x](#eq%2Deuler) llega a id="eq-euler", sea encabezado u objeto. Si
+// tampoco, la que resulta de derivarla como el id de un encabezado
+// (renderer.DeriveAnchor, sobre el ancla decodificada), solo entre los
 // encabezados: así [x](#sección-dos), [x](#Seccion-Dos) o
 // [x](#secci%C3%B3n-dos), como los escribe un Markdown pensado para GitHub,
 // llegan al encabezado "Sección dos" (id seccion-dos). El id de un objeto
-// etiquetado no sale de esa regla, sino de xref.AnchorID, así que ahí solo
-// vale el ancla exacta, como en el HTML. Un ancla sin destino (un id que no
+// etiquetado no sale de esa regla, sino de xref.AnchorID, así que ahí no se
+// pasa a minúsculas ni se translitera, como en el HTML. Un ancla sin destino (un id que no
 // existe) se queda como texto con estilo de link, con un aviso: un w:anchor
 // sin marcador no lleva a ningún lado. Un objeto etiquetado recibe su
 // marcador solo si un link llega a él.
@@ -183,10 +185,13 @@ func (g *DOCXGenerator) resolveAnchorLinks(doc domain.Document) {
 	unresolved := map[string]bool{}
 	for _, l := range g.anchorLinks {
 		t, ok := first[l.anchor]
+		decoded, valid := percentDecodeFragment(l.anchor)
+		if !ok && valid && decoded != l.anchor {
+			t, ok = first[decoded]
+		}
 		if !ok {
-			decoded := l.anchor
-			if u, err := url.PathUnescape(decoded); err == nil {
-				decoded = u
+			if !valid {
+				decoded = l.anchor
 			}
 			t, ok = firstHeading[renderer.DeriveAnchor(decoded)]
 		}
@@ -207,6 +212,46 @@ func (g *DOCXGenerator) resolveAnchorLinks(doc domain.Document) {
 		if err := l.run.AddField(docx.NewHyperlinkField("#"+name, l.run.Text())); err != nil {
 			g.logger.Debug("DOCX", "link to #%s left as styled text: %v", l.anchor, err)
 		}
+	}
+}
+
+// percentDecodeFragment decodifica el fragmento de un vínculo como lo hace
+// un navegador antes de buscar el id por segunda vez (HTML, "find a
+// potential indicated element"): cada %XX con dos dígitos hexadecimales es
+// ese byte, un % que no va seguido de dos dígitos se queda como está, y el
+// resultado tiene que ser UTF-8 válido (si no, valid es false y el navegador
+// no lo encuentra). Así [x](#eq%2Deuler) y [x](#%65q-euler) llegan a
+// id="eq-euler", como en el HTML. url.PathUnescape no servía: rechaza todo
+// el fragmento por un % suelto.
+func percentDecodeFragment(fragment string) (decoded string, valid bool) {
+	if !strings.Contains(fragment, "%") {
+		return fragment, true
+	}
+	var b strings.Builder
+	for i := 0; i < len(fragment); i++ {
+		if fragment[i] == '%' && i+2 < len(fragment) && isHex(fragment[i+1]) && isHex(fragment[i+2]) {
+			b.WriteByte(unhex(fragment[i+1])<<4 | unhex(fragment[i+2]))
+			i += 2
+			continue
+		}
+		b.WriteByte(fragment[i])
+	}
+	out := b.String()
+	return out, utf8.ValidString(out)
+}
+
+func isHex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
+}
+
+func unhex(c byte) byte {
+	switch {
+	case c <= '9':
+		return c - '0'
+	case c <= 'F':
+		return c - 'A' + 10
+	default:
+		return c - 'a' + 10
 	}
 }
 
