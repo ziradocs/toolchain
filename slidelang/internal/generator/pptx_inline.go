@@ -45,7 +45,9 @@ import (
 // hipervínculo de PowerPoint; uno interno (#id, también el que deja un \ref),
 // uno relativo y uno cuyo esquema el HTML bloquea son texto plano
 // (pptxLinkTarget). Su destino y su título no llevan formato (ver
-// pptxMaskLinkDestinations). Una imagen inline sigue con su Markdown.
+// pptxMaskLinkDestinations). Una imagen inline sigue con su Markdown, salvo
+// la que tiene un destino que el HTML bloquea, que sale como su texto
+// alternativo (ver pptxLinks).
 func pptxSplitInline(content string) []pptxInlineSegment {
 	return pptxSplitLines(content)
 }
@@ -173,7 +175,7 @@ func pptxSplitLine(line string) []pptxInlineSegment {
 	pass(pptxTokenKind, pptxSpanTokenRe, hay)
 	pass(pptxLangKind, renderer.InlineLangSpanPattern, hay)
 	if strings.Contains(line, "](") {
-		for _, m := range pptxLinks(line, code, kept) {
+		for _, m := range pptxLinks(line, code, kept, bounds) {
 			if !bounds.crossedBy(m) {
 				kept = append(kept, m)
 				bounds.add(m)
@@ -193,7 +195,17 @@ func pptxSplitLine(line string) []pptxInlineSegment {
 // se quedan como texto, también para el vínculo. Quien llama descarta el
 // vínculo cuyo texto cruza otro formato, como bracketContentTagsBalanced en
 // el HTML.
-func pptxLinks(line string, code [][4]int, kept []pptxMatch) []pptxMatch {
+//
+// Una imagen inline cuyo destino el HTML bloquea (javascript:, data:…) el
+// HTML la cambia por su texto alternativo antes de buscar los vínculos, con
+// el formato que el alt ya traiga; si el alt cruza otro formato, la deja
+// literal. Aquí igual: la apertura "![" y el cierre "](destino)" de esa
+// imagen salen como dos formatos vacíos (no escriben nada), el alt queda
+// como texto de la línea, y los vínculos se buscan sin esos dos tramos, así
+// que [![a](javascript:x)](https://b.com) es un vínculo con el texto "a".
+// Una imagen con destino permitido sigue con su Markdown: el PPTX no dibuja
+// imágenes dentro de un texto.
+func pptxLinks(line string, code [][4]int, kept []pptxMatch, bounds pptxBounds) []pptxMatch {
 	scan := []byte(pptxMaskCodeSpans(line, code))
 	for _, m := range kept {
 		if !pptxSpanResolves(line, m) {
@@ -204,6 +216,8 @@ func pptxLinks(line string, code [][4]int, kept []pptxMatch) []pptxMatch {
 			scan[i] = 0x1a
 		}
 	}
+	var out []pptxMatch
+	removed := make([]bool, len(scan))
 	if strings.Contains(line, "![") {
 		images := newLinkScanner(string(scan), true)
 		var found [][]int
@@ -216,19 +230,59 @@ func pptxLinks(line string, code [][4]int, kept []pptxMatch) []pptxMatch {
 			from = loc[1]
 		}
 		for _, loc := range found {
+			dest := line[loc[4]:loc[5]]
+			alt := pptxMatch{kind: pptxLinkKind, loc: []int{loc[0], loc[1], loc[2], loc[3]}}
+			if bounds.crossedBy(alt) {
+				// El HTML deja literal una imagen cuyo alt cruza otro
+				// formato, y sus corchetes cuentan para los vínculos.
+				continue
+			}
+			if renderer.SanitizeURL(renderer.EscapeURLSpaces(renderer.DecodeLinkDestination(dest))) == "" {
+				out = append(out,
+					pptxMatch{kind: pptxLinkKind, loc: []int{loc[0], loc[2], loc[2], loc[2]}},
+					pptxMatch{kind: pptxLinkKind, loc: []int{loc[3], loc[1], loc[1], loc[1]}})
+				for i := loc[0]; i < loc[2]; i++ {
+					removed[i] = true
+				}
+				for i := loc[3]; i < loc[1]; i++ {
+					removed[i] = true
+				}
+				continue
+			}
 			for i := loc[0]; i < loc[1]; i++ {
 				scan[i] = 0x1a
 			}
 		}
 	}
-	links := newLinkScanner(string(scan), false)
-	var out []pptxMatch
-	for from := 0; from < len(scan); {
+	// Los vínculos se buscan sobre la línea sin los tramos quitados; pos
+	// lleva cada byte de esa línea a su lugar en line.
+	compact := make([]byte, 0, len(scan))
+	pos := make([]int, 0, len(scan)+1)
+	for i, b := range scan {
+		if !removed[i] {
+			compact = append(compact, b)
+			pos = append(pos, i)
+		}
+	}
+	pos = append(pos, len(scan))
+	at := func(i int) int { return pos[i] }
+	endAt := func(i int) int {
+		if i == 0 {
+			return pos[0]
+		}
+		return pos[i-1] + 1
+	}
+	links := newLinkScanner(string(compact), false)
+	for from := 0; from < len(compact); {
 		loc, _ := links.find(from)
 		if loc == nil {
 			break
 		}
-		out = append(out, pptxMatch{kind: pptxLinkKind, loc: []int{loc[0], loc[1], loc[2], loc[3]}, dest: line[loc[4]:loc[5]]})
+		destFrom, destTo := at(loc[4]), endAt(loc[5])
+		if loc[5] == loc[4] {
+			destTo = destFrom
+		}
+		out = append(out, pptxMatch{kind: pptxLinkKind, loc: []int{at(loc[0]), endAt(loc[1]), at(loc[2]), endAt(loc[3])}, dest: line[destFrom:destTo]})
 		from = loc[1]
 	}
 	return out

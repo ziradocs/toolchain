@@ -36,6 +36,9 @@ var pptxDiffAlphabet = []string{
 	"[k]{.kbd}", "[2]{.sub}", "[n]{.sup}", "[h]{lang=fr}", "[r]{.info}", "[u]{.underline}",
 	"[g]{.large}", "[s]{.small}", "[w]{.highlight-info}", "~~", "==", "_", "!", "<", "&", "é",
 	"[w](https://e.com/x)", "[i](#id)", "[m](mailto:a@b.c)", " [j](javascript:x)", "](https://e.com)",
+	// Una imagen inline de destino bloqueado: el HTML y el PPTX escriben su
+	// texto alternativo.
+	"![q](javascript:x)", "[![*q*](javascript:x)](https://e.com)",
 }
 
 // pptxDiffCases son cadenas de una o dos líneas como las recibe el PPTX (sin
@@ -51,12 +54,6 @@ func pptxDiffCases(seed int64, n int) (srcs, pages []string) {
 		// Un "- " al principio es una viñeta para el HTML (<ul>) y texto
 		// para el PPTX; no es Markdown inline.
 		if s == "" || strings.HasPrefix(s, "- ") {
-			continue
-		}
-		// Una imagen inline con un destino que el HTML bloquea sale en el
-		// HTML como su texto alternativo y en el PPTX como su Markdown, como
-		// toda imagen inline: no es de lo que esta prueba compara.
-		if strings.Contains(s, "![") && strings.Contains(s, "javascript:") {
 			continue
 		}
 		// Una de cada cinco lleva una segunda línea: el HTML la une con un

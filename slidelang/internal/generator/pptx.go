@@ -441,6 +441,14 @@ var pptxInlineHTMLToMarkdown = []struct {
 	{regexp.MustCompile(`(?s)<del>(.*?)</del>`), "~~$1~~"},
 	{regexp.MustCompile(`(?s)<mark>(.*?)</mark>`), "==$1=="},
 	{regexp.MustCompile(`(?s)<a href="([^"]*)">(.*?)</a>`), "[$2]($1)"},
+	// Una imagen inline vuelve a su Markdown, como sale en la prosa del
+	// PPTX, que no dibuja imágenes dentro de un texto. Antes se borraba con
+	// las demás etiquetas: "### Sub [![i](img.png)](https://b.com) fin."
+	// quedaba "Sub [](https://b.com) fin.", con el vínculo vacío en
+	// Markdown, y "### Con ![c](img.png)" perdía la imagen, que en un
+	// párrafo se ve. Una imagen de destino bloqueado ya llega como su alt.
+	{regexp.MustCompile(`<img src="([^"]*)" alt="([^"]*)" title="([^"]*)">`), `![$2]($1 "$3")`},
+	{regexp.MustCompile(`<img src="([^"]*)" alt="([^"]*)">`), "![$2]($1)"},
 	// Un subíndice o superíndice vuelve a su token, para que salga con su
 	// marca (ver pptxScriptMarks) y no como "H2O".
 	{regexp.MustCompile(`(?s)<sub>(.*?)</sub>`), "[$1]{.sub}"},
