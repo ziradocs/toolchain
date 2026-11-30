@@ -47,6 +47,10 @@ func TestFormat_FencesComeBackTheSame(t *testing.T) {
 		"deck, pestaña que guarda un ```": {"---\ntitle: T\nmode: flex\n---\n\n## Uno\n\n:::code-group\n````md [A]\n```\ny\n```\n````\n:::\n", slides, "````md [A]"},
 		"deck, cerca de cuatro":           {"---\ntitle: T\nmode: flex\n---\n\n## Uno\n\n````python\nx = 1\n````\n\nTexto\n", slides, "TEXT"},
 		"documento, cerca de tildes":      {"# Uno\n\n~~~python\n```\nx\n~~~\n", docs, "~~~python\n```\nx\n~~~"},
+		// Una ``` exacta seguida de una sección va de tildes, salvo que el
+		// documento tenga una ~~~ de texto: esa la cerraría al releer.
+		"documento, ``` y una sección":  {"# Uno\n\n````bash\n```js\nz\n```\n\n# S2\n````\n\nfin\n", docs, "~~~bash\n```js"},
+		"documento, ~~~ de texto antes": {"# Uno\n\n~~~\n\n````bash\n```js\nz\n```\n\n# S2\n````\n\nfin\n", docs, "````bash\n```js"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			first := tc.format(tc.src)
@@ -71,7 +75,7 @@ func TestFormat_CodeWithLoneBacktickAndTildeLinesIsRejected(t *testing.T) {
 		t.Fatalf("source reads as %d elements, want one code block", n)
 	}
 	_, err := FormatDocument(doc)
-	if err == nil || !strings.Contains(err.Error(), "lone line of backticks and a lone line of tildes") {
+	if err == nil || !strings.Contains(err.Error(), "no code fence reads the block back the same") {
 		t.Fatalf("FormatDocument: %v, want the lone-fence rejection", err)
 	}
 }

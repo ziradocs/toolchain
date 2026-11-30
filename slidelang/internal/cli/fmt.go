@@ -182,6 +182,11 @@ func runFmt(opts *FmtOptions) error {
 	if err != nil {
 		return fmt.Errorf("fmt: %w", err)
 	}
+	// La salida se relee antes de escribirla: algunas lecturas dependen del
+	// documento completo, y fmt no escribe algo que se lee distinto.
+	if err := readsBack(astNode, out, opts.InputFile, false); err != nil {
+		return fmt.Errorf("fmt: %w", err)
+	}
 
 	if opts.NormalizeRectangularCharts {
 		return transform.PublishNormalizedChartSource(opts.Output, opts.ChartNormalizationReceipt, content, []byte(out), receipt)

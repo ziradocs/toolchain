@@ -58,11 +58,12 @@ func formatDocumentWithoutIDs(doc *ast.AST) (string, error) {
 
 	hasTitleBlock := false
 	anchorPlan := planDocumentAnchors(doc)
+	tildeText := hasTildeFenceText(doc)
 	for i, block := range doc.ContentBlocks {
 		if i > 0 || fm != "" {
 			b.WriteString("\n")
 		}
-		blockText, err := formatDocumentSection(&block, &hasTitleBlock, i == 0, ast.UsesMathSource(doc), fm, anchorPlan)
+		blockText, err := formatDocumentSection(&block, &hasTitleBlock, i == 0, ast.UsesMathSource(doc), fm, anchorPlan, tildeText)
 		if err != nil {
 			return "", err
 		}
@@ -85,7 +86,7 @@ func formatDocumentWithoutIDs(doc *ast.AST) (string, error) {
 // parsearse como encabezado y dejaría un `#` suelto en el contenido— y no
 // consume la regla posicional: el parser sigue marcando "title" al primer
 // `#` real, venga o no después de ese preámbulo.
-func formatDocumentSection(block *ast.ContentBlock, hasTitleBlock *bool, first, literalMath bool, frontMatter string, anchorPlan documentAnchorPlan) (string, error) {
+func formatDocumentSection(block *ast.ContentBlock, hasTitleBlock *bool, first, literalMath bool, frontMatter string, anchorPlan documentAnchorPlan, tildeText bool) (string, error) {
 	var b strings.Builder
 
 	headless := first && block.Title == "" && block.Heading == ""
@@ -107,7 +108,7 @@ func formatDocumentSection(block *ast.ContentBlock, hasTitleBlock *bool, first, 
 	// corpus real de DocLang siempre separa elementos con línea en blanco
 	// (ver el mismo archivo); replicar esa convención evita el gap.
 	for _, el := range block.Elements {
-		elText, err := formatDocumentElement(el, literalMath, frontMatter, anchorPlan)
+		elText, err := formatDocumentElement(el, literalMath, frontMatter, anchorPlan, tildeText)
 		if err != nil {
 			return "", err
 		}
@@ -126,7 +127,7 @@ func formatDocumentSection(block *ast.ContentBlock, hasTitleBlock *bool, first, 
 	return b.String(), nil
 }
 
-func formatDocumentElement(el ast.Element, literalMath bool, frontMatter string, anchorPlan documentAnchorPlan) (string, error) {
+func formatDocumentElement(el ast.Element, literalMath bool, frontMatter string, anchorPlan documentAnchorPlan, tildeText bool) (string, error) {
 	var body string
 	var err error
 
@@ -155,7 +156,7 @@ func formatDocumentElement(el ast.Element, literalMath bool, frontMatter string,
 	case *ast.PointsElement:
 		body = formatPointList(e.Items, e.ListType, false, e.Start)
 	case *ast.CodeElement:
-		body, err = formatFlexCode(e)
+		body, err = formatFlexCode(e, tildeText)
 	case *ast.ImageElement:
 		body, err = formatFlexImage(e)
 	case *ast.TableElement:
@@ -300,7 +301,7 @@ func stripTags(s string) string {
 	return renderer.UnescapeHTML(s)
 }
 
-func formatFlexCode(e *ast.CodeElement) (string, error) {
+func formatFlexCode(e *ast.CodeElement, tildeText bool) (string, error) {
 	info := e.Language
 	if info == "math" && e.Filename == "" {
 		// Una cerca ```math cerrada es una ecuación en flex: escrita así, el
@@ -317,9 +318,16 @@ func formatFlexCode(e *ast.CodeElement) (string, error) {
 	// La cerca es una más larga que la línea de solo backticks más larga del
 	// contenido (fence.For): con la regla de internal/fence, una ``` del
 	// contenido cerraría una cerca de tres al releerla.
-	f, ok := fence.For(e.Content)
+	// Si el documento tiene una línea de texto que abriría una cerca de
+	// tildes, una cerca de tildes escrita aquí la cerraría al releer: se
+	// prefieren los backticks (fence.ForBackticksFirst).
+	forContent := fence.For
+	if tildeText {
+		forContent = fence.ForBackticksFirst
+	}
+	f, ok := forContent(e.Content)
 	if !ok {
-		return "", newUnsupported("code", "the code block has a lone line of backticks and a lone line of tildes, so no fence reads it back the same; use the strict dialect (--strict)")
+		return "", newUnsupported("code", "no code fence reads the block back the same (it holds a lone line of tildes and a line of backticks that would end a backtick fence early); use the strict dialect (--strict)")
 	}
 	return f + info + "\n" + e.Content + "\n" + f, nil
 }
@@ -424,4 +432,25 @@ func formatFlexChecklist(items []ast.ChecklistItem) string {
 		}
 	}
 	return b.String()
+}
+
+// hasTildeFenceText dice si algún texto de doc tiene una línea que abriría
+// una cerca de tildes (~~~, ~~~ separador): el parser la leyó como texto
+// porque no tenía cierre, y una cerca de tildes escrita después la cerraría.
+func hasTildeFenceText(doc *ast.AST) bool {
+	found := false
+	_ = ast.Walk(doc, func(n ast.Node) error {
+		t, ok := n.(*ast.TextElement)
+		if !ok || found {
+			return nil
+		}
+		for _, line := range strings.Split(t.Content, "\n") {
+			if f, ok := fence.Open(strings.TrimSpace(line)); ok && f.Char == '~' {
+				found = true
+				break
+			}
+		}
+		return nil
+	})
+	return found
 }
