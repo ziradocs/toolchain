@@ -203,9 +203,9 @@ func TestAnchorCollisionRule_NoCollisionNoWarning(t *testing.T) {
 			"SECTION \"Otra\"\n  level: 2\n  id: otra-id\n\n" +
 			anchorStrictMath("eq:euler") + anchorStrictMath("notas") + anchorStrictMath("eq:otra"), true},
 		{"slides", "---\ntitle: Deck\nmode: flex\n---\n\n# Uno\n\n### Intro\n\n" + anchorMath("eq:intro") + anchorMath("fig:a") + "Ver \\ref{eq:intro}.\n", false},
-		// En SlideLang los objetos no llevan id: dos etiquetas con el mismo
-		// id y una sin caracteres no repiten ningún id del HTML.
-		{"slides, etiquetas que en un documento avisarían", "---\ntitle: Deck\nmode: flex\n---\n\n# Uno\n\n" + anchorMath("fig:a") + anchorMath("Fig: A!") + anchorMath("日本"), false},
+		// Un deck no dibuja id="" (una etiqueta sin caracteres para un id
+		// no lleva id), así que ANCHOR004 es solo de documentos.
+		{"slides, etiqueta sin caracteres para un id", "---\ntitle: Deck\nmode: flex\n---\n\n# Uno\n\n" + anchorMath("fig:a") + anchorMath("日本") + anchorMath("---"), false},
 		// El generador de slides dibuja un bloque ::: desde su Content: el
 		// ### de adentro sale como texto, sin id, aunque el AST lo traiga
 		// como encabezado. Tampoco dentro de una columna tipada.
@@ -220,36 +220,52 @@ func TestAnchorCollisionRule_NoCollisionNoWarning(t *testing.T) {
 	}
 }
 
-// En SlideLang el HTML no le pone id a una figura, una tabla ni una
-// ecuación, así que un \ref cuya etiqueta da el id de un encabezado
-// (heading-…) llega a ese encabezado, esté antes o después. El aviso va en la
-// etiqueta.
+// En SlideLang una figura, una tabla o una ecuación numerada lleva el id de
+// su etiqueta, como en un documento, pero los encabezados del deck no evitan
+// esos ids: un encabezado y una etiqueta con el mismo id (heading-…), o dos
+// etiquetas, repiten el id en el HTML, y un vínculo llega al primero. El
+// aviso va siempre en la etiqueta.
 func TestAnchorCollisionRule_Slides(t *testing.T) {
 	const front = "---\ntitle: Deck\nmode: flex\n---\n\n# Uno\n\n"
+	headingFirst := []string{`Label "heading:intro"`, `"heading-intro"`, `the heading "Intro" earlier in the deck`, `id="heading-intro"`, `a \ref{heading:intro} reaches that heading, not this equation`, "change the label: so the ids differ"}
+	labelFirst := []string{`Label "heading:intro"`, `"heading-intro"`, `the heading "Intro" later in the deck`, `id="heading-intro"`, `a \ref{heading:intro} reaches this equation`, "a link to #heading-intro meant for the heading", "change the label: so the ids differ"}
 	for _, tc := range []struct {
 		name string
 		src  string
 		want []string
+		msg  []string
 	}{
-		{"encabezado antes", front + "### Intro\n\n" + anchorMath("heading:intro") + "Ver \\ref{heading:intro}.\n", []string{"ANCHOR001 10:1"}},
-		{"encabezado después", front + anchorMath("heading:intro") + "### Intro\n\nVer \\ref{heading:intro}.\n", []string{"ANCHOR001 8:1"}},
-		{"sin \\ref", front + "### Intro\n\n" + anchorMath("heading:intro"), []string{"ANCHOR001 10:1"}},
+		{"encabezado antes", front + "### Intro\n\n" + anchorMath("heading:intro") + "Ver \\ref{heading:intro}.\n", []string{"ANCHOR001 10:1"}, headingFirst},
+		{"encabezado después", front + anchorMath("heading:intro") + "### Intro\n\nVer \\ref{heading:intro}.\n", []string{"ANCHOR001 8:1"}, labelFirst},
+		{"sin \\ref", front + "### Intro\n\n" + anchorMath("heading:intro"), []string{"ANCHOR001 10:1"}, headingFirst},
 		// Con typed-headings-v1 el ### del ::: sigue sin id; el de la lámina
 		// sí lo lleva.
-		{"encabezados tipados, uno dentro de :::", "---\ntitle: Deck\nast_capabilities: [typed-headings-v1]\n---\n\n# Uno\n\n:::info\n### Tres\n:::\n\n### Intro\n\n" + anchorMath("heading:tres") + anchorMath("heading:intro"), []string{"ANCHOR001 19:1"}},
+		{"encabezados tipados, uno dentro de :::", "---\ntitle: Deck\nast_capabilities: [typed-headings-v1]\n---\n\n# Uno\n\n:::info\n### Tres\n:::\n\n### Intro\n\n" + anchorMath("heading:tres") + anchorMath("heading:intro"), []string{"ANCHOR001 19:1"}, headingFirst},
+		// Dos etiquetas con el mismo id, en láminas distintas: el \ref de la
+		// segunda llega a la primera.
+		{"dos etiquetas", front + anchorMath("fig:a") + "# Dos\n\n" + anchorMath("Fig: A!") + "Ver \\ref{Fig: A!}.\n", []string{"ANCHOR002 15:1"},
+			[]string{`Label "Fig: A!"`, `"fig-a"`, `label "fig:a" earlier in the deck`, `id="fig-a"`, `a \ref{Fig: A!} reaches the equation labeled "fig:a"`}},
+		// Tres etiquetas y un encabezado con el mismo id: un aviso por cada
+		// etiqueta que no es la primera, y el de la primera por el
+		// encabezado de más abajo.
+		{"etiquetas y encabezado", front + anchorMath("heading:intro") + anchorMath("Heading Intro") + "### Intro\n\n", []string{"ANCHOR001 8:1", "ANCHOR002 13:1"}, labelFirst},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, diags := anchorFindings(t, tc.src, false)
 			if strings.Join(got, ", ") != strings.Join(tc.want, ", ") {
 				t.Fatalf("got %v, want %v\n%s", got, tc.want, tc.src)
 			}
-			for _, frag := range []string{`Label "heading:intro"`, `"heading-intro"`, `the heading "Intro"`, "the slides draw no id on the equation", `a \ref{heading:intro} reaches that heading`, "nothing is broken yet"} {
+			for _, frag := range tc.msg {
 				if !strings.Contains(diags[0].Message, frag) {
 					t.Errorf("message %q lacks %q", diags[0].Message, frag)
 				}
 			}
-			if strings.Contains(diags[0].Message, "start with") {
-				t.Errorf("message %q claims heading ids start with heading-, which an id: need not", diags[0].Message)
+			for _, d := range diags {
+				for _, wrong := range []string{"start with", "draw no id", "heading's id:"} {
+					if strings.Contains(d.Message, wrong) {
+						t.Errorf("message %q says %q, which is not true of a deck", d.Message, wrong)
+					}
+				}
 			}
 		})
 	}

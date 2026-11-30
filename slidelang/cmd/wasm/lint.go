@@ -38,7 +38,8 @@ func slidelangLint(_ js.Value, args []js.Value) any {
 
 	// Unlike `slidelang build --lint-only` and the MCP `lint` tool, this does
 	// not run xref.Transform before linting, so labels stay unnumbered and
-	// ANCHOR001 (a label whose id is a heading's) never fires here. That is
+	// ANCHOR001 and ANCHOR002 (a label whose id is a heading's or another
+	// label's) never fire here. That is
 	// deliberate: with xref, an unresolved \ref or a repeated label would turn
 	// the response into an error with valid=false and drop every other
 	// diagnostic, and the playground and editors lint a deck while it is

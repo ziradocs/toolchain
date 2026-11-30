@@ -16,6 +16,7 @@ import (
 	"go.ziradocs.com/core/v2/layouts"
 	"go.ziradocs.com/core/v2/renderer"
 	"go.ziradocs.com/core/v2/util"
+	"go.ziradocs.com/core/v2/xref"
 	"go.ziradocs.com/slidelang/v2/internal/generator/config"
 )
 
@@ -874,7 +875,33 @@ func convertElement(element ast.Element, slideIndex int, elementID string, varia
 		}
 	}
 
+	elementData.LabelAnchor, elementData.HasLabelAnchor = labelAnchor(element)
 	return elementData
+}
+
+// labelAnchor es el id de un objeto que xref numeró (una figura, una tabla o
+// una ecuación con label:), con la misma condición que el HTML de
+// documentos (core/renderer/html.go): label no vacío y número asignado. Un
+// label sin caracteres para un id (label: 日本) no da id: sin él no hay a
+// dónde llegar, igual que con un id vacío.
+func labelAnchor(element ast.Element) (string, bool) {
+	var label string
+	var number int
+	switch e := element.(type) {
+	case *ast.ImageElement:
+		label, number = e.Label, e.Number
+	case *ast.TableElement:
+		label, number = e.Label, e.Number
+	case *ast.MathElement:
+		label, number = e.Label, e.Number
+	default:
+		return "", false
+	}
+	if label == "" || number <= 0 {
+		return "", false
+	}
+	id := xref.AnchorID(label)
+	return id, id != ""
 }
 
 // nestedElementID construye el ID de un elemento anidado en una columna

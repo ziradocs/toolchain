@@ -45,22 +45,25 @@ import (
 // archivo de un @include después del lint y una línea escrita en el mensaje
 // quedaría contada sobre el contenido expandido.
 //
-// En SlideLang solo corre ANCHOR001: el HTML de un deck no le pone id a una
-// figura, una tabla ni una ecuación, así que no hay ids repetidos, pero un
-// \ref cuya etiqueta da el id de un encabezado (`### Intro` y
-// `label: "heading:intro"` comparten heading-intro) llega a ese encabezado,
-// esté antes o después. Ahí el aviso va en la etiqueta. Cuentan solo los
-// encabezados que el generador de slides dibuja con id: los de la lámina y
-// los de una columna de grid (slideHeadings). Un `### x` dentro de un bloque
-// ::: sale como texto del bloque, sin id, aunque el AST lo traiga como
-// encabezado.
+// En SlideLang corren ANCHOR001 y ANCHOR002, siempre en la etiqueta. El HTML
+// de un deck le pone a una figura, una tabla o una ecuación numerada el mismo
+// id que en un documento, para que su \ref llegue a su lámina, pero los
+// encabezados del deck no evitan los ids de las etiquetas, así que un
+// encabezado y una etiqueta (`### Intro` y `label: "heading:intro"` comparten
+// heading-intro) o dos etiquetas pueden repetir un id, y un vínculo llega al
+// primero de los dos. Cuentan solo los encabezados que el generador de slides
+// dibuja con id: los de la lámina y los de una columna de grid
+// (slideHeadings). Un `### x` dentro de un bloque ::: sale como texto del
+// bloque, sin id, aunque el AST lo traiga como encabezado. ANCHOR003 no se da
+// en un deck (un encabezado no tiene id: y su id sale único del conteo), y
+// ANCHOR004 queda solo para documentos: el deck no dibuja id="" (una etiqueta
+// sin caracteres para un id no lleva id), así que su mensaje no vale ahí.
 //
 // DialectAny (quien llama no declaró dialecto) se comporta como SlideLang, y
 // es una decisión: todo caller del árbol que no declara dialecto es de
 // SlideLang (el CLI, el MCP y el WASM de slidelang), y lo que corre ahí
-// (ANCHOR001 en la etiqueta) también es un choque en un documento. Las
-// reglas de documentos, ANCHOR002 a ANCHOR004, darían avisos falsos en un
-// deck.
+// (ANCHOR001 y ANCHOR002 en la etiqueta) también es un choque en un
+// documento. ANCHOR003 y ANCHOR004 darían mensajes de documento en un deck.
 type AnchorCollisionRule struct {
 	dialect Dialect
 }
@@ -206,27 +209,52 @@ func documentAnchorDiagnostics(owners []anchorOwner) []diagnostics.Diagnostic {
 	return diags
 }
 
-// slideAnchorDiagnostics avisa, en SlideLang, de cada etiqueta cuyo id es el
-// de un encabezado del deck.
+// slideAnchorDiagnostics avisa, en SlideLang, de cada etiqueta cuyo id ya
+// es el de un encabezado o el de otra etiqueta del deck. Desde que el deck le
+// pone id a una figura, una tabla y una ecuación numeradas, esos choques
+// repiten el id en el HTML, y un vínculo llega al primero de los dos, como
+// en un documento. El aviso va siempre en la etiqueta, porque en un deck es
+// lo único que el autor puede cambiar: un encabezado no tiene id: y el suyo
+// sale de su texto.
 func slideAnchorDiagnostics(owners []anchorOwner) []diagnostics.Diagnostic {
-	headings := map[string]anchorOwner{}
-	for _, o := range owners {
-		if _, seen := headings[o.id]; o.heading && !seen {
-			headings[o.id] = o
-		}
-	}
 	var diags []diagnostics.Diagnostic
-	for _, o := range owners {
-		if o.heading {
+	first := map[string]int{}
+	for i, o := range owners {
+		if o.id == "" {
 			continue
 		}
-		h, clash := headings[o.id]
-		if !clash {
+		if _, seen := first[o.id]; !seen {
+			first[o.id] = i
+		}
+	}
+	for i, o := range owners {
+		if o.heading || o.id == "" {
+			continue
+		}
+		j := first[o.id]
+		if j == i {
+			// Es el primero con ese id; avisa si un encabezado más abajo lo
+			// repite.
+			for _, later := range owners[i+1:] {
+				if later.heading && later.id == o.id {
+					diags = append(diags, diagnostics.NewWarning(fmt.Sprintf(
+						`Label %q gives the id %q, which %s later in the deck also has; the HTML repeats id=%q, so a \ref{%s} reaches this %s, but so does a link to #%s meant for the heading; change the label: so the ids differ`,
+						o.label, o.id, headingRef(later), o.id, o.label, o.kind, o.id), o.pos, "linter").WithRuleID("ANCHOR001"))
+					break
+				}
+			}
+			continue
+		}
+		prev := owners[j]
+		if prev.heading {
+			diags = append(diags, diagnostics.NewWarning(fmt.Sprintf(
+				`Label %q gives the id %q, which %s earlier in the deck already has; the HTML repeats id=%q and a \ref{%s} reaches that heading, not this %s; change the label: so the ids differ`,
+				o.label, o.id, headingRef(prev), o.id, o.label, o.kind), o.pos, "linter").WithRuleID("ANCHOR001"))
 			continue
 		}
 		diags = append(diags, diagnostics.NewWarning(fmt.Sprintf(
-			`Label %q gives the id %q, which is the id of %s; the slides draw no id on the %s, so a \ref{%s} reaches that heading instead (without one, nothing is broken yet); change the label: so the ids differ`,
-			o.label, o.id, headingRef(h), o.kind, o.label), o.pos, "linter").WithRuleID("ANCHOR001"))
+			`Label %q gives the id %q, the same as label %q earlier in the deck; the HTML repeats id=%q and a \ref{%s} reaches the %s labeled %q; change one of the label: values so their ids differ (an id keeps only a-z and 0-9, joined by -)`,
+			o.label, o.id, prev.label, o.id, o.label, prev.kind, prev.label), o.pos, "linter").WithRuleID("ANCHOR002"))
 	}
 	return diags
 }
