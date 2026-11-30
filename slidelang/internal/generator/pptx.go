@@ -175,14 +175,17 @@ func (g *Generator) generatePPTX(astNode *ast.AST, outputDir string, opts Genera
 	}
 
 	outputPath := filepath.Join(outputDir, resolveOutputFilename(astNode, "pptx"))
-	f, err := os.Create(outputPath)
-	if err != nil {
-		return fmt.Errorf("failed to create pptx file: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-
-	if err := p.Save(f); err != nil {
+	var buf bytes.Buffer
+	if err := p.Save(&buf); err != nil {
 		return fmt.Errorf("failed to save pptx: %w", err)
+	}
+	// Una relación por destino en cada lámina (ver pptx_hyperlink_rels.go).
+	data, err := pptxDedupeHyperlinkRels(buf.Bytes())
+	if err != nil {
+		return fmt.Errorf("failed to save pptx: %w", err)
+	}
+	if err := os.WriteFile(outputPath, data, 0o644); err != nil {
+		return fmt.Errorf("failed to create pptx file: %w", err)
 	}
 
 	g.logger.Info("PPTX", "✅ PPTX presentation generated successfully: %s", outputPath)
