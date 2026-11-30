@@ -146,8 +146,8 @@ func runFmt(opts *fmtOptions) error {
 	}
 
 	var out string
+	formatDoc := doc
 	if targetStrict {
-		formatDoc := doc
 		if opts.normalizeRectangularCharts && doc.FrontMatter == nil {
 			// A headerless flex document needs an explicit dispatch declaration
 			// in its portable strict source. Keep the receipt's API AST intact.
@@ -161,6 +161,11 @@ func runFmt(opts *fmtOptions) error {
 		out, err = formatter.FormatDocument(doc)
 	}
 	if err != nil {
+		return fmt.Errorf("fmt: %w", err)
+	}
+	// La salida se relee antes de escribirla: algunas lecturas dependen del
+	// documento completo, y fmt no escribe algo que se lee distinto.
+	if err := readsBack(formatDoc, out, opts.inputFile, true); err != nil {
 		return fmt.Errorf("fmt: %w", err)
 	}
 
