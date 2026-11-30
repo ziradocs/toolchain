@@ -6,6 +6,7 @@ package generator
 import (
 	"fmt"
 	"html"
+	"math"
 	"math/rand"
 	"path/filepath"
 	"regexp"
@@ -502,5 +503,13 @@ func TestDOCXFlatten_TrimsEdgesAndCollidingKeysAreDeterministic(t *testing.T) {
 	xml, _ := generateDocxFromSource(t, src, GeneratorOptions{})
 	if paras := docxStyledTexts(xml); !hasParagraph(paras, "Heading2: H uno dos más") {
 		t.Errorf("paragraphs = %q", paras)
+	}
+}
+
+// Una clave NaN conserva su valor, como en core (revisión de #598).
+func TestDOCXFlatAny_NaNKeyKeepsItsValue(t *testing.T) {
+	flat := flatVariables(map[string]interface{}{"m": map[interface{}]interface{}{math.NaN(): "uno\ndos"}})
+	if got := fmt.Sprintf("%v", flat["m"]); got != "map[NaN:uno dos]" {
+		t.Errorf("got %q", got)
 	}
 }

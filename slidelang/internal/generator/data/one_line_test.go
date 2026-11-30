@@ -5,6 +5,7 @@ package data
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -47,5 +48,13 @@ func TestSlideTitleWithMultilineVariableIsOneLine(t *testing.T) {
 	s := pres.ContentBlocks[0]
 	if s.Title != "M map[a:x]" || string(s.TitleHTML) != "M map[a:x]" || !strings.Contains(string(s.SubtitleHTML), "S uno dos fin") {
 		t.Errorf("title %q, titleHTML %q, subtitleHTML %q", s.Title, s.TitleHTML, s.SubtitleHTML)
+	}
+}
+
+// Una clave NaN conserva su valor, como en core (revisión de #598).
+func TestOneLineVariables_NaNKeyKeepsItsValue(t *testing.T) {
+	flat := OneLineVariables(map[string]interface{}{"m": map[interface{}]interface{}{math.NaN(): "uno\ndos"}})
+	if got := fmt.Sprintf("%v", flat["m"]); got != "map[NaN:uno dos]" {
+		t.Errorf("got %q", got)
 	}
 }

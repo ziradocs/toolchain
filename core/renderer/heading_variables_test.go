@@ -5,6 +5,7 @@ package renderer
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -351,5 +352,14 @@ func TestPopulateInlineHTML_BlockTitleIsOneLine(t *testing.T) {
 		if b := d.ContentBlocks[0]; b.TitleHTML != "M map[a:x]" || b.SubtitleHTML != "S uno dos fin" {
 			t.Errorf("%+v: titleHTML %q, subtitleHTML %q", opts, b.TitleHTML, b.SubtitleHTML)
 		}
+	}
+}
+
+// Una clave NaN (".nan" en YAML) no es igual a sí misma: su valor se
+// conserva al aplanar el mapa (revisión de #598).
+func TestOneLineAny_NaNKeyKeepsItsValue(t *testing.T) {
+	got := fmt.Sprintf("%v", oneLineAny(map[interface{}]interface{}{math.NaN(): "uno\ndos", "a": "x"}))
+	if got != "map[a:x NaN:uno dos]" {
+		t.Errorf("got %q, want map[a:x NaN:uno dos]", got)
 	}
 }

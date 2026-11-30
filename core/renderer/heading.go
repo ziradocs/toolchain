@@ -210,16 +210,19 @@ func oneLineAny(v interface{}) interface{} {
 		}
 		return out
 	case map[interface{}]interface{}:
-		keys := make([]interface{}, 0, len(x))
-		for k := range x {
-			keys = append(keys, k)
+		// Pares clave y valor, no solo claves: una clave NaN (".nan" en YAML)
+		// no es igual a sí misma y x[k] no la encontraría.
+		type entry struct{ k, v interface{} }
+		entries := make([]entry, 0, len(x))
+		for k, e := range x {
+			entries = append(entries, entry{k, e})
 		}
-		sort.Slice(keys, func(i, j int) bool {
-			return fmt.Sprintf("%T %v", keys[i], keys[i]) < fmt.Sprintf("%T %v", keys[j], keys[j])
+		sort.SliceStable(entries, func(i, j int) bool {
+			return fmt.Sprintf("%T %v", entries[i].k, entries[i].k) < fmt.Sprintf("%T %v", entries[j].k, entries[j].k)
 		})
 		out := make(map[interface{}]interface{}, len(x))
-		for _, k := range keys {
-			out[oneLineAny(k)] = oneLineAny(x[k])
+		for _, e := range entries {
+			out[oneLineAny(e.k)] = oneLineAny(e.v)
 		}
 		return out
 	}
