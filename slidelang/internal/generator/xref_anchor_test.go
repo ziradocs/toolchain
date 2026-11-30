@@ -194,3 +194,27 @@ func TestDeckLabelDoesNotTakeALibraryID(t *testing.T) {
 		t.Errorf("a label that only starts like a viewer id lost its id")
 	}
 }
+
+// Un id de mermaid solo se reserva si el deck tiene un diagrama de mermaid,
+// y flowchart-<nodo>-<n> solo para un nodo de sus flowcharts: sin diagramas,
+// label: "database" lleva su id; con un flowchart de nodo login,
+// flowchart:login-1 lo pierde y flowchart:otro-1 lo conserva.
+func TestDeckLibraryIDsOnlyWithTheLibrary(t *testing.T) {
+	math := func(label string) string {
+		return "<<math>>\nx = 1\nlabel: \"" + label + "\"\n<<end>>\n\n"
+	}
+	front := "---\ntitle: Deck\nmode: flex\n---\n\n# Uno\n\nTexto.\n\n"
+	plain := deckHTML(t, front+math("database")+math("edge1"))
+	for _, id := range []string{"database", "edge1"} {
+		if !strings.Contains(plain, `<div class="slidelang-math-block" id="`+id+`">`) {
+			t.Errorf("a deck with no diagram dropped id=%q", id)
+		}
+	}
+	diagram := deckHTML(t, front+math("database")+math("flowchart:login-1")+math("flowchart:otro-1")+
+		"```mermaid\nflowchart LR\n  login --> panel\n```\n")
+	for id, kept := range map[string]bool{"database": false, "flowchart-login-1": false, "flowchart-otro-1": true} {
+		if got := strings.Contains(diagram, `<div class="slidelang-math-block" id="`+id+`">`); got != kept {
+			t.Errorf("with a flowchart of node login, id=%q drawn = %v, want %v", id, got, kept)
+		}
+	}
+}

@@ -1126,7 +1126,11 @@ and no `_`): fixed ones such as `arrowhead`, `crosshead`, `sequencenumber`, `dat
 marker or symbol the diagram points to with `url(#…)`; a table labeled `arrowhead` used to take
 the arrows of a `sequenceDiagram` on its slide) and numbered ones such as `edge<n>`, `actor<n>`,
 `task<n>`, `node-<n>` and `flowchart-<node>-<n>`, plus the `ctxt-selection<n>` items of MathJax's
-context menu; MathJax's other ids are uppercase (`MJX-…`). Ids Mermaid builds from the names the
+context menu; MathJax's other ids are uppercase (`MJX-…`). They count only when the deck can put
+them in the page: Mermaid's only in a deck with at least one Mermaid diagram,
+`flowchart-<node>-<n>` only for a node of one of its flowcharts (`flowchart:login-1` with a node
+`login`), and MathJax's only in a deck with math MathJax draws (an equation, or `\(…\)`, `\[…\]`
+or `$$…$$` in its text). In a deck without diagrams, `label: "database"` keeps its `id`. Ids Mermaid builds from the names the
 author writes in a diagram (a gantt task id, a state or block name) are not covered: no
 `url(#…)` points to them, so the diagram still draws, but the `id` repeats. Only one slide is shown at a time, so the viewer follows a
 link to an `id` on another slide (a `\ref`, or a link to a heading) by going to that slide and

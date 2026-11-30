@@ -1,0 +1,548 @@
+[
+ {
+  "diagram": "---\ntitle: Flujo\n---\nflowchart TD\n  A{{Hex}} -. punteado .-> x_y & end1\n  2a>Bandera] == grueso ==> paso-1-b{Rombo}\n  paso-1-b[\\Inv\\] --o x_y[/Para/] & Panel -->|si| 1[\\Inv\\] -- texto --> fin[\"Con, coma\"]\n  fin([Estadio]) -. punteado .-> b{Rombo} --- 1[/Para/] --o n1>Bandera]\n  linkStyle 0 stroke:#f00",
+  "nodes": [
+   "1",
+   "2a",
+   "A",
+   "Panel",
+   "b",
+   "end1",
+   "fin",
+   "n1",
+   "paso-1-b",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "flowchart TB\n  A(Redondo) -. punteado .-> x_y[\"Con, coma\"]\n  fin:::rojo -.-> x:::rojo --x c2[[Sub]] -.- a:::rojo\n  subgraph g1 [Grupo]\n    direction LR\n    A --> c2\n  end\n  classDef rojo fill:#f00",
+  "nodes": [
+   "A",
+   "a",
+   "c2",
+   "fin",
+   "x",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "flowchart RL\n  end1([Estadio]) ==> login-page([Estadio]) -.-> 1([Estadio]) ==>|ok| 1[\"Con, coma\"] & 1\n  x_y[/Para/] -- texto --> v[[Sub]] -- texto --> 1[[Sub]]\n  A --x o\n  a([Estadio]) -- texto --> x_y(((Doble))) o--o c2(Redondo) x--x n1[\\Inv\\] & x_y\n  2a == grueso ==> x_y(((Doble))) & paso-1-b\n  a[/Para/] -.-> paso-1-b[\"Con, coma\"] -- texto --> login(((Doble))) <--> x_y[\\Inv\\]\n  subgraph g1 [Grupo]\n    direction LR\n    c2 --> c2\n  end\n  class Panel,Panel rojo\n  click panel \"https://x.com\"",
+  "nodes": [
+   "1",
+   "2a",
+   "A",
+   "a",
+   "c2",
+   "end1",
+   "login",
+   "login-page",
+   "n1",
+   "o",
+   "paso-1-b",
+   "v",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "flowchart BT\n  A(Redondo) -.- Panel[[Sub]] & n1 -.-> panel(((Doble)))\n  n1 ==> 2a[[Sub]] -.- n1[\\Inv\\] --x b>Bandera]\n  fin:::rojo -->|si| Panel(((Doble))) & c2 <--> login-page(Redondo) --> 2a([Estadio])\n  login-page((Círculo)) ==> end1{Rombo}\n  style o fill:#0f0",
+  "nodes": [
+   "2a",
+   "A",
+   "Panel",
+   "b",
+   "c2",
+   "end1",
+   "fin",
+   "login-page",
+   "n1",
+   "o",
+   "panel"
+  ]
+ },
+ {
+  "diagram": "flowchart RL\n  fin([Estadio]) ---> Panel(((Doble)))\n  panel{{Hex}} -- texto --> 2a([Estadio]) o--o login(((Doble))) & o\n  1[Texto] -.-> b[\\Inv\\] --x end1:::rojo\n  subgraph g1 [Grupo]\n    direction LR\n    a --> v\n  end\n  style c2 fill:#0f0\n  linkStyle 0 stroke:#f00",
+  "nodes": [
+   "1",
+   "2a",
+   "Panel",
+   "a",
+   "b",
+   "c2",
+   "end1",
+   "fin",
+   "login",
+   "o",
+   "panel",
+   "v"
+  ]
+ },
+ {
+  "diagram": "%% comentario\nflowchart TB\n  panel((Círculo)) o--o x_y[(Base)] -->|si| end1 --- login([Estadio])\n  subgraph grupo-uno [Grupo]\n    direction LR\n    v --> 1\n  end",
+  "nodes": [
+   "1",
+   "end1",
+   "login",
+   "panel",
+   "v",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "flowchart RL\n  x_y ---> n1(((Doble)))\n  Panel>Bandera] ==> n1[(Base)]\n  classDef rojo fill:#f00",
+  "nodes": [
+   "Panel",
+   "n1",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "flowchart LR\n  login[/Para/] -.- x[Texto] -.-> x>Bandera]\n  b(((Doble))) --- x_y:::rojo <--> x>Bandera]\n  v[(Base)] --x n1 ==>|ok| 2a:::rojo -- texto --> Panel[[Sub]]",
+  "nodes": [
+   "2a",
+   "Panel",
+   "b",
+   "login",
+   "n1",
+   "v",
+   "x",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "flowchart LR\n  c2 -.-> A[\\Inv\\] --> paso-1-b[\"Con, coma\"] -- texto --> v>Bandera]\n  v(Redondo) ---> login-page[Texto]\n  paso-1-b[\\Inv\\] ==>|ok| panel:::rojo --o login{{Hex}} & end1 --x x_y[\\Inv\\]\n  x_y>Bandera] --> login-page:::rojo ==>|ok| x_y[[Sub]] -.-> panel(((Doble)))\n  panel[Texto] -->|si| x_y(Redondo) ==>|ok| o[/Para/]\n  x[(Base)] -->|si| 1[Texto] & v\n  subgraph grupo-uno [Grupo]\n    direction LR\n    o --> x\n  end\n  class end1,c2 rojo\n  click fin \"https://x.com\"",
+  "nodes": [
+   "1",
+   "A",
+   "c2",
+   "end1",
+   "login",
+   "login-page",
+   "o",
+   "panel",
+   "paso-1-b",
+   "v",
+   "x",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "graph LR\n  panel(((Doble))) ==> v(Redondo) o--o a>Bandera] --x a{{Hex}}\n  o --x A[/Para/]\n  b[\\Inv\\] -. punteado .-> v((Círculo)) <--> 2a(Redondo)\n  login-page([Estadio]) == grueso ==> b[Texto] ==>|ok| o((Círculo)) & A\n  fin:::rojo == grueso ==> a[(Base)] -.-> 1[(Base)] & login-page\n  n1[Texto] -->|si| Panel{Rombo} & login -. punteado .-> o[\"Con, coma\"] & o ==>|ok| b[\\Inv\\]",
+  "nodes": [
+   "1",
+   "2a",
+   "A",
+   "Panel",
+   "a",
+   "b",
+   "fin",
+   "login",
+   "login-page",
+   "n1",
+   "o",
+   "panel",
+   "v"
+  ]
+ },
+ {
+  "diagram": "flowchart BT\n  x_y[Texto] --o x(((Doble))) & A\n  A[(Base)] <--> x_y ==>|ok| c2>Bandera]",
+  "nodes": [
+   "A",
+   "c2",
+   "x",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "%% comentario\nflowchart TB\n  login --o o:::rojo --- paso-1-b[Texto]\n  A[Texto] --x panel -.- A{{Hex}} ==>|ok| x_y(((Doble))) & login\n  login:::rojo ==> a(Redondo)\n  class login,n1 rojo",
+  "nodes": [
+   "A",
+   "a",
+   "login",
+   "o",
+   "panel",
+   "paso-1-b",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "flowchart RL\n  x:::rojo ~~~ panel((Círculo))\n  login-page[\\Inv\\] <--> x_y>Bandera] -. punteado .-> o(((Doble))) & paso-1-b ==>|ok| a{Rombo} & Panel\n  style panel fill:#0f0",
+  "nodes": [
+   "Panel",
+   "a",
+   "login-page",
+   "o",
+   "panel",
+   "paso-1-b",
+   "x",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "%% comentario\nflowchart BT\n  paso-1-b[Texto] -.- n1((Círculo)) --x a[\\Inv\\]\n  2a:::rojo -.- login-page(((Doble))) & v --> Panel((Círculo))",
+  "nodes": [
+   "2a",
+   "Panel",
+   "a",
+   "login-page",
+   "n1",
+   "paso-1-b",
+   "v"
+  ]
+ },
+ {
+  "diagram": "graph TD\n  x(((Doble))) ==> o[/Para/] & end1 --- x(((Doble)))\n  x_y{{Hex}} o--o Panel>Bandera]\n  x[(Base)] ---> x[[Sub]]\n  x[\"Con, coma\"] ---> b(Redondo)\n  n1(((Doble))) --o paso-1-b[(Base)] == grueso ==> b{{Hex}}\n  c2 -.-> c2[[Sub]] --x 1{Rombo}\n  subgraph grupo-uno [Grupo]\n    direction LR\n    a --> v\n  end\n  classDef rojo fill:#f00",
+  "nodes": [
+   "1",
+   "Panel",
+   "a",
+   "b",
+   "c2",
+   "end1",
+   "n1",
+   "o",
+   "paso-1-b",
+   "v",
+   "x",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "%% comentario\nflowchart BT\n  1[(Base)] x--x x[/Para/] -.- c2[(Base)]\n  paso-1-b[(Base)] ---> a:::rojo ---> login-page[\\Inv\\]",
+  "nodes": [
+   "1",
+   "a",
+   "c2",
+   "login-page",
+   "paso-1-b",
+   "x"
+  ]
+ },
+ {
+  "diagram": "%% comentario\nflowchart BT\n  x_y>Bandera] == grueso ==> x_y((Círculo))\n  end1((Círculo)) <--> fin[[Sub]]\n  v((Círculo)) -.- A(Redondo) ==> 1(((Doble)))\n  subgraph grupo-uno [Grupo]\n    direction LR\n    fin --> b\n  end\n  classDef rojo fill:#f00",
+  "nodes": [
+   "1",
+   "A",
+   "b",
+   "end1",
+   "fin",
+   "v",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "graph TD\n  paso-1-b[(Base)] ==> Panel[[Sub]] o--o login-page((Círculo)) --o c2[(Base)]\n  login-page[\"Con, coma\"] ==>|ok| panel[/Para/]\n  1{{Hex}} --> 2a{Rombo}\n  b(((Doble))) o--o 1[Texto] <--> 1>Bandera] --- login-page([Estadio])",
+  "nodes": [
+   "1",
+   "2a",
+   "Panel",
+   "b",
+   "c2",
+   "login-page",
+   "panel",
+   "paso-1-b"
+  ]
+ },
+ {
+  "diagram": "flowchart TD\n  c2((Círculo)) ==> paso-1-b[Texto] ==>|ok| 1>Bandera]\n  Panel{Rombo} -- texto --> x{Rombo} -->|si| panel[\\Inv\\]\n  login-page>Bandera] --o Panel[Texto]\n  x([Estadio]) --x fin(((Doble))) -.-> login-page((Círculo))",
+  "nodes": [
+   "1",
+   "Panel",
+   "c2",
+   "fin",
+   "login-page",
+   "panel",
+   "paso-1-b",
+   "x"
+  ]
+ },
+ {
+  "diagram": "%% comentario\nflowchart RL\n  a{{Hex}} -.- login{Rombo} --> 1[(Base)] == grueso ==> 1(Redondo)\n  a>Bandera] --> fin(((Doble))) o--o A[Texto]\n  c2(Redondo) -. punteado .-> o{Rombo}\n  paso-1-b[(Base)] --- b(((Doble))) & 2a\n  Panel:::rojo x--x paso-1-b(Redondo) ==>|ok| v>Bandera]\n  classDef rojo fill:#f00\n  class fin,1 rojo",
+  "nodes": [
+   "1",
+   "2a",
+   "A",
+   "Panel",
+   "a",
+   "b",
+   "c2",
+   "fin",
+   "login",
+   "o",
+   "paso-1-b",
+   "v"
+  ]
+ },
+ {
+  "diagram": "flowchart RL\n  end1[/Para/] --x n1[[Sub]] -->|si| x_y[Texto] --x fin>Bandera]\n  1[Texto] o--o a & b\n  fin ~~~ login-page{Rombo} & b ---> paso-1-b[[Sub]] -. punteado .-> paso-1-b:::rojo\n  subgraph g1 [Grupo]\n    direction LR\n    c2 --> b\n  end\n  click login \"https://x.com\"",
+  "nodes": [
+   "1",
+   "a",
+   "b",
+   "c2",
+   "end1",
+   "fin",
+   "login-page",
+   "n1",
+   "paso-1-b",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "flowchart TD\n  login[(Base)] -.- login:::rojo ==> login{{Hex}} -->|si| Panel((Círculo))\n  login-page{Rombo} x--x login-page[[Sub]] --> a{{Hex}} & b\n  o((Círculo)) -- texto --> login-page((Círculo)) -.-> v\n  subgraph grupo-uno [Grupo]\n    direction LR\n    x --> end1\n  end\n  classDef rojo fill:#f00",
+  "nodes": [
+   "Panel",
+   "a",
+   "b",
+   "end1",
+   "login",
+   "login-page",
+   "o",
+   "v",
+   "x"
+  ]
+ },
+ {
+  "diagram": "flowchart TD\n  paso-1-b[Texto] ==> c2[[Sub]] ==>|ok| c2[(Base)] ==> login(Redondo)\n  x[[Sub]] -. punteado .-> fin[Texto] x--x c2[\\Inv\\] -.-> paso-1-b & o",
+  "nodes": [
+   "c2",
+   "fin",
+   "login",
+   "o",
+   "paso-1-b",
+   "x"
+  ]
+ },
+ {
+  "diagram": "%% comentario\nflowchart TD\n  x_y[/Para/] -.- fin[[Sub]] & n1\n  1>Bandera] -.-> a(((Doble))) --x paso-1-b{{Hex}} -. punteado .-> c2(((Doble)))",
+  "nodes": [
+   "1",
+   "a",
+   "c2",
+   "fin",
+   "n1",
+   "paso-1-b",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "flowchart RL\n  o[\\Inv\\] --> 1{{Hex}}\n  2a:::rojo -. punteado .-> b[\\Inv\\] & end1 -. punteado .-> A([Estadio])\n  a(Redondo) x--x a>Bandera]\n  end1:::rojo --x 1[[Sub]] & login\n  2a[\"Con, coma\"] --o x[/Para/] --> panel{{Hex}} -.-> b([Estadio])\n  panel[(Base)] --x b([Estadio]) x--x panel & 1 -->|si| login-page[[Sub]] & 2a\n  subgraph g1 [Grupo]\n    direction LR\n    paso-1-b --> login\n  end\n  classDef rojo fill:#f00",
+  "nodes": [
+   "1",
+   "2a",
+   "A",
+   "a",
+   "b",
+   "end1",
+   "login",
+   "login-page",
+   "o",
+   "panel",
+   "paso-1-b",
+   "x"
+  ]
+ },
+ {
+  "diagram": "flowchart RL\n  login[/Para/] --> 1:::rojo x--x A:::rojo & v\n  1[(Base)] == grueso ==> fin[\\Inv\\] --o b[\\Inv\\]\n  1 o--o c2{{Hex}} & a ~~~ a[Texto] ==>|ok| paso-1-b[\\Inv\\] & fin\n  login[/Para/] --> paso-1-b[[Sub]] --> x_y(Redondo)\n  Panel[Texto] ---> panel([Estadio]) ~~~ login-page(((Doble))) ~~~ paso-1-b{Rombo}\n  fin(Redondo) --o login-page[\"Con, coma\"] x--x a((Círculo)) & x_y ---> c2[\\Inv\\] & fin\n  classDef rojo fill:#f00\n  style c2 fill:#0f0",
+  "nodes": [
+   "1",
+   "A",
+   "Panel",
+   "a",
+   "b",
+   "c2",
+   "fin",
+   "login",
+   "login-page",
+   "panel",
+   "paso-1-b",
+   "v",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "flowchart TB\n  n1(((Doble))) == grueso ==> fin ---> A[\"Con, coma\"]\n  panel[\\Inv\\] ---> b([Estadio]) & x_y\n  login{Rombo} x--x Panel{{Hex}} -- texto --> c2[[Sub]] -->|si| n1>Bandera]\n  A[(Base)] --- x[[Sub]] & x\n  login-page[(Base)] ---> paso-1-b((Círculo)) -.- c2((Círculo)) x--x x_y[Texto]\n  linkStyle 0 stroke:#f00",
+  "nodes": [
+   "A",
+   "Panel",
+   "b",
+   "c2",
+   "fin",
+   "login",
+   "login-page",
+   "n1",
+   "panel",
+   "paso-1-b",
+   "x",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "flowchart TB\n  end1[(Base)] --- 2a\n  a o--o b[/Para/]\n  style panel fill:#0f0",
+  "nodes": [
+   "2a",
+   "a",
+   "b",
+   "end1",
+   "panel"
+  ]
+ },
+ {
+  "diagram": "graph LR\n  n1(((Doble))) o--o x{Rombo} & login\n  subgraph grupo-uno [Grupo]\n    direction LR\n    2a --> 2a\n  end",
+  "nodes": [
+   "2a",
+   "login",
+   "n1",
+   "x"
+  ]
+ },
+ {
+  "diagram": "---\ntitle: Flujo\n---\nflowchart LR\n  login-page[Texto] ~~~ paso-1-b([Estadio]) ---> Panel[(Base)]\n  fin[[Sub]] x--x paso-1-b --- 1[\\Inv\\] -.-> n1{Rombo}\n  login-page[(Base)] --- 1(Redondo) --- b((Círculo)) & b ==>|ok| a[[Sub]] & x_y",
+  "nodes": [
+   "1",
+   "Panel",
+   "a",
+   "b",
+   "fin",
+   "login-page",
+   "n1",
+   "paso-1-b",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "graph TD\n  fin[/Para/] -.-> paso-1-b[\\Inv\\] & fin ==>|ok| x[[Sub]]\n  x{Rombo} == grueso ==> A[/Para/]\n  x_y{Rombo} -.-> b{Rombo} -.- 2a[(Base)] x--x login([Estadio]) & 2a\n  subgraph grupo-uno [Grupo]\n    direction LR\n    A --> 1\n  end",
+  "nodes": [
+   "1",
+   "2a",
+   "A",
+   "b",
+   "fin",
+   "login",
+   "paso-1-b",
+   "x",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "flowchart LR\n  panel{Rombo} x--x o[[Sub]] == grueso ==> v & o\n  class n1,fin rojo",
+  "nodes": [
+   "o",
+   "panel",
+   "v"
+  ]
+ },
+ {
+  "diagram": "flowchart TB\n  Panel -- texto --> end1[\"Con, coma\"] & Panel o--o a([Estadio])\n  o[[Sub]] ~~~ a[[Sub]] ---> 2a:::rojo x--x c2([Estadio])\n  n1{Rombo} --o b{Rombo} -.- x_y((Círculo))\n  login-page --- login[\\Inv\\] --x 2a(Redondo) ~~~ b([Estadio])\n  x{Rombo} == grueso ==> login",
+  "nodes": [
+   "2a",
+   "Panel",
+   "a",
+   "b",
+   "c2",
+   "end1",
+   "login",
+   "login-page",
+   "n1",
+   "o",
+   "x",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "graph LR\n  a[(Base)] o--o 1[[Sub]] ---> A>Bandera]\n  paso-1-b{Rombo} x--x 1{Rombo} x--x o[/Para/] -->|si| login(((Doble)))\n  panel([Estadio]) -. punteado .-> panel[[Sub]] -. punteado .-> a:::rojo & o o--o v[Texto] & a\n  x_y[/Para/] --- b[\"Con, coma\"]\n  paso-1-b[\\Inv\\] -. punteado .-> o\n  n1[(Base)] --> paso-1-b[Texto] --> x_y([Estadio])\n  classDef rojo fill:#f00",
+  "nodes": [
+   "1",
+   "A",
+   "a",
+   "b",
+   "login",
+   "n1",
+   "o",
+   "panel",
+   "paso-1-b",
+   "v",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "flowchart BT\n  login-page[Texto] == grueso ==> 2a([Estadio])\n  A>Bandera] ~~~ x:::rojo",
+  "nodes": [
+   "2a",
+   "A",
+   "login-page",
+   "x"
+  ]
+ },
+ {
+  "diagram": "%% comentario\nflowchart RL\n  b[\"Con, coma\"] -. punteado .-> x[(Base)] -- texto --> v((Círculo))\n  fin[\\Inv\\] ~~~ a:::rojo\n  login-page[Texto] ==> Panel -. punteado .-> 1[Texto]\n  classDef rojo fill:#f00\n  class paso-1-b,v rojo",
+  "nodes": [
+   "1",
+   "Panel",
+   "a",
+   "b",
+   "fin",
+   "login-page",
+   "v",
+   "x"
+  ]
+ },
+ {
+  "diagram": "graph LR\n  2a[[Sub]] ~~~ x_y[(Base)] ==>|ok| o[\\Inv\\] & a --- panel[[Sub]]\n  c2[/Para/] -- texto --> login(Redondo)\n  paso-1-b{Rombo} ~~~ x_y:::rojo\n  n1[[Sub]] == grueso ==> panel(((Doble))) -.-> paso-1-b[[Sub]] -->|si| 1 & end1\n  Panel[\"Con, coma\"] ---> 1[(Base)]\n  x_y((Círculo)) --- end1[Texto]\n  subgraph g1 [Grupo]\n    direction LR\n    a --> c2\n  end",
+  "nodes": [
+   "1",
+   "2a",
+   "Panel",
+   "a",
+   "c2",
+   "end1",
+   "login",
+   "n1",
+   "o",
+   "panel",
+   "paso-1-b",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "graph LR\n  Panel[(Base)] --x a[[Sub]] & b --o n1[/Para/] & v\n  c2>Bandera] x--x n1(((Doble))) --> x:::rojo & fin\n  o(((Doble))) x--x paso-1-b[\"Con, coma\"] <--> a[\\Inv\\]\n  fin[(Base)] --x o[[Sub]] --> end1[[Sub]] & n1\n  b[(Base)] == grueso ==> x[/Para/]\n  classDef rojo fill:#f00\n  class paso-1-b,b rojo",
+  "nodes": [
+   "Panel",
+   "a",
+   "b",
+   "c2",
+   "end1",
+   "fin",
+   "n1",
+   "o",
+   "paso-1-b",
+   "v",
+   "x"
+  ]
+ },
+ {
+  "diagram": "flowchart RL\n  login-page[Texto] -. punteado .-> n1((Círculo)) & 2a ~~~ n1>Bandera] & Panel\n  1(Redondo) -. punteado .-> 1(Redondo) -- texto --> b[(Base)]\n  A([Estadio]) -. punteado .-> o:::rojo -- texto --> panel:::rojo -->|si| paso-1-b[[Sub]]\n  1:::rojo --- v(Redondo) & login-page\n  login-page[Texto] o--o end1(Redondo)\n  subgraph grupo-uno [Grupo]\n    direction LR\n    x_y --> A\n  end\n  classDef rojo fill:#f00\n  linkStyle 0 stroke:#f00",
+  "nodes": [
+   "1",
+   "2a",
+   "A",
+   "Panel",
+   "b",
+   "end1",
+   "login-page",
+   "n1",
+   "o",
+   "panel",
+   "paso-1-b",
+   "v",
+   "x_y"
+  ]
+ },
+ {
+  "diagram": "graph LR\n  x_y>Bandera] --> A[\\Inv\\] -- texto --> A[(Base)]\n  subgraph g1 [Grupo]\n    direction LR\n    v --> x_y\n  end\n  classDef rojo fill:#f00",
+  "nodes": [
+   "A",
+   "v",
+   "x_y"
+  ]
+ }
+]

@@ -19,7 +19,7 @@ import (
 // mismo id.
 const viewerIDsDeck = "---\ntitle: Deck\nmode: flex\n---\n\n# Uno\n\nVer \\ref{next-slide-btn}, \\ref{Next Slide Btn}, \\ref{arrowhead} y \\ref{Fig: A!}.\n\n" +
 	"# Dos\n\n<<math>>\nx = 1\nlabel: \"next-slide-btn\"\n<<end>>\n\n<<math>>\ny = 2\nlabel: \"Next Slide Btn\"\n<<end>>\n\n" +
-	"<<math>>\nz = 3\nlabel: \"arrowhead\"\n<<end>>\n\n<<math>>\na = 1\nlabel: \"fig:a\"\n<<end>>\n\n<<math>>\nb = 2\nlabel: \"Fig: A!\"\n<<end>>\n"
+	"<<math>>\nz = 3\nlabel: \"arrowhead\"\n<<end>>\n\n<<math>>\na = 1\nlabel: \"fig:a\"\n<<end>>\n\n<<math>>\nb = 2\nlabel: \"Fig: A!\"\n<<end>>\n\n```mermaid\nsequenceDiagram\n  A->>B: hola\n```\n"
 
 // anchorRules cuenta los avisos ANCHOR* por regla y anota sus líneas.
 func anchorRules(diags []diagnostics.Diagnostic) map[string][]int {

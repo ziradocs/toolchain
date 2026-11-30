@@ -690,8 +690,9 @@ func (g *Generator) renderHTML(presentationConfig *PresentationConfig, htmlConte
 	}, g.logger, presentationConfig.RenderContext)
 	// Una etiqueta con el id de un elemento del visor no le gana a ese
 	// elemento (ANCHOR005 avisa).
+	use := templateBuilder.LibraryUseOf(presentationConfig.AST)
 	templateData.DropLabelAnchors(func(id string) bool {
-		_, reserved := templateBuilder.ViewerID(id)
+		_, reserved := templateBuilder.ViewerID(id, use)
 		return reserved
 	})
 
