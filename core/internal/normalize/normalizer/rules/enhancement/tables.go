@@ -142,7 +142,10 @@ func tableRowLines(lines []string, special, math []bool) []bool {
 	for i, raw := range lines {
 		line := strings.TrimSpace(raw)
 		if inMath {
-			inMath = elements.DollarLineClass(line) == elements.DollarLineNone
+			// Un "$$x = 1" detiene el bloque y abre otro: sigue en math.
+			_, _, oneLine := elements.SplitDollarLine(strings.TrimSpace(strings.TrimPrefix(line, "$$")), false)
+			c := elements.DollarLineClass(line)
+			inMath = c == elements.DollarLineNone || c == elements.DollarLineStop && strings.HasPrefix(line, "$$") && !oneLine
 			started, header = false, false
 			continue
 		}

@@ -301,6 +301,12 @@ func stripTags(s string) string {
 
 func formatFlexCode(e *ast.CodeElement) (string, error) {
 	info := e.Language
+	if info == "math" && e.Filename == "" {
+		// Una cerca ```math cerrada es una ecuación en flex: escrita así, el
+		// código (un ```math sin cierre, que el parser lee como código hasta
+		// el final) se volvería a leer como fórmula.
+		return "", newUnsupported("code", "a code block whose language is exactly \"math\" reads back as an equation in DocLang flex; use the strict dialect (--strict)")
+	}
 	if e.Filename != "" {
 		if err := checkCodeFilename(e); err != nil {
 			return "", err

@@ -154,16 +154,24 @@ func mathLineClass(form int, raw string) int {
 //   - una línea que empieza con "$$" y es una fórmula de una línea
 //     ("$$ F $$", "$$x$$.") detiene el bloque sin ser de él: el bloque no
 //     llega a su cierre y esa línea es otra fórmula;
-//   - cualquier otra que empieza con "$$" lo cierra, y lo que sigue al "$$"
-//     es lo de después de la fórmula ("$$.", "$$, donde");
-//   - una que termina en "$$" lo cierra ("x $$", "$$", "$$$$");
+//   - una que empieza con "$$" y sigue con prosa lo cierra, y la prosa es lo
+//     de después de la fórmula ("$$.", "$$, donde", ver DollarClosingTail);
+//   - una que empieza con "$$" y sigue con LaTeX ("$$ \begin{aligned}",
+//     "$$x = 1") abre otra fórmula: detiene el bloque, como una de una línea;
+//   - una que termina en "$$" lo cierra ("x $$", "$$", "$$$$", "$$ $$");
 //   - un "---" lo detiene.
 func DollarLineClass(t string) int {
-	if strings.HasPrefix(t, "$$") && t != "$$" && t != "$$$$" {
-		if _, _, oneLine := SplitDollarLine(strings.TrimSpace(t[2:]), false); oneLine {
+	if strings.HasPrefix(t, "$$") && t != "$$" {
+		rest := strings.TrimSpace(t[2:])
+		if rest != "$$" {
+			if _, _, oneLine := SplitDollarLine(rest, false); oneLine {
+				return mathLineStop
+			}
+			if _, ok := DollarClosingTail(t); ok {
+				return mathLineClose
+			}
 			return mathLineStop
 		}
-		return mathLineClose
 	}
 	switch {
 	case strings.HasSuffix(t, "$$"):
@@ -172,6 +180,49 @@ func DollarLineClass(t string) int {
 		return mathLineStop
 	}
 	return mathLineNone
+}
+
+// DollarClosingTail dice si la línea t (recortada), dentro de un bloque $$
+// abierto, lo cierra con el "$$" del principio, y qué sigue a ese "$$": el
+// texto de después de la fórmula. Lo que sigue tiene que ser prosa, no LaTeX:
+// empieza con puntuación ("$$.", "$$, donde $x^2$ es …"), o no tiene "\",
+// "^", "_", "=", "{", "}", "&", "<", ">" ni "|" fuera de un $…$ en línea
+// ("$$ y la energía"). Una línea "$$ \begin{aligned}" o "$$x = 1" abre otra
+// fórmula; sin esta regla cerraba la de arriba y la fórmula nueva salía como
+// texto. Un cierre "$$" a secas o "$$ $$" no lleva texto después (los cierra
+// el "$$" del final).
+func DollarClosingTail(t string) (string, bool) {
+	if !strings.HasPrefix(t, "$$") || t == "$$" {
+		return "", false
+	}
+	rest := strings.TrimSpace(t[2:])
+	if rest == "$$" || strings.Contains(rest, "$$") {
+		return "", false
+	}
+	if strings.ContainsRune(".,;:!?", rune(rest[0])) {
+		return rest, true
+	}
+	if strings.ContainsAny(stripInlineMath(rest), `\^_={}&<>|`) {
+		return "", false
+	}
+	return rest, true
+}
+
+// stripInlineMath quita de s lo que va entre un par de "$" (matemática en
+// línea en la prosa, que el renderer deja como texto).
+func stripInlineMath(s string) string {
+	var b strings.Builder
+	in := false
+	for _, r := range s {
+		if r == '$' {
+			in = !in
+			continue
+		}
+		if !in {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // Clases de DollarLineClass, para quien la usa fuera del paquete.

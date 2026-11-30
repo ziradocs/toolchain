@@ -412,3 +412,40 @@ func TestFlexNodeIDAboveAFormulaWithTextAfter(t *testing.T) {
 		}
 	}
 }
+
+// Una línea que empieza con "$$" y sigue con LaTeX ("$$ \begin{aligned}",
+// "$$x = 1") abre otra fórmula: dentro de un bloque $$ sin cierre lo detiene
+// (MATH002) en vez de cerrarlo. Antes lo cerraba, y la fórmula nueva salía
+// como texto (q1, q2 de la revisión de #590). El cierre con prosa después
+// ("$$.", "$$, donde $x^2$ es", "$$ y texto") sigue cerrando.
+func TestFlexDollarLineWithLatexOpensAFormula(t *testing.T) {
+	for body, want := range map[string]string{
+		"# A\n\n$$\nE = mc^2\n\nTexto.\n\n$$ \\begin{aligned}\na &= b \\\\\nc &= d\n\\end{aligned} $$\n\nFin.\n": "math:E = mc^2\n\nTexto. | math:\\begin{aligned}\na &= b \\\\\nc &= d\n\\end{aligned} | text:Fin.",
+		"# A\n\n$$\nE = mc^2\n\nTexto.\n\n$$x = 1\n$$\n\nFin.\n":                                                 "math:E = mc^2\n\nTexto. | math:x = 1 | text:Fin.",
+	} {
+		for file, src := range flexSources(body) {
+			doc, diags := parseFlexSource(t, src, file, false)
+			blocks := flexBlocks(doc)
+			if got := strings.Join(blocks[0].elements, " | "); got != want {
+				t.Errorf("%s: elements %q, want %q", file, got, want)
+			}
+			n := 0
+			for _, d := range diags {
+				if d.RuleID == elements.UnclosedMathRuleID {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Errorf("%s: want one MATH002, got %d", file, n)
+			}
+		}
+	}
+	for t2, want := range map[string]bool{
+		"$$.": true, "$$, donde $x^2$ es": true, "$$ y texto": true, "$$ donde E": true,
+		"$$ \\begin{aligned}": false, "$$x = 1": false, "$$ a^2": false, "$$ $$": false, "$$": false,
+	} {
+		if _, got := elements.DollarClosingTail(t2); got != want {
+			t.Errorf("DollarClosingTail(%q) = %v, want %v", t2, got, want)
+		}
+	}
+}
