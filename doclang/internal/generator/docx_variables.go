@@ -74,7 +74,10 @@ func flatVariables(variables map[string]interface{}) map[string]interface{} {
 				flat[k2] = v2
 			}
 		}
-		flat[k] = docxFlatAny(v)
+		// Los textos de adentro primero, para que el salto final de uno no
+		// deje un espacio antes del "]"; después lo que quede en el texto
+		// entero, como el salto de una clave de mapa.
+		flat[k] = docxFlatten(fmt.Sprintf("%v", docxFlatAny(v)))
 	}
 	if flat == nil {
 		return variables
@@ -692,8 +695,8 @@ func checklistItemsWithVariables(items []ast.ChecklistItem, f func(string) strin
 	return out
 }
 
-// docxFlatAny es v con cada texto, también los de una lista o un mapa a
-// cualquier profundidad, escrito en una línea (docxFlatten): así "%v" de una
+// docxFlatAny es v con cada texto, también los de una lista o un mapa (claves
+// incluidas) a cualquier profundidad, escrito en una línea (docxFlatten): así "%v" de una
 // lista ["uno\ndos\n"] es "[uno dos]" y no "[uno dos ]".
 func docxFlatAny(v interface{}) interface{} {
 	switch x := v.(type) {
@@ -708,13 +711,13 @@ func docxFlatAny(v interface{}) interface{} {
 	case map[string]interface{}:
 		out := make(map[string]interface{}, len(x))
 		for k, e := range x {
-			out[k] = docxFlatAny(e)
+			out[docxFlatten(k)] = docxFlatAny(e)
 		}
 		return out
 	case map[interface{}]interface{}:
 		out := make(map[interface{}]interface{}, len(x))
 		for k, e := range x {
-			out[k] = docxFlatAny(e)
+			out[docxFlatAny(k)] = docxFlatAny(e)
 		}
 		return out
 	}

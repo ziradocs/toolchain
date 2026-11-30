@@ -522,8 +522,9 @@ func TestPPTXFlatVariables_OneLineValues(t *testing.T) {
 		"l": []interface{}{"uno\ndos\n"},
 		"m": map[string]interface{}{"k": "a\r\n\r\nb"},
 		"s": "sin saltos",
+		"c": map[string]interface{}{"a\nb": map[string]interface{}{"c\n": "x"}},
 	})
-	for k, want := range map[string]string{"v": "uno dos", "e": "uno dos", "l": "[uno dos]", "m": "map[k:a b]", "s": "sin saltos"} {
+	for k, want := range map[string]string{"v": "uno dos", "e": "uno dos", "l": "[uno dos]", "m": "map[k:a b]", "s": "sin saltos", "c": "map[a b:map[c:x]]"} {
 		if got := fmt.Sprintf("%v", flat[k]); got != want {
 			t.Errorf("%s: got %q, want %q", k, got, want)
 		}

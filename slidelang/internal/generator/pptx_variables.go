@@ -92,7 +92,10 @@ func pptxFlatVariables(variables map[string]interface{}) map[string]interface{} 
 				flat[k2] = v2
 			}
 		}
-		flat[k] = pptxFlatAny(val)
+		// Los textos de adentro primero, para que el salto final de uno no
+		// deje un espacio antes del "]"; después lo que quede en el texto
+		// entero, como el salto de una clave de mapa (revisión de #594).
+		flat[k] = pptxFlatten(fmt.Sprintf("%v", pptxFlatAny(val)))
 	}
 	if flat == nil {
 		return variables
@@ -300,8 +303,8 @@ func pptxChecklistItemsWithVariables(items []ast.ChecklistItem, f func(string) s
 	return out
 }
 
-// pptxFlatAny es v con cada texto, también los de una lista o un mapa a
-// cualquier profundidad, escrito en una línea (pptxFlatten): así "%v" de una
+// pptxFlatAny es v con cada texto, también los de una lista o un mapa (claves
+// incluidas) a cualquier profundidad, escrito en una línea (pptxFlatten): así "%v" de una
 // lista ["uno\ndos\n"] es "[uno dos]" y no "[uno dos ]".
 func pptxFlatAny(v interface{}) interface{} {
 	switch x := v.(type) {
@@ -316,13 +319,13 @@ func pptxFlatAny(v interface{}) interface{} {
 	case map[string]interface{}:
 		out := make(map[string]interface{}, len(x))
 		for k, e := range x {
-			out[k] = pptxFlatAny(e)
+			out[pptxFlatten(k)] = pptxFlatAny(e)
 		}
 		return out
 	case map[interface{}]interface{}:
 		out := make(map[interface{}]interface{}, len(x))
 		for k, e := range x {
-			out[k] = pptxFlatAny(e)
+			out[pptxFlatAny(k)] = pptxFlatAny(e)
 		}
 		return out
 	}

@@ -47,7 +47,10 @@ func headingVariables(variables map[string]interface{}) map[string]interface{} {
 		if flat == nil {
 			flat = maps.Clone(variables)
 		}
-		flat[k] = oneLineAny(v)
+		// Los textos de adentro primero, para que el salto final de uno no
+		// deje un espacio antes del "]"; después lo que quede en el texto
+		// entero, como el salto de una clave de mapa.
+		flat[k] = oneLineValue(fmt.Sprintf("%v", oneLineAny(v)))
 	}
 	if flat == nil {
 		return variables
@@ -185,8 +188,8 @@ func renderHeadingElement(elem *ast.HeadingElement, variables map[string]interfa
 	return renderTextElement(LegacyHeadingElement(elem), variables)
 }
 
-// oneLineAny es v con cada texto, también los de una lista o un mapa a
-// cualquier profundidad, escrito en una línea (oneLineValue): así "%v" de una
+// oneLineAny es v con cada texto, también los de una lista o un mapa (claves
+// incluidas) a cualquier profundidad, escrito en una línea (oneLineValue): así "%v" de una
 // lista ["uno\ndos\n"] es "[uno dos]" y no "[uno dos ]".
 func oneLineAny(v interface{}) interface{} {
 	switch x := v.(type) {
@@ -201,13 +204,13 @@ func oneLineAny(v interface{}) interface{} {
 	case map[string]interface{}:
 		out := make(map[string]interface{}, len(x))
 		for k, e := range x {
-			out[k] = oneLineAny(e)
+			out[oneLineValue(k)] = oneLineAny(e)
 		}
 		return out
 	case map[interface{}]interface{}:
 		out := make(map[interface{}]interface{}, len(x))
 		for k, e := range x {
-			out[k] = oneLineAny(e)
+			out[oneLineAny(k)] = oneLineAny(e)
 		}
 		return out
 	}

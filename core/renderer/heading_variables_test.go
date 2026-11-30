@@ -276,6 +276,7 @@ func TestHeadingVariables_ListAndMapValuesAreOneLine(t *testing.T) {
 	}{
 		"lista": {[]interface{}{"uno\ndos\n"}, `<h2 id="h-l">H [uno dos] fin</h2>`},
 		"mapa":  {map[string]interface{}{"k": "uno\n\ndos"}, `<h2 id="h-l">H map[k:uno dos] fin</h2>`},
+		"clave": {map[string]interface{}{"a\nb": "x"}, `<h2 id="h-l">H map[a b:x] fin</h2>`},
 	} {
 		for _, literal := range []bool{false, true} {
 			vars := map[string]interface{}{"l": tc.value}
