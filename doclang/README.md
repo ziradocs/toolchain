@@ -228,7 +228,8 @@ The title of a build is, in this order:
    title from its sections (X is a numbered section) and falls to the file name;
 3. the input file name without its extension;
 4. nothing, for an in-memory source (the MCP `preview` tool), whose `<title>` is then
-   `Document`.
+   `Document` and whose page-view header and footer stay empty, also with a `title:` of only
+   spaces (before, that one left the `<title>` blank).
 
 The rule is the same with or without frontmatter, and the same in every format: it goes to the
 `<title>` and the page-view header and footer in HTML, the document title (`/Title`) and the

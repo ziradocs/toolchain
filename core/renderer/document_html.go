@@ -186,6 +186,19 @@ func GenerateDocumentHTML(doc *ast.AST, opts DocumentHTMLOptions, ctx *RenderCon
 	return html.String()
 }
 
+// declaredDocumentTitle es el `title:` del frontmatter, o "" si no hay o es de
+// puros espacios: uno así cuenta como no declarado, como en doclang
+// (declaredTitle). Sin opts.Title, el <title> cae entonces a "Document" y el
+// encabezado y el pie de la vista de página quedan vacíos, igual que sin
+// `title:`. Antes un `title: "   "` dejaba el <title> en blanco en la vista
+// previa del MCP, la única salida de doclang que llega sin título resuelto.
+func declaredDocumentTitle(doc *ast.AST) string {
+	if doc.FrontMatter == nil || strings.TrimSpace(doc.FrontMatter.Title) == "" {
+		return ""
+	}
+	return doc.FrontMatter.Title
+}
+
 // generateDocumentHeader genera el header HTML con estilos. cspNonce, si no
 // está vacío, se emite como <meta http-equiv="Content-Security-Policy"> y
 // debe ser el mismo nonce usado para cada <style>/<script> inline del
@@ -194,8 +207,8 @@ func GenerateDocumentHTML(doc *ast.AST, opts DocumentHTMLOptions, ctx *RenderCon
 // remotas permitidas) en vez de BuildDefaultOutputCSP.
 func generateDocumentHeader(doc *ast.AST, opts DocumentHTMLOptions, cspNonce string, offlineCSP bool, logger util.Logger) string {
 	title := opts.Title
-	if title == "" && doc.FrontMatter != nil && doc.FrontMatter.Title != "" {
-		title = doc.FrontMatter.Title
+	if title == "" {
+		title = declaredDocumentTitle(doc)
 	}
 	if title == "" {
 		title = "Document"
@@ -2101,8 +2114,8 @@ func generateDocumentBody(doc *ast.AST, opts DocumentHTMLOptions, variables map[
 
 	// Get document title for headers
 	docTitle := opts.Title
-	if docTitle == "" && doc.FrontMatter != nil && doc.FrontMatter.Title != "" {
-		docTitle = doc.FrontMatter.Title
+	if docTitle == "" {
+		docTitle = declaredDocumentTitle(doc)
 	}
 
 	// Page-view mode: wrap content in page containers

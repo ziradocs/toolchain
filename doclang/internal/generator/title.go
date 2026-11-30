@@ -32,7 +32,10 @@ import (
 //  3. El nombre del archivo sin extensión, si se construyó desde un archivo
 //     (sourcePath no vacío).
 //  4. Vacío: una fuente en memoria (la vista previa del MCP) sin `title:` ni
-//     `#`. El renderer de core pone entonces "Document" en el <title>.
+//     `#`. El renderer de core pone entonces "Document" en el <title> y deja
+//     vacíos el encabezado y el pie de la vista de página, también con un
+//     `title:` de puros espacios (desde el core siguiente a v2.63.0; antes ese
+//     dejaba el <title> en blanco).
 //
 // Antes, un frontmatter sin `title:` cortaba en el paso 1 con un título
 // vacío: el <title> y el /Title decían "Document" mientras el dc:title
