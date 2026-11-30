@@ -197,3 +197,70 @@ func TestProcessVariablesEscapeValues_SkipsTags(t *testing.T) {
 		t.Error("el valor sustituido no se escapó")
 	}
 }
+
+// Un valor con saltos de línea (un bloque `|` de YAML) en un encabezado se
+// escribía de tres formas: un `##` con <br> en el HTML y su TOC, el mismo
+// `##` con el salto crudo cuando llegaba sin su fuente (--filter), y un
+// título de sección con el salto crudo. Ahora cada salto es un espacio en
+// todos los caminos, con y sin la opción de código literal, y los ids no
+// cambian.
+func TestHeadingVariables_LineBreaksInAValueAreSpaces(t *testing.T) {
+	pos := diagnostics.NewPosition(1, 1)
+	for _, value := range []string{"uno\ndos\n", "uno\r\ndos\r\n", "uno\rdos\r"} {
+		for _, literal := range []bool{false, true} {
+			vars := map[string]interface{}{"v": value}
+			if literal {
+				vars = withLiteralCode(vars)
+			}
+			const want = `<h2 id="h-v">H uno dos  más</h2>`
+
+			legacy := LegacyHeadingElement(ast.NewHeadingElement(pos, 2, "H {{v}} más", "h-v"))
+			if got := HeadingContentHTML(legacy, vars); got != want {
+				t.Errorf("%q literal=%v: con fuente\n got %q\nwant %q", value, literal, got, want)
+			}
+			filtered := ast.NewRawHTMLTextElement(pos, `<h2 id="h-v">H {{v}} más</h2>`)
+			filtered.Level = 2
+			if got := HeadingContentHTML(filtered, vars); got != want {
+				t.Errorf("%q literal=%v: sin fuente (--filter)\n got %q\nwant %q", value, literal, got, want)
+			}
+			typed := ast.NewHeadingElement(pos, 2, "[H {{v}}]{lang=fr}", "h-v")
+			populateElementHTML(typed, vars)
+			populateElementLangRuns(typed, vars)
+			if !strings.Contains(typed.TextHTML, "H uno dos ") || strings.Contains(typed.TextHTML, "<br>") {
+				t.Errorf("%q literal=%v: TextHTML %q", value, literal, typed.TextHTML)
+			}
+			if len(typed.LangRuns) != 1 || typed.LangRuns[0].Text != "H uno dos " {
+				t.Errorf("%q literal=%v: LangRuns %#v", value, literal, typed.LangRuns)
+			}
+
+			block := ast.ContentBlock{Elements: []ast.Element{filtered}}
+			if subs := extractSubsections(block, 3, vars); len(subs) != 1 || subs[0].Title != "H uno dos  más" {
+				t.Errorf("%q literal=%v: TOC %#v", value, literal, subs)
+			}
+		}
+	}
+
+	// Un título de sección, en el cuerpo y en el TOC, con el id de siempre.
+	doc := &ast.AST{
+		FrontMatter: &ast.FrontMatterNode{Variables: map[string]interface{}{"v": "uno\ndos\n"}},
+		ContentBlocks: []ast.ContentBlock{{
+			BlockType: "section",
+			Title:     "Cap {{v}}",
+			Elements:  []ast.Element{ast.NewTextElement(pos, "texto")},
+		}},
+	}
+	html := GenerateDocumentHTML(doc, DocumentHTMLOptions{TOC: true}, nil)
+	if !strings.Contains(html, `<h1 id="cap-unodos">Cap uno dos </h1>`) {
+		t.Errorf("section title: %s", heading1(html))
+	}
+	if strings.Contains(html, "Cap uno\ndos") || strings.Contains(html, "uno<br>dos") {
+		t.Errorf("a line break of the value is left in the HTML")
+	}
+}
+
+func heading1(html string) string {
+	if i := strings.Index(html, "<h1 "); i >= 0 {
+		return html[i:min(len(html), i+80)]
+	}
+	return "(no <h1>)"
+}

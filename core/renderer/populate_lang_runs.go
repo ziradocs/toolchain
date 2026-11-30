@@ -140,7 +140,7 @@ func populateElementLangRuns(element ast.Element, variables map[string]interface
 	case *ast.HeadingElement:
 		// Se deriva del HTML del encabezado, igual que su forma legada, para
 		// que las dos formas reporten exactamente los mismos runs.
-		text, marks := proseLineMarkdownVariables(elem.Text, variables)
+		text, marks := proseLineMarkdownVariables(elem.Text, headingVariables(variables))
 		// Las marcas de los valores se deshacen en el Text de cada run, como
 		// texto: el backtick y el salto de línea vuelven como tales.
 		elem.LangRuns, elem.DiscardedLangRuns = extractLangRuns(HeadingHTML(elem.Level, text, elem.Anchor), true, variables)

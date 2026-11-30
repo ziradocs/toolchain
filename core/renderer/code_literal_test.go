@@ -537,12 +537,13 @@ func TestPopulateLangRuns_ListItemsLikeTheHTML(t *testing.T) {
 	}
 }
 
-// El LangRun de un encabezado recibe el backtick y el salto de línea del
-// valor como texto, igual que los demás caminos.
+// El LangRun de un encabezado recibe el backtick del valor como texto, igual
+// que los demás caminos, y el salto de línea como el espacio con que el
+// encabezado lo escribe (headingVariables).
 func TestPopulateLangRuns_HeadingValueMarks(t *testing.T) {
 	el := &ast.HeadingElement{Level: 2, Text: "[a {{v}}]{lang=fr}", Anchor: "h"}
 	PopulateLangRunsWithOptions(newTestDoc(el), map[string]interface{}{"v": "b`c\nd"}, InlineHTMLOptions{LiteralCode: true})
-	if len(el.LangRuns) != 1 || el.LangRuns[0].Text != "a b`c\nd" {
+	if len(el.LangRuns) != 1 || el.LangRuns[0].Text != "a b`c d" {
 		t.Errorf("LangRuns %#v", el.LangRuns)
 	}
 }

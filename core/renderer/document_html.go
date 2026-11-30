@@ -1744,7 +1744,7 @@ func generateDocumentTOC(doc *ast.AST, opts DocumentHTMLOptions, variables map[s
 		title, numbered := resolveSectionTitle(slide)
 
 		if title != "" {
-			titleProcessed := proseLineVariables(title, variables)
+			titleProcessed := proseLineVariables(title, headingVariables(variables))
 			anchor := sectionAnchors[i]
 			titleEscaped := EscapeHTML(titleProcessed)
 
@@ -2118,7 +2118,7 @@ func generateDocumentBody(doc *ast.AST, opts DocumentHTMLOptions, variables map[
 		title, numbered := resolveSectionTitle(slide)
 
 		if title != "" {
-			titleProcessed := proseLineVariables(title, variables)
+			titleProcessed := proseLineVariables(title, headingVariables(variables))
 			anchor := sectionAnchors[i]
 			titleEscaped := EscapeHTML(titleProcessed)
 
@@ -2210,7 +2210,7 @@ func generatePageViewBody(doc *ast.AST, opts DocumentHTMLOptions, variables map[
 		title, numbered := resolveSectionTitle(slide)
 
 		if title != "" {
-			titleProcessed := proseLineVariables(title, variables)
+			titleProcessed := proseLineVariables(title, headingVariables(variables))
 			anchor := sectionAnchors[i]
 			titleEscaped := EscapeHTML(titleProcessed)
 
@@ -2689,7 +2689,7 @@ func generateViewerSidebar(doc *ast.AST, opts DocumentHTMLOptions, variables map
 		title, numbered := resolveSectionTitle(slide)
 
 		if title != "" {
-			titleProcessed := proseLineVariables(title, variables)
+			titleProcessed := proseLineVariables(title, headingVariables(variables))
 			anchor := sectionAnchors[i]
 			titleEscaped := EscapeHTML(titleProcessed)
 

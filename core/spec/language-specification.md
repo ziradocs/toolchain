@@ -1301,6 +1301,21 @@ languages (Handlebars, Jinja, Go templates) use `{{ }}` themselves. DocLang is
 meant to turn it on for every output; to show a variable's value next to a
 command there, write it outside the code.
 
+**A value with line breaks in a heading.** A heading is one line: in a section
+title, a level 2-6 heading (flex `##` to `######`, a strict `SECTION`, typed or
+not) and their table-of-contents entries, each line break of a value (LF, CRLF
+or CR, also the one a YAML block scalar `|` or `>` leaves at its end) is written
+as a space, in the HTML, the PDF, the DOCX, the AST's `contentHTML`, `textHTML`
+and `langRuns`, with or without `--filter`. It is the rule the document title
+taken from the first `#` already followed. With `v: |` holding `uno` and `dos`,
+`## H {{v}}` is `H uno dos ` (with the space of the final line break) and
+`## H {{v}} más` is `H uno dos  más`. Up to v2.63.0 a level 2-6 heading wrote
+it as a line break (`<br>`, and a Word line break in the DOCX), as a raw line
+break with `--filter`, and a section title as a raw line break in the HTML. The
+anchors do not change: a section title's anchor still drops the break
+(`# Cap {{v}}` gives `cap-unodos`), and a level 2-6 heading's anchor does not
+substitute variables. The Markdown output writes `{{v}}` as written, as before.
+
 **How a value that is not text is written.** A value under `variables:` is
 written the same way in every output (HTML, PDF, DOCX, the `*HTML` fields of
 the AST) and in the id derived from a section title, with or without
