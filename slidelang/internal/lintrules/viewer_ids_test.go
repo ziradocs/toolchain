@@ -23,7 +23,8 @@ func TestViewerIDRule(t *testing.T) {
 		"<<math>>\nw = 4\nlabel: \"eq:bien\"\n<<end>>\n\n" +
 		"<<math>>\nv = 5\nlabel: \"code block ejemplo\"\n<<end>>\n\n" +
 		"<<math>>\nu = 6\nlabel: \"Mermaid diagram flujo\"\n<<end>>\n\n" +
-		"<<math>>\nt = 7\nlabel: \"arrowhead\"\n<<end>>\n"
+		"<<math>>\nt = 7\nlabel: \"arrowhead\"\n<<end>>\n\n" +
+		"```mermaid\nsequenceDiagram\n  A->>B: hola\n```\n"
 	doc, diags := parser.New(util.NewNoop()).Parse(src, "deck.slidelang")
 	for _, d := range diags {
 		if d.IsError() {
@@ -54,5 +55,23 @@ func TestViewerIDRule(t *testing.T) {
 		if !strings.Contains(got[i].Message, "draws the equation without that id so the viewer and its diagrams keep working") {
 			t.Errorf("message %q does not say the deck drops the id", got[i].Message)
 		}
+	}
+}
+
+// Sin diagramas de mermaid, una etiqueta que da un id de mermaid no choca con
+// nada: no avisa. Una del visor sí.
+func TestViewerIDRuleLibraryIDsNeedTheLibrary(t *testing.T) {
+	src := "---\ntitle: Deck\nmode: flex\n---\n\n# Uno\n\nTexto.\n\n" +
+		"<<math>>\nx = 1\nlabel: \"arrowhead\"\n<<end>>\n\n" +
+		"<<math>>\ny = 2\nlabel: \"edge1\"\n<<end>>\n\n" +
+		"<<math>>\nz = 3\nlabel: \"next-slide-btn\"\n<<end>>\n"
+	doc, _ := parser.New(util.NewNoop()).Parse(src, "deck.slidelang")
+	doc, err := xref.Transform(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ViewerIDRule{}.Check(doc)
+	if len(got) != 1 || !strings.Contains(got[0].Message, `"next-slide-btn"`) {
+		t.Fatalf("got %v, want only the next-slide-btn warning", got)
 	}
 }

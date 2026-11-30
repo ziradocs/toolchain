@@ -4,6 +4,7 @@
 package template
 
 import (
+	"fmt"
 	"io/fs"
 	"regexp"
 	"sort"
@@ -66,6 +67,10 @@ type viewerIDPattern struct {
 type viewerIDSet struct {
 	exact    map[string]bool
 	patterns []viewerIDPattern
+	// Los de las bibliotecas, que solo cuentan si el deck las usa.
+	mermaidExact    map[string]bool
+	mermaidPatterns []viewerIDPattern
+	mathJaxPatterns []viewerIDPattern
 }
 
 func viewerSources() []string {
@@ -87,7 +92,7 @@ func viewerSources() []string {
 
 var viewerIDs = sync.OnceValue(func() viewerIDSet {
 	sources := viewerSources()
-	set := viewerIDSet{exact: map[string]bool{}}
+	set := viewerIDSet{exact: map[string]bool{}, mermaidExact: map[string]bool{}}
 	seen := map[string]bool{}
 	addPattern := func(expr, name string) {
 		if seen[expr] {
@@ -136,10 +141,15 @@ var viewerIDs = sync.OnceValue(func() viewerIDSet {
 		}
 	}
 	for _, id := range mermaidFixedIDs {
-		set.exact[id] = true
+		set.mermaidExact[id] = true
 	}
 	for _, f := range libraryIDFamilies {
-		addPattern(f.pattern, f.name)
+		p := viewerIDPattern{re: regexp.MustCompile(`^(?:` + f.pattern + `)$`), name: f.name}
+		if f.mathjax {
+			set.mathJaxPatterns = append(set.mathJaxPatterns, p)
+		} else {
+			set.mermaidPatterns = append(set.mermaidPatterns, p)
+		}
 	}
 	return set
 })
@@ -194,10 +204,10 @@ func concatIDShape(rhs, viewerIDShape string) (expr, name string, ok bool) {
 	return b.String(), n.String(), literal
 }
 
-// ViewerID dice si id es un id del visor de slides o de una biblioteca que
-// la plantilla carga, y devuelve ese id o el nombre de su forma
-// (slidelang-slide-<n>).
-func ViewerID(id string) (string, bool) {
+// ViewerID dice si id es un id del visor de slides, o de una biblioteca que
+// la plantilla carga y que el deck usa (use, ver LibraryUse), y devuelve ese
+// id o el nombre de su forma (slidelang-slide-<n>).
+func ViewerID(id string, use LibraryUse) (string, bool) {
 	set := viewerIDs()
 	if set.exact[id] {
 		return id, true
@@ -205,6 +215,28 @@ func ViewerID(id string) (string, bool) {
 	for _, p := range set.patterns {
 		if p.re.MatchString(id) {
 			return p.name, true
+		}
+	}
+	if use.Mermaid {
+		if set.mermaidExact[id] {
+			return id, true
+		}
+		for _, p := range set.mermaidPatterns {
+			if p.re.MatchString(id) {
+				return p.name, true
+			}
+		}
+		for _, node := range use.FlowchartNodes {
+			if regexp.MustCompile(`^` + fmt.Sprintf(flowchartNodeFamily.pattern, regexp.QuoteMeta(node)) + `$`).MatchString(id) {
+				return strings.Replace(flowchartNodeFamily.name, "<node>", node, 1), true
+			}
+		}
+	}
+	if use.MathJax {
+		for _, p := range set.mathJaxPatterns {
+			if p.re.MatchString(id) {
+				return p.name, true
+			}
 		}
 	}
 	return "", false

@@ -25,6 +25,12 @@ package template
 // dar. La excepción es el menú contextual, que numera sus elementos
 // ctxt-selection<n> al abrirse.
 //
+// Solo cuentan si el deck los puede meter (LibraryUse): los de mermaid con
+// al menos un diagrama de mermaid, el menú de MathJax con matemáticas que
+// MathJax dibuje, y flowchart-<nodo>-<n> para los nodos de los flowcharts
+// del deck. En un deck sin diagramas, label: "database" no choca con nada y
+// lleva su id.
+//
 // Lo que no se cubre: los ids que mermaid arma con los nombres que escribe
 // el autor en el diagrama (el id de una tarea de gantt, el nombre de un
 // estado, de un bloque o de un requisito). Esos dependen del texto de cada
@@ -65,9 +71,14 @@ type libraryIDFamily struct {
 	mathjax  bool
 }
 
+// flowchartNodeFamily es el id de un nodo de flowchart, flowchart-<nodo>-<n>.
+// No va en libraryIDFamilies: solo se reserva para los nodos que de verdad
+// tienen los flowcharts del deck (LibraryUse.FlowchartNodes).
+var flowchartNodeFamily = libraryIDFamily{pattern: `flowchart-%s-[0-9]+`, name: "flowchart-<node>-<n>", evidence: `="flowchart-"`}
+
 // libraryIDFamilies: las de mermaid de la forma attr("id","<prefijo>"+n),
-// que la prueba vuelve a extraer del build, más las relaciones (rel<n>), el
-// id de nodo de un flowchart (flowchart-<nodo>-<n>) y el menú de MathJax.
+// que la prueba vuelve a extraer del build, más las relaciones (rel<n>) y el
+// menú de MathJax.
 var libraryIDFamilies = []libraryIDFamily{
 	{pattern: `actor[0-9]+`, name: "actor<n>", evidence: `attr("id","actor"+`},
 	{pattern: `actor-man-arms[0-9]+`, name: "actor-man-arms<n>", evidence: `attr("id","actor-man-arms"+`},
@@ -77,6 +88,5 @@ var libraryIDFamilies = []libraryIDFamily{
 	{pattern: `rel[0-9]+`, name: "rel<n>", evidence: `"rel"+`},
 	{pattern: `root-[0-9]+`, name: "root-<n>", evidence: `attr("id","root-"+`},
 	{pattern: `task[0-9]+`, name: "task<n>", evidence: `attr("id","task"+`},
-	{pattern: `flowchart-[a-z0-9-]+-[0-9]+`, name: "flowchart-<node>-<n>", evidence: `="flowchart-"`},
 	{pattern: `ctxt-selection[0-9]+`, name: "ctxt-selection<n>", evidence: `prefix="ctxt-selection"`, mathjax: true},
 }

@@ -35,6 +35,7 @@ type discardedLabel struct {
 // numeradas cuyo id es uno del visor.
 func discardedLabels(doc *ast.AST) []discardedLabel {
 	var out []discardedLabel
+	use := template.LibraryUseOf(doc)
 	check := func(label string, number int, kind string, pos diagnostics.Position) {
 		if label == "" || number <= 0 {
 			return
@@ -43,7 +44,7 @@ func discardedLabels(doc *ast.AST) []discardedLabel {
 		if id == "" {
 			return
 		}
-		if used, reserved := template.ViewerID(id); reserved {
+		if used, reserved := template.ViewerID(id, use); reserved {
 			out = append(out, discardedLabel{label: label, id: id, used: used, kind: kind, pos: pos})
 		}
 	}
