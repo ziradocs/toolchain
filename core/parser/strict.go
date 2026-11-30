@@ -774,9 +774,10 @@ func (p *strictBody) probe(parser elements.ElementParser, ctx *elements.ParseCon
 //
 // Candidato es cada línea entre b y el cierre que abre un elemento de cuerpo
 // delimitado en el cuerpo de esa lámina (sangrada dos espacios), cuyo cierre
-// es de la misma familia que el de arriba (closerFamily: un ":::" solo lo
-// reclama un bloque ":::" o un :::code-group, un "<<end>>" o un "@enduml" uno
-// de los <<…>>), y que no está dentro de una fence de afuera (fenceClosesFirst).
+// es de la misma familia que el de arriba (takesCloserOf: un ":::" solo lo
+// reclama un bloque ":::", un "<<end>>" o un "@enduml" uno de los <<…>>, y un
+// CODE o un :::code-group cualquiera, como código), y que no está dentro de
+// una fence de afuera (fenceClosesFirst).
 // Se lee desde su línea sin pasar del cierre. Si su cuerpo llega hasta el
 // cierre, el cierre es de él: lo cierra, o es contenido suyo (un <<plantuml>>
 // sin @enduml toma el <<end>> como diagrama). Si cierra antes, se salta su
@@ -801,7 +802,7 @@ func (p *strictBody) closerOpenedAfter(outer elements.ElementParser, ctx *elemen
 			continue
 		}
 		parser := strictDelimitedOpener(strings.TrimSpace(p.lines[i]), p.slideHeadings)
-		if parser == nil || closerFamily(parser) != family || fenceClosesFirst(p.lines[i+1:end]) {
+		if parser == nil || !takesCloserOf(parser, family) || fenceClosesFirst(p.lines[i+1:end]) {
 			continue
 		}
 		r := p.probe(parser, ctx, i, end)
@@ -818,17 +819,20 @@ func (p *strictBody) closerOpenedAfter(outer elements.ElementParser, ctx *elemen
 	return false
 }
 
-// closerFamily es la familia del cierre de un elemento de cuerpo delimitado:
-// "colon" para un bloque ":::" y un :::code-group, "angle" para los <<…>>
-// (<<end>>, <</x>>, @enduml), "" para un CODE, que termina por sangría.
-func closerFamily(parser elements.ElementParser) string {
+// takesCloserOf reporta si un elemento de cuerpo delimitado puede ser dueño
+// de un cierre de esa familia (closerFamilyOf): un bloque ":::" de un ":::",
+// uno de los <<…>> de un "<<end>>", un "<</x>>" o un "@enduml". Un CODE y un
+// :::code-group, que guardan su cuerpo como código, pueden tener cualquier
+// cierre adentro como una línea de código (un "<<end>>" sangrado bajo el CODE
+// de la lámina de abajo).
+func takesCloserOf(parser elements.ElementParser, family string) bool {
 	switch parser.(type) {
-	case *elements.SpecialBlockParser, *elements.CodeGroupParser:
-		return "colon"
-	case *elements.CodeParser:
-		return ""
+	case *elements.CodeParser, *elements.CodeGroupParser:
+		return true
+	case *elements.SpecialBlockParser:
+		return family == "colon"
 	}
-	return "angle"
+	return family == "angle"
 }
 
 // closerFamilyOf es la familia de la última línea no vacía de lines si es una
