@@ -379,7 +379,8 @@ func runBuild(opts *BuildOptions, customRules []linter.Rule, rulePacks []linter.
 
 	if opts.Mode == "auto" {
 		// En modo auto, primero verificar si hay frontmatter
-		contentStr := string(content)
+		// Los BOM UTF-8 del principio no cuentan, como en el parser.
+		contentStr := strings.TrimLeft(string(content), "\ufeff")
 		if strings.HasPrefix(contentStr, "---") {
 			// Hay frontmatter, extraer el modo
 			lines := strings.Split(contentStr, "\n")

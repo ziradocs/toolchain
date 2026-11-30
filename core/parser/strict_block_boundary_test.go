@@ -335,3 +335,159 @@ func TestStrictUnclosedTypedBlockAnchorsCountOnce(t *testing.T) {
 		}
 	}
 }
+
+// Un cuerpo delimitado sin su cierre, antes de una línea SLIDE no canónica y
+// de una lámina con un elemento que trae ese mismo cierre, tomaba ese cierre
+// como suyo: un <<math>> sin <<end>> antes de "\tSLIDE content" y de un
+// <<chart>> cerrado se quedaba con la lámina B entera como fórmula, sin
+// diagnóstico. Ahora el cierre es del elemento que abre después de la línea
+// SLIDE, y el de arriba termina en ella, igual que antes de un SLIDE en
+// columna 0.
+var foreignCloserOuters = map[string]string{
+	"<<math>> sin <<end>>":     "  <<math>>\n    x^2\n",
+	"<<grid>> sin <<end>>":     "  <<grid>>\n    <<column>>\n      a\n",
+	"<<plantuml>> sin @enduml": "  <<plantuml>>\n    @startuml\n    A -> B\n",
+	":::code-group sin :::":    "  :::code-group\n  ```js [a]\n  x\n  ```\n",
+	"fence sin cerrar":         "  :::code-group\n  ```js [a]\n  x\n",
+	":::note sin :::":          "  :::note\n  hola\n",
+}
+
+var foreignCloserInners = map[string]string{
+	"<<chart>>":             "  <<chart: bar>>\n    data: [[\"Q1\", 45], [\"Q2\", 52]]\n    series: [\"A\"]\n  <<end>>\n",
+	"<<math>>":              "  <<math>>\n    y^2\n  <<end>>\n",
+	"<<grid>>":              "  <<grid>>\n    <<column>>\n      b\n  <<end>>\n",
+	"<<mermaid>>":           "  <<mermaid>>\n    graph LR\n    C-->D\n  <<end>>\n",
+	"<<quiz>>":              "  <<quiz>>\n    question: \"q\"\n    options: [\"a\", \"b\"]\n    answer: 0\n  <<end>>\n",
+	"<<metric>>":            "  <<metric>>\n    value: 20\n    label: \"x\"\n  <<end>>\n",
+	"<<plantuml>>":          "  <<plantuml>>\n    @startuml\n    C -> D\n    @enduml\n",
+	"<<plantuml>> <<end>>":  "  <<plantuml>>\n    C -> D\n  <<end>>\n",
+	":::warning":            "  :::warning\n  cuidado\n  :::\n",
+	":::code-group cerrado": "  :::code-group\n  ```py [b]\n  y\n  ```\n  :::\n",
+}
+
+func TestStrictSlideLine_CloserOfTheSlideBelowIsNotTaken(t *testing.T) {
+	head := quoteBoundaryFrontMatter + "SLIDE content\n  title: \"A\"\n"
+	for outerName, outer := range foreignCloserOuters {
+		for innerName, inner := range foreignCloserInners {
+			for formName, form := range slideLineForms {
+				t.Run(outerName+"/"+innerName+"/"+formName, func(t *testing.T) {
+					for _, eol := range []string{"\n", "\r\n"} {
+						rest := "\n  title: \"B\"\n" + inner
+						src := strings.ReplaceAll(head+outer+form+rest, "\n", eol)
+						canonical := strings.ReplaceAll(head+outer+"SLIDE content"+rest, "\n", eol)
+						doc, diags := New(util.NewNoop()).Parse(src, "s.slidelang")
+						noInternalError(t, diags)
+						want, wantDiags := New(util.NewNoop()).Parse(canonical, "s.slidelang")
+						if want == nil || len(want.ContentBlocks) != 2 || want.ContentBlocks[1].Title != "B" {
+							t.Fatalf("the canonical source should give slides A and B, got %+v", want)
+						}
+						if got, exp := astWithoutPositions(t, doc), astWithoutPositions(t, want); !reflect.DeepEqual(got, exp) {
+							t.Errorf("AST differs from the same source with SLIDE at column 0:\n got %v\nwant %v", got, exp)
+						}
+						if got, exp := canonicalSlideErrors(diags, form), canonicalSlideErrors(wantDiags, "SLIDE content"); !reflect.DeepEqual(got, exp) {
+							t.Errorf("errors differ from the same source with SLIDE at column 0:\n got %q\nwant %q", got, exp)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// Un cuerpo que cierra con su propio cierre sigue como antes aunque, después
+// de la línea SLIDE, abra un elemento que cierra antes que él: un :::note con
+// un :::tip adentro, un :::note{typed} con un <<chart>>, una fence con ":::"
+// adentro o el Go de gofmt con otra constante CODE.
+func TestStrictSlideLine_NestedElementKeepsTheOwnCloser(t *testing.T) {
+	head := quoteBoundaryFrontMatter + "SLIDE content\n  title: \"A\"\n"
+	next := "SLIDE content\n  title: \"B\"\n  TEXT\n    fin\n"
+	for _, tc := range []struct{ name, body, kind string }{
+		{":::note con :::tip", "  :::note\n  hola\n\tSLIDE content\n  :::tip\n  t\n  :::\n  :::\n", "special_block"},
+		{":::note{typed} con <<chart>>", "  :::note{typed}\n  TEXT\n    hola\n\tSLIDE content\n  <<chart: bar>>\n    data: [[\"Q1\", 45]]\n  <<end>>\n  :::\n", "special_block"},
+		{"fence con :::", "  :::code-group\n  ```md [a]\n\tSLIDE content\n  :::\n  ```\n  :::\n", "code_group"},
+		// Un CODE termina por sangría: la línea SLIDE, el <<math>> y su
+		// <<end>> sangrados son código (revisión de #588).
+		{"CODE con <<math>> y <<end>> sangrados", "  CODE text\n    a\n\tSLIDE content\n    <<math>>\n      x\n    <<end>>\n", "code"},
+		{"<<mermaid>> por sangría con <<chart>> sangrado", "  <<mermaid>>\n    graph TD\n\tSLIDE content\n    <<chart: bar>>\n      data: [[\"Q1\", 45]]\n    A-->B\n", "mermaid"},
+		{"Go con CODE", "  :::code-group\n  ```go [a]\nconst (\n\t\tSLIDE TokenType = iota\n\t\tCODE\n\t\tTEXT\n)\n  ```\n  :::\n", "code_group"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, diags := New(util.NewNoop()).Parse(head+tc.body+next, "s.slidelang")
+			if errs := errorsOf(diags); len(errs) > 0 {
+				t.Fatalf("want no errors, got %q", errs)
+			}
+			if doc == nil || len(doc.ContentBlocks) != 2 || doc.ContentBlocks[1].Title != "B" {
+				t.Fatalf("want slides A and B, got %+v", doc)
+			}
+			if els := doc.ContentBlocks[0].Elements; len(els) != 1 || string(els[0].GetType()) != tc.kind {
+				t.Errorf("want one %s in slide A, got %+v", tc.kind, els)
+			}
+		})
+	}
+}
+
+// Sintaxis de slidelang escrita dentro de una fence de un :::code-group, con
+// una línea SLIDE no canónica, es código: un elemento que abre debajo de esa
+// línea dentro de la fence no reclama el ":::" del grupo (revisión de #588).
+// Antes de la regla de familias y de fences el grupo se partía en una lámina
+// sin título, o el build fallaba.
+func TestStrictSlideLine_SlidelangInAFenceStaysCode(t *testing.T) {
+	head := quoteBoundaryFrontMatter + "SLIDE content\n  title: \"A\"\n"
+	next := "\nSLIDE content\n  title: \"B\"\n  TEXT\n    fin\n"
+	goGroup := "  :::code-group\n  ```go [a.go]\n\tconst (\n\t\tSLIDE TokenType = iota\n\t)\n  ```\n  :::\n"
+	for _, tc := range []struct {
+		name, body string
+		groups     int
+	}{
+		{"<<math>> sin cerrar", "  :::code-group\n  ```slidelang [ej]\n\tSLIDE content\n  <<math>>\n  x\n  ```\n  :::\n", 1},
+		{"<<math>> sin cerrar y otro grupo con Go", "  :::code-group\n  ```slidelang [ej]\n\tSLIDE content\n  <<math>>\n  x\n  ```\n  :::\n" + goGroup, 2},
+		{"fragmento sangrado con tab", "  :::code-group\n  ```slidelang [ej]\n\tSLIDE content\n\t  <<math>>\n\t    x\n  ```\n  :::\n", 1},
+		{"<<grid>> sangrado con tab", "  :::code-group\n  ```slidelang [ej]\n\tSLIDE content\n\t  <<grid>>\n\t    <<column>>\n\t      a\n  ```\n  :::\n", 1},
+		{":::tip sin cerrar", "  :::code-group\n  ```slidelang [ej]\n\tSLIDE content\n  :::tip\n  x\n  ```\n  :::\n", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, eol := range []string{"\n", "\r\n"} {
+				doc, diags := New(util.NewNoop()).Parse(strings.ReplaceAll(head+tc.body+next, "\n", eol), "s.slidelang")
+				if errs := errorsOf(diags); len(errs) > 0 {
+					t.Fatalf("want no errors, got %q", errs)
+				}
+				if doc == nil || len(doc.ContentBlocks) != 2 || doc.ContentBlocks[1].Title != "B" {
+					t.Fatalf("want slides A and B, got %+v", doc)
+				}
+				els := doc.ContentBlocks[0].Elements
+				if len(els) != tc.groups {
+					t.Fatalf("want %d code groups in slide A, got %+v", tc.groups, els)
+				}
+				for _, el := range els {
+					if _, ok := el.(*ast.CodeGroupElement); !ok {
+						t.Errorf("want a code group, got %T", el)
+					}
+				}
+			}
+		})
+	}
+}
+
+// Una línea SLIDE dentro de un elemento anidado que cierra (el Go de gofmt en
+// un :::code-group, el "\tSLIDE ->> API" de un <<mermaid>> con su <<end>>, el
+// de un <<plantuml>> que reclama el cierre) es de ese elemento, no la lámina
+// que corta al de arriba: queda como en v2.63.0 (revisión de #588).
+func TestStrictSlideLine_SlideLineInsideANestedElementDoesNotCut(t *testing.T) {
+	head := quoteBoundaryFrontMatter + "SLIDE content\n  title: \"A\"\n"
+	next := "\nSLIDE content\n  title: \"B\"\n  TEXT\n    fin\n"
+	for _, tc := range []struct{ name, body string }{
+		{"Go en un :::code-group", "  <<math>>\n    x\n  :::code-group\n  ```go [a.go]\n\tconst (\n\t\tSLIDE TokenType = iota\n\t)\n  ```\n  :::\n  <<math>>\n    y\n  <<end>>\n"},
+		{"<<mermaid>> con tab", "  <<math>>\n    x\n  <<mermaid>>\n\tsequenceDiagram\n\tSLIDE ->> API: render\n  <<end>>\n  <<math>>\n    y\n  <<end>>\n"},
+		{"<<plantuml>> que reclama", "  <<plantuml>>\n    C -> D\n  <<end>>\n  :::code-group\n  ```go [a.go]\n\tconst (\n\t\tSLIDE TokenType = iota\n\t)\n  ```\n  :::\n  <<plantuml>>\n\t@startuml\n\tSLIDE -> API: render\n\t@enduml\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, diags := New(util.NewNoop()).Parse(head+tc.body+next, "s.slidelang")
+			if errs := errorsOf(diags); len(errs) > 0 {
+				t.Fatalf("want no errors, got %q", errs)
+			}
+			if doc == nil || len(doc.ContentBlocks) != 2 || doc.ContentBlocks[1].Title != "B" {
+				t.Fatalf("want slides A and B only, got %+v", doc)
+			}
+		})
+	}
+}

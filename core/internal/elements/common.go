@@ -163,10 +163,11 @@ func (r *ParseResult) Elements() []ast.Element {
 // `:::code-group`) o la sangría de un cuerpo literal (CODE y `<<mermaid>>`,
 // que nunca quedan Unclosed). Dentro de ese cuerpo una línea es contenido,
 // diga lo que diga, y el límite es solo el de columna 0: strictBody lo lee
-// con SlideBoundaries en false. Si el cuerpo no cierra
-// (ParseResult.Unclosed) y tomó una línea que el separador de láminas lee
-// como SLIDE, lo vuelve a leer con SlideBoundaries, para que no se trague la
-// lámina.
+// con SlideBoundaries en false. Si el cuerpo tomó una línea que el separador
+// de láminas lee como SLIDE y no cierra (ParseResult.Unclosed), o su cierre es
+// el de un elemento que abre después de esa línea (el <<end>> de un <<chart>>
+// de la lámina de abajo), lo vuelve a leer con SlideBoundaries, para que no
+// se trague la lámina.
 //
 // Un ElementParser sin DelimitedBody (TEXT, POINTS, CHECKLIST, IMAGE, TABLE,
 // QUOTE, `@notes`…) se lee siempre con SlideBoundaries: su cuerpo no tiene

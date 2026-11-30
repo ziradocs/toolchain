@@ -20,7 +20,7 @@ import "strings"
 // había. FrontMatterParser (compartido con slidelang, que exige `---` en la
 // primera línea) no cambia: esto corre solo en las entradas de documentos.
 func normalizeDocumentStart(content string) string {
-	content = strings.TrimPrefix(content, "\xef\xbb\xbf")
+	content = stripBOM(content)
 
 	lines := strings.Split(content, "\n")
 	lead := 0
@@ -46,4 +46,14 @@ func normalizeDocumentStart(content string) string {
 	out = append(out, lines[:lead]...)
 	out = append(out, lines[closing+1:]...)
 	return strings.Join(out, "\n")
+}
+
+// stripBOM quita los BOM UTF-8 (U+FEFF) del principio de content, todos los
+// que haya seguidos: una herramienta que agrega el suyo a un archivo que ya
+// lo traía deja dos. Quitarlos todos hace que quitar dos veces dé lo mismo
+// que quitar una, así que build (que los quita al expandir los @include y
+// otra vez al parsear) lee lo mismo que fmt, el MCP y el WASM, que solo
+// parsean. Un U+FEFF después de otro carácter es texto y se queda.
+func stripBOM(content string) string {
+	return strings.TrimLeft(content, "\ufeff")
 }

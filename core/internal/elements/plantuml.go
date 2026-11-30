@@ -58,7 +58,7 @@ func (p *PlantUMLParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	// (@startyaml) y en los demás es la que escribió el autor.
 	var body []string
 	foundStartUml := isNativeFormat // Si empezó con @startuml, ya lo encontramos
-	// closed: el cuerpo llegó a su cierre (``` o @enduml); ver DelimitedBody.
+	// closed: el cuerpo llegó a su cierre (```, @enduml o <<end>>); ver DelimitedBody.
 	closed := false
 
 	if isMarkdownFormat {
@@ -124,6 +124,17 @@ func (p *PlantUMLParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 			// dispararía esto por error si corriera en ambos modos — flex ya
 			// tiene su propio límite (IsNewElement, unas líneas más abajo).
 			if ctx.Mode == "strict" && ctx.IsBlockBoundary(line) {
+				break
+			}
+
+			// Un <<end>> antes del @enduml cierra el bloque, como en los demás
+			// <<…>>: antes era una línea más del diagrama y el bloque seguía
+			// hasta el @enduml de otro elemento o el límite siguiente, y se
+			// tragaba lo que venía después (un TEXT, la lámina de abajo). Una
+			// línea que solo dice <<end>> no es PlantUML.
+			if trimmedLine == "<<end>>" {
+				consumedLines++
+				closed = true
 				break
 			}
 

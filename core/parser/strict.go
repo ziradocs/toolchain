@@ -685,8 +685,10 @@ func (p *strictBody) parseIndentedElements(
 //   - Uno con cuerpo delimitado (elements.DelimitedBody: CODE, <<mermaid>>,
 //     <<math>>, :::…) se lee primero con el límite de columna 0 solo, como
 //     siempre: una línea de su cuerpo que empieza con SLIDE es contenido. Si
-//     no cierra (ParseResult.Unclosed) y tomó una línea que el separador de
-//     láminas lee como SLIDE, se vuelve a leer con el límite de la lámina.
+//     tomó una línea que el separador de láminas lee como SLIDE y no cierra
+//     (ParseResult.Unclosed), o cierra con un cierre ajeno (closerOpenedAfter:
+//     el de un elemento que abre después de esa línea), se vuelve a leer con
+//     el límite de la lámina.
 //
 // Leer dos veces supone que Parse no cambia nada fuera de su resultado. Lo
 // único que un parser puede cambiar es la cuenta de anchors de encabezados,
@@ -698,12 +700,246 @@ func (p *strictBody) runElement(parser elements.ElementParser, ctx *elements.Par
 		closedCtx := *ctx
 		closedCtx.SlideBoundaries = false
 		result, keep := p.tryRead(parser, &closedCtx)
-		if !result.Unclosed || p.boundaryWithin(ctx, result.ConsumedLines) < 0 {
+		if result.Unclosed {
+			if p.boundaryWithin(ctx, result.ConsumedLines) < 0 {
+				keep()
+				return result
+			}
+			return p.readElement(parser, ctx)
+		}
+		end := p.currentLine + result.ConsumedLines
+		b := p.slideLineOutsideNested(&closedCtx, end)
+		if b < 0 || !p.closerOpenedAfter(parser, &closedCtx, b, end) {
 			keep()
 			return result
 		}
+		if b == p.boundaryWithin(ctx, result.ConsumedLines) {
+			return p.readElement(parser, ctx)
+		}
+		// Antes de b hay otra línea SLIDE, dentro de un elemento anidado que
+		// cierra (el Go de gofmt en un :::code-group): el elemento termina en
+		// b, sin cortar en esa.
+		cut := closedCtx
+		cut.Lines = p.lines[:b]
+		result, keep = p.tryRead(parser, &cut)
+		keep()
+		return result
 	}
 	return p.readElement(parser, ctx)
+}
+
+// slideLineOutsideNested es la primera línea que el separador de láminas lee
+// como SLIDE entre la línea actual y end (exclusivo), sin contar las que están
+// dentro de un elemento anidado de cuerpo delimitado que cierra antes de end:
+// esas son de ese elemento (el "\t\tSLIDE TokenType = iota" de gofmt en un
+// :::code-group, el "\tSLIDE ->> API" de un <<mermaid>> con su <<end>>). -1
+// si no hay. ctx es el límite de columna 0.
+func (p *strictBody) slideLineOutsideNested(ctx *elements.ParseContext, end int) int {
+	// last es la última línea de cierre de cada familia antes de la última
+	// línea del cuerpo: un elemento anidado que abre después de la última de
+	// su familia no cierra antes de end y no hace falta leerlo. Sin esto, N
+	// bloques ":::" sin cerrar se leían cada uno hasta el final.
+	last := map[string]int{"colon": -1, "angle": -1}
+	for i := p.currentLine + 1; i < end-1; i++ {
+		if family := closerFamilyOf(p.lines[i : i+1]); family != "" {
+			last[family] = i
+		}
+	}
+	for i := p.currentLine + 1; i < end; i++ {
+		if elements.OpensStrictBlock(p.lines[i], true) {
+			return i
+		}
+		parser := strictDelimitedOpener(strings.TrimSpace(p.lines[i]), p.slideHeadings)
+		if parser == nil {
+			continue
+		}
+		if _, code := parser.(*elements.CodeParser); !code && last[openerFamily(parser)] <= i {
+			continue
+		}
+		if r := p.probe(parser, ctx, i, end); r != nil && !r.Unclosed && r.ConsumedLines > 0 && i+r.ConsumedLines < end {
+			i += r.ConsumedLines - 1
+		}
+	}
+	return -1
+}
+
+// openerFamily es la familia del cierre propio de un elemento de cuerpo
+// delimitado: "colon" para un bloque ":::" y un :::code-group, "angle" para
+// los <<…>>.
+func openerFamily(parser elements.ElementParser) string {
+	switch parser.(type) {
+	case *elements.SpecialBlockParser, *elements.CodeGroupParser:
+		return "colon"
+	}
+	return "angle"
+}
+
+// probe lee con parser, desde la línea i, el elemento que abre ahí, sin pasar
+// de end y sobre una copia de los anchors que nunca pasa al deck.
+func (p *strictBody) probe(parser elements.ElementParser, ctx *elements.ParseContext, i, end int) *elements.ParseResult {
+	c := *ctx
+	c.Lines = p.lines[:end]
+	c.CurrentLine = i
+	anchors := p.headingAnchors.Clone()
+	c.HeadingAnchor = anchors.Unique
+	return parser.Parse(&c, i)
+}
+
+// closerOpenedAfter reporta si el cierre de un cuerpo delimitado que va de la
+// línea actual a end (exclusivo) es de otro elemento: el de uno que abre
+// después de la línea SLIDE b, como lo leería la lámina que el separador abre
+// en b. Un <<math>> sin <<end>> antes de un "\tSLIDE content" y de una lámina
+// con un <<chart>> cerrado tomaba el <<end>> del chart como suyo y se tragaba
+// la lámina; leído desde el <<chart>>, ese <<end>> es del chart.
+//
+// Solo un cuerpo que termina en una línea de cierre puede tener un cierre
+// ajeno (closerFamilyOf). Un CODE termina por sangría y no tiene ninguna: un
+// "<<math>>" y un "<<end>>" sangrados dentro de él son código, como el
+// "\tSLIDE content" de arriba. Tampoco un <<mermaid>> que termina por
+// sangría.
+//
+// Candidato es cada línea entre b y el cierre que abre un elemento de cuerpo
+// delimitado en el cuerpo de esa lámina (sangrada dos espacios), cuyo cierre
+// es de la misma familia que el de arriba (takesCloserOf: un ":::" solo lo
+// reclama un bloque ":::", un "<<end>>" o un "@enduml" uno de los <<…>>, y un
+// CODE o un :::code-group cualquiera, como código), y que no está dentro de
+// una fence de afuera (la primera línea de fence que le sigue solo cierra).
+// Se lee desde su línea sin pasar del cierre. Si su cuerpo llega hasta el
+// cierre, el cierre es de él: lo cierra, o es contenido suyo (un <<plantuml>>
+// sin @enduml toma el <<end>> como diagrama). Si cierra antes, se salta su
+// cuerpo: lo que abre adentro no es de la lámina. Un candidato que no cumple
+// se salta y se sigue buscando. Lo demás (el "\tSLIDE -> API: render" de un
+// <<plantuml>> que sigue hasta su @enduml, el Go de gofmt en la fence de un
+// :::code-group, sintaxis de slidelang dentro de una fence) no tiene ningún
+// candidato y sigue como antes.
+//
+// Un candidato de otra familia no se lee, la fence se busca en una sola
+// pasada y un candidato que cierra antes se salta entero, así que el costo
+// es lineal salvo con candidatos que no cierran antes del cierre: cada uno se
+// lee hasta el cierre. Con N elementos sin cerrar de la misma familia, cada
+// uno con su línea SLIDE (un <<math>> sin <<end>> por lámina y un solo
+// <<end>> al final), cada uno lee hasta el final dos veces, una como el de
+// arriba y otra como candidato: N², el doble de la misma fuente sin el <<end>>
+// final, que ya costaba N² en v2.63.0.
+func (p *strictBody) closerOpenedAfter(outer elements.ElementParser, ctx *elements.ParseContext, b, end int) bool {
+	family := closerFamilyOf(p.lines[p.currentLine:end])
+	if _, code := outer.(*elements.CodeParser); code || family == "" {
+		return false
+	}
+	// fence es la primera línea de fence (```) después de la línea que se
+	// mira; avanza con ella, así que encontrarla cuesta una pasada en total.
+	fence := b
+	// La última línea es el cierre mismo: no abre el elemento que lo reclama.
+	for i := b + 1; i < end-1; i++ {
+		if elements.LeavesStrictBlockBody(p.lines[i]) {
+			// No es del cuerpo de la lámina de b: la termina.
+			continue
+		}
+		parser := strictDelimitedOpener(strings.TrimSpace(p.lines[i]), p.slideHeadings)
+		if parser == nil || !takesCloserOf(parser, family) {
+			continue
+		}
+		for fence <= i || fence < end && !strings.HasPrefix(strings.TrimSpace(p.lines[fence]), "```") {
+			fence++
+		}
+		if fence < end && strings.Trim(strings.TrimSpace(p.lines[fence]), "`") == "" {
+			// La primera línea de fence que sigue solo cierra: el candidato
+			// está dentro de una fence de afuera (sintaxis de slidelang
+			// dentro de un :::code-group), no en una lámina.
+			continue
+		}
+		r := p.probe(parser, ctx, i, end)
+		if r == nil || r.ConsumedLines <= 0 {
+			continue
+		}
+		if i+r.ConsumedLines >= end {
+			return true
+		}
+		if !r.Unclosed {
+			i += r.ConsumedLines - 1
+		}
+	}
+	return false
+}
+
+// takesCloserOf reporta si un elemento de cuerpo delimitado puede ser dueño
+// de un cierre de esa familia (closerFamilyOf): un bloque ":::" de un ":::",
+// uno de los <<…>> de un "<<end>>", un "<</x>>" o un "@enduml". Un CODE y un
+// :::code-group, que guardan su cuerpo como código, pueden tener cualquier
+// cierre adentro como una línea de código (un "<<end>>" sangrado bajo el CODE
+// de la lámina de abajo).
+func takesCloserOf(parser elements.ElementParser, family string) bool {
+	switch parser.(type) {
+	case *elements.CodeParser, *elements.CodeGroupParser:
+		return true
+	case *elements.SpecialBlockParser:
+		return family == "colon"
+	}
+	return family == "angle"
+}
+
+// closerFamilyOf es la familia de la última línea no vacía de lines si es una
+// línea de cierre ("<<end>>", un "<</x>>", un "@enduml" o un ":::"), o "".
+func closerFamilyOf(lines []string) string {
+	for i := len(lines) - 1; i >= 0; i-- {
+		trimmed := strings.TrimSpace(lines[i])
+		switch {
+		case trimmed == "":
+			continue
+		case trimmed == ":::":
+			return "colon"
+		case trimmed == "<<end>>", strings.HasPrefix(trimmed, "<</"), strings.HasPrefix(trimmed, "@enduml"):
+			return "angle"
+		}
+		return ""
+	}
+	return ""
+}
+
+// strictDelimitedOpener es el parser de cuerpo delimitado (DelimitedBody) con
+// el que parseIndentedElements leería la línea trimmed, en el mismo orden en
+// que despacha, o nil si esa línea no abre uno (una propiedad, un TEXT, un
+// IMAGE, un <<map>>…). Si cambia el orden de parseIndentedElements, cambia
+// acá.
+func strictDelimitedOpener(trimmed string, slideHeadings bool) elements.ElementParser {
+	if trimmed == "" || slideHeadings && startsSectionKeyword(trimmed) {
+		return nil
+	}
+	if _, _, ok := parseBlockPropertyLine(trimmed); ok {
+		return nil
+	}
+	switch {
+	case strings.HasPrefix(trimmed, "TEXT"), strings.HasPrefix(trimmed, "POINTS"):
+		return nil
+	case strings.HasPrefix(trimmed, "CODE"):
+		return &elements.CodeParser{}
+	case strings.HasPrefix(trimmed, "IMAGE"), strings.HasPrefix(trimmed, "TABLE"),
+		strings.HasPrefix(trimmed, "QUOTE"), strings.HasPrefix(trimmed, "CHECKLIST"):
+		return nil
+	case trimmed == ":::":
+		// Un ":::" solo cierra; no abre nada.
+		return nil
+	case strings.HasPrefix(trimmed, ":::code-group"):
+		return &elements.CodeGroupParser{}
+	case isFlexGridMarker(trimmed):
+		return nil
+	case strings.HasPrefix(trimmed, ":::"):
+		return &elements.SpecialBlockParser{}
+	}
+	for _, parser := range []elements.ElementParser{
+		&elements.MermaidParser{}, &elements.PlantUMLParser{}, &elements.ChartParser{},
+		&elements.MediaParser{}, &elements.MapParser{}, &elements.QuizParser{},
+		&elements.PollParser{}, &elements.MetricParser{}, &elements.GridParser{},
+		&elements.MathParser{},
+	} {
+		if canParseStrict(parser, trimmed) {
+			if _, delimited := parser.(elements.DelimitedBody); delimited {
+				return parser
+			}
+			return nil
+		}
+	}
+	return nil
 }
 
 // readElement lee el elemento con ctx. Si el resultado llega al límite de
