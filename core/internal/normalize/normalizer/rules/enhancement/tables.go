@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"go.ziradocs.com/core/v2/internal/elements"
 	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
 )
 
@@ -141,15 +142,15 @@ func tableRowLines(lines []string, special, math []bool) []bool {
 	for i, raw := range lines {
 		line := strings.TrimSpace(raw)
 		if inMath {
-			inMath = !strings.HasSuffix(line, "$$")
+			inMath = elements.DollarLineClass(line) == elements.DollarLineNone
 			started, header = false, false
 			continue
 		}
 		if special[i] || math[i] || !strings.HasPrefix(line, "|") {
 			started, header = false, false
 			if !special[i] && strings.HasPrefix(line, "$$") {
-				rest := strings.TrimSpace(strings.TrimPrefix(line, "$$"))
-				inMath = rest == "" || !strings.HasSuffix(rest, "$$")
+				_, _, oneLine := elements.SplitDollarLine(strings.TrimSpace(strings.TrimPrefix(line, "$$")), false)
+				inMath = !oneLine
 			}
 			continue
 		}

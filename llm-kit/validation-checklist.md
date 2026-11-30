@@ -83,6 +83,9 @@ and it applies to any slide typed `title` in either mode.)
       this usually means the code-group normalization didn't run or
       failed); in strict, the group ends with a `:::` line
       (`CODEGROUP004` — warning)
+- [ ] **Math**: every `$$` block and every `<<math>>` block is closed (`$$`,
+      `<<end>>`); one that is not ends at the next `# ` or `## ` heading,
+      `---` or the end (`MATH002` — warning)
 - [ ] **Special blocks**: `BlockType` is one of exactly `info`, `warning`,
       `danger`, `success`, `tip`, `details` (`SPECIAL001` — warning for
       anything else, e.g. `note`, `error`, `poll`, `notes`)

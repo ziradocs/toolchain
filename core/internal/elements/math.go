@@ -6,6 +6,7 @@ package elements
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
@@ -69,23 +70,191 @@ func (p *MathParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	if ctx.MathSource {
 		return p.parseLiteral(ctx, startIndex, isDollarFormat)
 	}
+	trailing, trailingLine := "", startIndex
 	if isDollarFormat {
-		consumedLines = p.parseDollarForm(ctx.Lines, startIndex, openingLine, &content)
+		consumedLines, trailingLine, trailing, closed = p.parseDollarForm(ctx, startIndex, openingLine, &content)
+		if !closed {
+			diags = append(diags, unclosedFlexMathDiagnostic(ctx, startIndex, consumedLines, `"$$"`, `"$$"`))
+		}
 	} else {
 		consumedLines, diags, closed = p.parseAngleForm(ctx, startIndex, &content, &caption, &label)
+		if !closed && ctx.Mode == "flex" {
+			diags = append(diags, unclosedFlexMathDiagnostic(ctx, startIndex, consumedLines, `"<<math>>"`, `"<<end>>"`))
+		}
 	}
 
 	math := ast.NewMathElement(pos, content.String())
 	math.Caption = caption
 	math.Label = label
 
-	return &ParseResult{
+	result := &ParseResult{
 		Element:       math,
 		ConsumedLines: consumedLines,
 		Error:         nil,
 		Diagnostics:   diags,
-		Unclosed:      !closed,
+		// El $$ no se toma por cerrado aunque no cierre: ya no cruza el límite
+		// de la lámina o sección (ver flexMathBoundary), y Unclosed solo lo lee
+		// strict, donde no hay $$.
+		Unclosed: !closed && !isDollarFormat,
 	}
+	if trailing != "" {
+		attachTrailingText(ctx, startIndex, trailingLine, trailing, result)
+	}
+	return result
+}
+
+// FlexMathBoundary dice si la línea (recortada) termina una fórmula $$ o
+// <<math>> de flex que no llega a su cierre: un "# " o un "## ", que en una
+// presentación abren la lámina siguiente y en un documento la sección o la
+// subsección. Un LaTeX no tiene líneas así. Una fórmula que llega a su cierre
+// las conserva, como un cuerpo strict que cierra (ver DelimitedBody): no se
+// sabe si el cierre es suyo o de una fórmula de más abajo sin adivinar.
+func FlexMathBoundary(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "# ") || strings.HasPrefix(trimmed, "## ")
+}
+
+// unclosedFlexEnd da cuántas líneas toma una fórmula de flex que abre en start
+// y no llega a su cierre: hasta antes del primer límite (FlexMathBoundary)
+// que encontró, o hasta stop (un "---" o el final de las líneas), sin las
+// líneas en blanco del final, que no son de la fórmula.
+func unclosedFlexEnd(lines []string, start, boundary, stop int) int {
+	end := stop
+	if boundary >= 0 {
+		end = boundary
+	}
+	for end-1 > start && strings.TrimSpace(lines[end-1]) == "" {
+		end--
+	}
+	return end - start
+}
+
+// unclosedFlexMathDiagnostic es el MATH002 de una fórmula de flex que abre en
+// start, toma consumed líneas y no llega a su cierre: un aviso en la línea que
+// la abre, como el SPECIAL002 de un bloque ":::" sin cerrar.
+func unclosedFlexMathDiagnostic(ctx *ParseContext, start, consumed int, opener, closer string) diagnostics.Diagnostic {
+	where := "the end of what contains it (the slide, section, column or document)"
+	next := start + consumed
+	for next < len(ctx.Lines) && strings.TrimSpace(ctx.Lines[next]) == "" {
+		next++
+	}
+	if next < len(ctx.Lines) {
+		switch line := strings.TrimSpace(ctx.Lines[next]); {
+		case line == "---":
+			where = "the next ---"
+		case strings.HasPrefix(line, "$$"):
+			where = "the next formula (" + ShortLine(line) + ")"
+		default:
+			where = "the next heading (" + ShortLine(line) + ")"
+		}
+	}
+	// En la columna del "$$" o del "<<math>>", que puede ir sangrado.
+	pos := ctx.Position(start)
+	raw := ctx.Lines[start]
+	pos.Column = utf8.RuneCountInString(raw[:len(raw)-len(strings.TrimLeft(raw, " \t"))]) + 1
+	return diagnostics.NewWarning(fmt.Sprintf(
+		"%s is never closed with %s: the formula takes everything up to %s. Add a line with %s where the formula ends.",
+		opener, closer, where, closer), pos, "math-parser").WithRuleID(UnclosedMathRuleID)
+}
+
+// UnclosedMathRuleID es el aviso de una fórmula $$ o <<math>> de flex sin su
+// cierre.
+const UnclosedMathRuleID = "MATH002"
+
+// SplitDollarLine parte el resto de la línea que abre un bloque $$ (lo que
+// sigue al "$$" de apertura): si tiene otro "$$", la fórmula es esa línea y
+// cierra en su último "$$", y trailing es lo que sigue a ese "$$", recortado.
+// Un resto que es solo "$$" no cierra, como siempre. Hasta v2.63.0 la línea
+// tenía que terminar en "$$", y "$$E = mc^2$$." abría una fórmula sin cerrar
+// que se tragaba lo de abajo. literal dice si se lee con math-source-v1, donde
+// la regla sigue siendo la de antes.
+func SplitDollarLine(rest string, literal bool) (content, trailing string, oneLine bool) {
+	if literal {
+		// Con math-source-v1 la línea se lee como se escribió: cierra si
+		// termina en "$$", como una línea de cierre ("x $$  " no cierra), y lo
+		// que no cierra es un error (literal math requires a closing
+		// delimiter) que no pasa del límite de la lámina o sección.
+		if strings.HasSuffix(rest, "$$") && len(rest) >= 2 {
+			return strings.TrimSuffix(rest, "$$"), "", true
+		}
+		return "", "", false
+	}
+	if rest == "$$" {
+		return "", "", false
+	}
+	idx := strings.LastIndex(rest, "$$")
+	if idx < 0 {
+		return "", "", false
+	}
+	return rest[:idx], strings.TrimSpace(rest[idx+2:]), true
+}
+
+// attachTrailingText lee el texto que sigue al "$$" que cierra una fórmula
+// (en la línea at, la de una línea o la de cierre de un bloque que abre en
+// start) como si empezara esa línea: casi siempre un párrafo, como en Markdown
+// y en MathJax ("$$E = mc^2$$.", "$$, donde …"), que sigue en las líneas de
+// abajo hasta una línea vacía, una que abre con "$$" (otra fórmula: "$$a$$," y
+// debajo "$$c$$."), un "---" o un "# " o "## " (la lámina o sección
+// siguiente). Lo lee el registro, así que si abre otro elemento ("- a",
+// "> q", "| a | b |") es ese elemento, y fmt lo escribe como tal. Un "---" o un
+// "***" no queda, como en su propia línea de un documento; lo demás que el
+// registro no toma (un "## B") queda como un texto de esa línea: no se pierde.
+//
+// Lo que sale de ahí empieza en la columna del texto, no en la 1: un
+// <!-- node-id --> encima de la línea es de la fórmula, que empieza en ella.
+func attachTrailingText(ctx *ParseContext, start, at int, trailing string, result *ParseResult) {
+	if trailing == "---" || isThematicBreak(trailing) {
+		return
+	}
+	// La línea se cambia en su lugar y se devuelve después: copiar las
+	// líneas para cada fórmula así hacía cuadrático un documento con miles.
+	lines, line := ctx.Lines, ctx.Lines[at]
+	end := len(lines)
+	for i := at + 1; i < len(lines); i++ {
+		t := strings.TrimSpace(lines[i])
+		if t == "" || t == "---" || strings.HasPrefix(t, "$$") || FlexMathBoundary(t) {
+			end = i
+			break
+		}
+	}
+	lines[at] = trailing
+	ctx.Lines = lines[:end]
+	var text *ParseResult
+	if strings.HasPrefix(trailing, "$$") {
+		// Otra fórmula pegada ("$$a$$ $$b"): texto del párrafo, como un "$$"
+		// pegado a un párrafo, sin abrir un bloque que se trague lo de abajo.
+		text = (&TextParser{}).Parse(ctx, at)
+	} else {
+		text = GetDefaultRegistry().Parse(ctx, at)
+	}
+	lines[at] = line
+	ctx.Lines = lines
+	var el ast.Element
+	if text.Element == nil || text.ConsumedLines < 1 || text.Trailing != nil {
+		el = ast.NewTextElement(ctx.Position(at), trailing)
+	} else {
+		el = text.Element
+		result.Diagnostics = append(result.Diagnostics, text.Diagnostics...)
+		if result.Error == nil {
+			result.Error = text.Error
+		}
+		result.ConsumedLines = at - start + text.ConsumedLines
+	}
+	column := 1
+	if k := strings.LastIndex(line, trailing); k >= 0 {
+		column = utf8.RuneCountInString(line[:k]) + 1
+	}
+	row := ctx.Position(at).Line
+	_ = ast.Walk(&ast.AST{ContentBlocks: []ast.ContentBlock{{Elements: []ast.Element{el}}}}, func(n ast.Node) error {
+		if p, ok := n.(interface {
+			SetPositions(diagnostics.Position, diagnostics.Position)
+		}); ok && n.GetPosition().Line == row {
+			pos := n.GetPosition()
+			pos.Column = column
+			p.SetPositions(pos, n.GetEndPosition())
+		}
+		return nil
+	})
+	result.Trailing = el
 }
 
 // delimitedBody: el cuerpo de un <<math>> termina en su <<end>> (ver
@@ -174,47 +343,57 @@ func (p *MathParser) parseFenceForm(ctx *ParseContext, startIndex int, fence str
 // parseDollarForm recoge el contenido de un bloque `$$ ... $$` (flex). Sin
 // metadata (label/caption): eso es un concepto strict-only, mismo alcance
 // que caption/label en TABLE/IMAGE (internal/elements/table.go, image.go).
-// Soporta cierre en la misma línea ($$formula$$) o en una línea posterior.
-func (p *MathParser) parseDollarForm(lines []string, startIndex int, openingLine string, content *strings.Builder) int {
-	consumed := 1
+// Soporta cierre en la misma línea ($$formula$$, también con texto después:
+// ver SplitDollarLine) o en una línea posterior. Devuelve las líneas que toma,
+// el texto que sigue a una fórmula de una línea y si llegó a su cierre. Sin
+// cierre antes de un "---" o del final, termina antes del primer límite de
+// lámina o sección (FlexMathBoundary).
+func (p *MathParser) parseDollarForm(ctx *ParseContext, startIndex int, openingLine string, content *strings.Builder) (int, int, string, bool) {
+	lines := ctx.Lines
 	rest := strings.TrimSpace(strings.TrimPrefix(openingLine, "$$"))
 
-	if strings.HasSuffix(rest, "$$") && rest != "$$" {
-		// Cierre en la misma línea: $$formula$$
-		content.WriteString(strings.TrimSpace(strings.TrimSuffix(rest, "$$")))
-		return consumed
+	if inner, trailing, ok := SplitDollarLine(rest, false); ok {
+		content.WriteString(strings.TrimSpace(inner))
+		return 1, startIndex, trailing, true
 	}
 
-	if rest != "" {
-		content.WriteString(rest)
-	}
-
-	for i := startIndex + 1; i < len(lines); i++ {
-		trimmedLine := strings.TrimSpace(lines[i])
-
-		if strings.HasSuffix(trimmedLine, "$$") {
-			inner := strings.TrimSpace(strings.TrimSuffix(trimmedLine, "$$"))
-			if inner != "" {
-				if content.Len() > 0 {
-					content.WriteString("\n")
-				}
-				content.WriteString(inner)
-			}
-			consumed++
-			break
-		}
-		if trimmedLine == "---" {
-			break
-		}
-
+	// add escribe una línea como siempre: con un salto antes solo si ya hay
+	// algo, así que las líneas en blanco del principio no quedan.
+	add := func(line string) {
 		if content.Len() > 0 {
 			content.WriteString("\n")
 		}
-		content.WriteString(trimmedLine)
-		consumed++
+		content.WriteString(line)
 	}
-
-	return consumed
+	if rest != "" {
+		content.WriteString(rest)
+	}
+	ix := ctx.mathIndex()
+	j, closes := ix.stop(mathFormDollar, startIndex+1)
+	if closes {
+		for _, line := range lines[startIndex+1 : j] {
+			add(strings.TrimSpace(line))
+		}
+		t := strings.TrimSpace(lines[j])
+		trailing := ""
+		if strings.HasPrefix(t, "$$") && t != "$$" && t != "$$$$" {
+			// "$$." o "$$, donde": el "$$" del principio cierra, y lo de
+			// después es lo que sigue a la fórmula.
+			trailing = strings.TrimSpace(t[2:])
+		} else if inner := strings.TrimSpace(strings.TrimSuffix(t, "$$")); inner != "" {
+			add(inner)
+		}
+		return j - startIndex + 1, j, trailing, true
+	}
+	boundary := -1
+	if b := ix.firstBoundary(startIndex + 1); b < j {
+		boundary = b
+	}
+	consumed := unclosedFlexEnd(lines, startIndex, boundary, j)
+	for _, line := range lines[startIndex+1 : startIndex+consumed] {
+		add(strings.TrimSpace(line))
+	}
+	return consumed, startIndex, "", false
 }
 
 // parseAngleForm recoge el contenido de un bloque `<<math>> ... <<end>>`,
@@ -242,14 +421,33 @@ func (p *MathParser) parseDollarForm(lines []string, startIndex int, openingLine
 // esto por error si corriera también en flex — y flex ya termina
 // correctamente en "---" o EOF.
 //
-// El tercer resultado dice si el bloque terminó en su <<end>>.
+// El tercer resultado dice si el bloque terminó en su <<end>>. En flex, un
+// bloque que no llega a su <<end>> termina antes del primer límite de lámina
+// o sección (FlexMathBoundary), como un $$.
 func (p *MathParser) parseAngleForm(ctx *ParseContext, startIndex int, content *strings.Builder, caption, label *string) (int, []diagnostics.Diagnostic, bool) {
+	if ctx.Mode != "flex" {
+		return p.readAngleForm(ctx, startIndex, len(ctx.Lines), content, caption, label)
+	}
+	ix := ctx.mathIndex()
+	j, closes := ix.stop(mathFormAngle, startIndex+1)
+	if closes {
+		return p.readAngleForm(ctx, startIndex, j+1, content, caption, label)
+	}
+	boundary := -1
+	if b := ix.firstBoundary(startIndex + 1); b < j {
+		boundary = b
+	}
+	return p.readAngleForm(ctx, startIndex, startIndex+unclosedFlexEnd(ctx.Lines, startIndex, boundary, j), content, caption, label)
+}
+
+// readAngleForm es parseAngleForm hasta la línea limit, sin incluirla.
+func (p *MathParser) readAngleForm(ctx *ParseContext, startIndex, limit int, content *strings.Builder, caption, label *string) (int, []diagnostics.Diagnostic, bool) {
 	lines, mode := ctx.Lines, ctx.Mode
 	meta := newMathMetadata(ctx)
 	consumed := 1
 	closed := false
 
-	for i := startIndex + 1; i < len(lines); i++ {
+	for i := startIndex + 1; i < limit; i++ {
 		trimmedLine := strings.TrimSpace(lines[i])
 
 		if trimmedLine == "<<end>>" {
@@ -321,8 +519,12 @@ func (p *MathParser) parseLiteral(ctx *ParseContext, start int, dollar bool) *Pa
 		// llega ninguno; esto es lo que hace MathParser si se lo llama con
 		// líneas que todavía los tienen.
 		text := strings.TrimSuffix(rest, "\r")
-		if strings.HasSuffix(text, "$$") && len(text) >= 2 {
-			return &ParseResult{Element: ast.NewMathElement(ctx.Position(start), strings.TrimSuffix(text, "$$")), ConsumedLines: 1}
+		if inner, trailing, ok := SplitDollarLine(text, true); ok {
+			result := &ParseResult{Element: ast.NewMathElement(ctx.Position(start), inner), ConsumedLines: 1}
+			if trailing != "" {
+				attachTrailingText(ctx, start, start, trailing, result)
+			}
+			return result
 		}
 		switch {
 		case strings.TrimSpace(text) != "":
@@ -331,8 +533,28 @@ func (p *MathParser) parseLiteral(ctx *ParseContext, start int, dollar bool) *Pa
 			body = append(body, text)
 		}
 	}
+	// En flex, un bloque que no llega a su cierre termina antes del primer
+	// límite de lámina o sección (FlexMathBoundary): la primera lectura dice
+	// si cierra, y si no, se vuelve a leer hasta ahí.
+	limit := len(ctx.Lines)
+	if ctx.Mode == "flex" {
+		form := mathFormAngle
+		if dollar {
+			form = mathFormDollarLiteral
+		}
+		ix := ctx.mathIndex()
+		if j, closes := ix.stop(form, start+1); closes {
+			limit = j + 1
+		} else {
+			boundary := -1
+			if b := ix.firstBoundary(start + 1); b < j {
+				boundary = b
+			}
+			limit = start + unclosedFlexEnd(ctx.Lines, start, boundary, j)
+		}
+	}
 	var parseErr error
-	for i := start + 1; i < len(ctx.Lines); i++ {
+	for i := start + 1; i < limit; i++ {
 		raw := ctx.Lines[i]
 		trimmed := strings.TrimSpace(raw)
 		if !dollar && trimmed == "<<end>>" || dollar && trimmed == "$$" {

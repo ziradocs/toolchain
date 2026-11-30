@@ -39,7 +39,10 @@ func TestCodeGroupFormatterRule_Apply_LeavesFormulasAsWritten(t *testing.T) {
 		// El "::::code-group" de la fórmula se queda, pero abre el grupo como
 		// antes: el "::::" de afuera lo cierra como ":::".
 		"it still opens the group": {"# S\n\n$$\n::::code-group\n$$\n::::\n", "# S\n\n$$\n::::code-group\n$$\n:::\n"},
-		"an unclosed item in $$":   same("# S\n\n$$\n::::code-group\n:::code-item{title=\"a\"}\n```go\nx\n"),
+		// La línea vacía del final no es de la fórmula sin cierre (que termina
+		// en la última línea con texto), y la regla la quita como en cualquier
+		// grupo sin cerrar.
+		"an unclosed item in $$": {"# S\n\n$$\n::::code-group\n:::code-item{title=\"a\"}\n```go\nx\n", "# S\n\n$$\n::::code-group\n:::code-item{title=\"a\"}\n```go\nx"},
 		"outside, as before": {"# S\n\n$$\nx\n$$\n\n::::code-group\n:::code-item{title=\"a\"}\n```go\nx\n```\n:::\n::::\n",
 			"# S\n\n$$\nx\n$$\n\n:::code-group\n```go [a]\nx\n```\n:::\n"},
 	})

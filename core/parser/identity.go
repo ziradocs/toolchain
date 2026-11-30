@@ -119,6 +119,20 @@ func bindNodeIDs(doc *ast.AST, pending []pendingNodeID, source string) []diagnos
 				}
 			}
 		}
+		if len(matches) > 1 {
+			// Lo que sigue al "$$" que cierra una fórmula ("$$x$$.") empieza en
+			// la misma línea, en otra columna (elements.attachTrailingText): el
+			// node-id es del nodo que empieza la línea.
+			var first []ast.IdentityNode
+			for _, n := range matches {
+				if n.GetPosition().Column <= 1 {
+					first = append(first, n)
+				}
+			}
+			if len(first) == 1 {
+				matches = first
+			}
+		}
 		if len(matches) == 0 {
 			diags = append(diags, diagnostics.NewError(fmt.Sprintf("orphan node-id %q: next source line does not start an AST node", marker.id), pos, "identity"))
 			continue

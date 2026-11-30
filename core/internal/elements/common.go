@@ -90,6 +90,11 @@ type ParseContext struct {
 	// siendo texto (solo `###`+ corta, issue #194): por eso es opt-in.
 	DocumentHeadings bool
 
+	// MathIndex lo comparten las láminas o secciones de un parser flex: dónde
+	// cierra o se detiene una fórmula de flex abierta (ver MathIndex). Nil:
+	// MathParser arma uno para Lines.
+	MathIndex *MathIndex
+
 	// SlideBoundaries lo fija strictBody en el cuerpo de un SLIDE de una
 	// presentación strict: ahí el separador de láminas también abre la lámina
 	// siguiente con un SLIDE sangrado menos de dos espacios o seguido de otro
@@ -136,6 +141,20 @@ type ParseResult struct {
 	// (ctx.IsBlockBoundary) o, en un `<<quiz>>`, `<<poll>>` o `<<metric>>`, por
 	// sangría.
 	Unclosed bool
+
+	// Trailing es un elemento que sigue a Element en su última línea: el
+	// texto después del "$$" que cierra una fórmula de una línea
+	// ("$$E = mc^2$$."). ConsumedLines cuenta las líneas de los dos. Quien
+	// recibe el resultado agrega los dos, en ese orden (ver Elements).
+	Trailing ast.Element
+}
+
+// Elements da Element y, si lo hay, Trailing, en ese orden.
+func (r *ParseResult) Elements() []ast.Element {
+	if r.Trailing == nil {
+		return []ast.Element{r.Element}
+	}
+	return []ast.Element{r.Element, r.Trailing}
 }
 
 // DelimitedBody lo implementa un ElementParser cuyo cuerpo tiene un final

@@ -33,7 +33,9 @@ type DocumentFlexParser struct {
 	registry        *elements.Registry
 	hasTitleBlock   bool
 	normalized      bool // Indica si el contenido fue normalizado
-	inCodeBlock     bool // Track si estamos dentro de un code block
+	// mathIndex lo comparten las secciones: dónde cierra cada fórmula
+	// (elements.MathIndex).
+	mathIndex *elements.MathIndex
 
 	// lineOffset son las líneas del archivo que preceden a lines[0]. Ver
 	// strictBody.lineOffset (strict.go) para la explicación completa (#245).
@@ -73,6 +75,7 @@ func (p *DocumentFlexParser) parseContext() *elements.ParseContext {
 		// quedar como texto (CommonMark: un encabezado ATX interrumpe un
 		// párrafo).
 		DocumentHeadings: true,
+		MathIndex:        p.mathIndex,
 	}
 }
 
@@ -89,6 +92,7 @@ func NewDocumentFlexParser(input string, log util.Logger) *DocumentFlexParser {
 		diagnostics:   make([]diagnostics.Diagnostic, 0),
 		logger:        log,
 		registry:      elements.GetDefaultRegistry(),
+		mathIndex:     elements.NewMathIndex(),
 		hasTitleBlock: false,
 		normalized:    false,
 	}
@@ -367,9 +371,14 @@ func (p *DocumentFlexParser) parseSectionBody(block *ast.ContentBlock) {
 		// Update context
 		ctx.CurrentLine = p.currentLine
 
-		// Check for subsection headers FIRST (before registry)
-		// But skip if we're inside a code block
-		if p.isSubsectionHeader(trimmed) && !p.inCodeBlock {
+		// Check for subsection headers FIRST (before registry). Una cerca de
+		// código no llega acá: CodeParser la consume entera, de la apertura
+		// al cierre. Las líneas que consume un elemento son suyas: antes se
+		// contaban las que empiezan con ``` en todo lo consumido, y una
+		// fórmula con un número impar de esas líneas ($$, <<math>>, ~~~math)
+		// dejaba la cuenta abierta: el ## siguiente se descartaba (FLEX001) y
+		// el ### salía como texto.
+		if p.isSubsectionHeader(trimmed) {
 			element := p.parseSubsectionHeader(trimmed)
 			if element != nil {
 				block.Elements = append(block.Elements, element)
@@ -395,38 +404,14 @@ func (p *DocumentFlexParser) parseSectionBody(block *ast.ContentBlock) {
 			continue
 		}
 		if result.Element != nil {
-			block.Elements = append(block.Elements, result.Element)
+			block.Elements = append(block.Elements, result.Elements()...)
 			p.currentLine += result.ConsumedLines
-			// Track code blocks AFTER consuming lines from registry
-			// Check each consumed line for ```
-			for i := 0; i < result.ConsumedLines; i++ {
-				if p.currentLine-result.ConsumedLines+i < len(p.lines) {
-					line := strings.TrimSpace(p.lines[p.currentLine-result.ConsumedLines+i])
-					if strings.HasPrefix(line, "```") {
-						p.inCodeBlock = !p.inCodeBlock
-					}
-				}
-			}
 			p.addElementResultDiagnostics(ctx, result, startLine)
 			continue
 		} else if result.ConsumedLines > 0 {
 			p.currentLine += result.ConsumedLines
-			// Track code blocks for consumed lines
-			for i := 0; i < result.ConsumedLines; i++ {
-				if p.currentLine-result.ConsumedLines+i < len(p.lines) {
-					line := strings.TrimSpace(p.lines[p.currentLine-result.ConsumedLines+i])
-					if strings.HasPrefix(line, "```") {
-						p.inCodeBlock = !p.inCodeBlock
-					}
-				}
-			}
 			p.addElementResultDiagnostics(ctx, result, startLine)
 			continue
-		}
-
-		// Track code blocks for current line
-		if strings.HasPrefix(trimmed, "```") {
-			p.inCodeBlock = !p.inCodeBlock
 		}
 
 		// Failsafe: advance at least one line if nothing was parsed.
