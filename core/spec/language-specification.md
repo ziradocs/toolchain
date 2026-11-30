@@ -714,11 +714,16 @@ it, and any other formula that a rewrite above moved (a `## B` that became
 ended a `:::note`) was marked. Those rewrites now stay as written.
 
 The rule that quotes front matter values with YAML-unsafe characters leaves
-an inline list or map that is already valid YAML as written
-(`ast_capabilities: [math-source-v1]`, `tags: ["a", "b"]`). Up to v2.63.0 it
-quoted it, which turned the list into a string: in a document the detector
-scores, `ast_capabilities: [math-source-v1]` failed with `ast_capabilities
-must be a nonempty list`.
+as written the inline list or map of a key that takes one (every front matter
+key whose value is not text: `ast_capabilities`, `variables`,
+`layout_defaults`, `numbering`, `toc`, `page`, `watermark`, `header`,
+`footer`), when the whole line reads as that list or map
+(`ast_capabilities: [math-source-v1]`). Up to v2.63.0 it quoted it, which
+turned the list into a string: in a document the detector scores,
+`ast_capabilities: [math-source-v1]` failed with `ast_capabilities must be a
+nonempty list`. The value of a text key that looks like a list or a map
+(`title: [Q3]`, `title: [Borrador] Informe [v2]`, `author: [Ana, Luis]`) is
+quoted as before.
 
 The front matter can move too: a `***` on the first line becomes `---` and
 opens a front matter the source does not have, and a `***` inside one closes
@@ -2008,16 +2013,18 @@ is the formula `a$$, $$b` followed by `.`, and a `$$` inside inline code on
 that line counts too.
 
 Inside an open `$$` block (without `math-source-v1`), a line that starts with
-`$$` followed by prose closes it the same way: `$$.`, `$$, donde $x^2$ es` or
-`$$ y texto` close the block, and what follows the `$$` is read as above.
-Prose there is text that starts with punctuation, or that has none of `\`,
-`^`, `_`, `=`, `{`, `}`, `&`, `<`, `>` or `|` outside an inline `$…$`. A line
-ending in `$$` still closes it, `$$ $$` included. A line that starts with `$$`
-followed by LaTeX (`$$ \begin{aligned}`, `$$x = 1`) opens a formula, and a
-line that is itself a one-line formula (`$$ F $$`, `$$x$$.`) is one: neither
-closes the block above, which has no close (`MATH002`) and ends before that
-line. A formula that reaches its close does not change: no line inside a
-well-formed block starts with `$$`. This is how Markdown with math and MathJax read a
+`$$` closes it the same way unless what follows the `$$` starts with LaTeX: a
+`\` followed by letters (`$$ \begin{aligned}`, `$$ \quad`), or a single
+letter or digit followed by `=`, `^`, `_`, `+` or `{` (`$$x = 1`,
+`$$ E = mc^2`); a leading `\quad` or `\qquad` does not count, so `$$ \quad`
+closes. Anything else is prose and closes the block, read as above:
+`$$.`, `$$ (1)`, `$$ — fin`, `$$ -> resultado`, `$$ donde E = energía y m =
+masa.`, `$$ y $x_i$ son…`, and what cannot be told (`$$ = 42`). A line ending
+in `$$` still closes it, `$$ $$` included. A line that starts with LaTeX opens
+a formula, and a line that is itself a one-line formula (`$$ F $$`,
+`$$x$$.`) is one: neither closes the block above, which has no close
+(`MATH002`) and ends before that line. A formula that reaches its close does
+not change: no line inside a well-formed block starts with `$$`. This is how Markdown with math and MathJax read a
 `$$ … $$` in running text, and how browser-mode HTML already typeset that
 line when it was a paragraph. A line that is only `$$$$` without
 `math-source-v1` still opens a block, as before. With `math-source-v1` the line

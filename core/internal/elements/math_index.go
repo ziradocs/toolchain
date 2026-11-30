@@ -3,7 +3,10 @@
 
 package elements
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+)
 
 // Formas de una fórmula de flex abierta, para MathIndex.
 const (
@@ -184,45 +187,63 @@ func DollarLineClass(t string) int {
 
 // DollarClosingTail dice si la línea t (recortada), dentro de un bloque $$
 // abierto, lo cierra con el "$$" del principio, y qué sigue a ese "$$": el
-// texto de después de la fórmula. Lo que sigue tiene que ser prosa, no LaTeX:
-// empieza con puntuación ("$$.", "$$, donde $x^2$ es …"), o no tiene "\",
-// "^", "_", "=", "{", "}", "&", "<", ">" ni "|" fuera de un $…$ en línea
-// ("$$ y la energía"). Una línea "$$ \begin{aligned}" o "$$x = 1" abre otra
-// fórmula; sin esta regla cerraba la de arriba y la fórmula nueva salía como
-// texto. Un cierre "$$" a secas o "$$ $$" no lleva texto después (los cierra
-// el "$$" del final).
+// texto de después de la fórmula. Decide el principio de ese texto:
+//
+//   - abre otra fórmula, y no cierra, si empieza con LaTeX: una "\" seguida
+//     de letras ("$$ \begin{aligned}", "$$ \quad"), o una letra o un dígito
+//     sueltos seguidos de "=", "^", "_", "+" o "{" ("$$x = 1",
+//     "$$ E = mc^2");
+//   - cierra en cualquier otro caso: puntuación ("$$.", "$$ (1)", "$$ — fin",
+//     "$$ -> resultado"), una palabra ("$$ donde E = energía", "$$ y $x_i$
+//     son") o lo que no se sabe qué es ("$$ = 42"), como cerraba siempre.
+//
+// Un cierre "$$" a secas, "$$ $$" o una fórmula de una línea no llevan texto
+// después (DollarLineClass).
 func DollarClosingTail(t string) (string, bool) {
 	if !strings.HasPrefix(t, "$$") || t == "$$" {
 		return "", false
 	}
 	rest := strings.TrimSpace(t[2:])
-	if rest == "$$" || strings.Contains(rest, "$$") {
-		return "", false
-	}
-	if strings.ContainsRune(".,;:!?", rune(rest[0])) {
-		return rest, true
-	}
-	if strings.ContainsAny(stripInlineMath(rest), `\^_={}&<>|`) {
+	if rest == "$$" || strings.Contains(rest, "$$") || opensWithLatex(rest) {
 		return "", false
 	}
 	return rest, true
 }
 
-// stripInlineMath quita de s lo que va entre un par de "$" (matemática en
-// línea en la prosa, que el renderer deja como texto).
-func stripInlineMath(s string) string {
-	var b strings.Builder
-	in := false
-	for _, r := range s {
-		if r == '$' {
-			in = !in
-			continue
+// opensWithLatex dice si s empieza con LaTeX (ver DollarClosingTail). Un
+// espaciado de LaTeX ("\\quad", "\\qquad") al principio no cuenta: un
+// "$$ \\quad" es un cierre con relleno, no el principio de una fórmula, y
+// decide lo que sigue.
+func opensWithLatex(s string) bool {
+	for {
+		trimmed := strings.TrimLeft(s, " ")
+		for _, sp := range []string{"\\qquad", "\\quad"} {
+			if rest, ok := strings.CutPrefix(trimmed, sp); ok && (rest == "" || !unicode.IsLetter([]rune(rest)[0])) {
+				trimmed = rest
+			}
 		}
-		if !in {
-			b.WriteRune(r)
+		if trimmed == s {
+			break
 		}
+		s = trimmed
 	}
-	return b.String()
+	s = strings.TrimSpace(s)
+	r := []rune(s)
+	if len(r) >= 2 && r[0] == '\\' && unicode.IsLetter(r[1]) {
+		return true
+	}
+	if len(r) < 2 || !unicode.IsLetter(r[0]) && !unicode.IsDigit(r[0]) {
+		return false
+	}
+	if unicode.IsLetter(r[1]) || unicode.IsDigit(r[1]) {
+		// Una palabra o un número de más de un carácter: prosa.
+		return false
+	}
+	j := 1
+	for j < len(r) && r[j] == ' ' {
+		j++
+	}
+	return j < len(r) && strings.ContainsRune("=^_+{", r[j])
 }
 
 // Clases de DollarLineClass, para quien la usa fuera del paquete.

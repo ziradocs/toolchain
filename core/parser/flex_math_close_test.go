@@ -441,11 +441,35 @@ func TestFlexDollarLineWithLatexOpensAFormula(t *testing.T) {
 		}
 	}
 	for t2, want := range map[string]bool{
-		"$$.": true, "$$, donde $x^2$ es": true, "$$ y texto": true, "$$ donde E": true,
-		"$$ \\begin{aligned}": false, "$$x = 1": false, "$$ a^2": false, "$$ $$": false, "$$": false,
+		// Cierran: prosa después del "$$", decide su principio.
+		"$$.": true, "$$, donde $\\alpha$ es la constante": true, "$$ y $x_i$ son las muestras": true,
+		"$$ (1)": true, "$$ (ecuación 1)": true, "$$ — fin": true, "$$ en unidades del SI": true,
+		"$$ 100% de las veces": true, "$$ donde $E$ es la energía": true, "$$ con $c = 3 \\times 10^8$ m/s.": true,
+		"$$ donde E = energía y m = masa.": true, "$$ donde x_i es la muestra": true, "$$ (donde E > 0)": true,
+		"$$ -> resultado": true, "$$ <- ojo": true, "$$ … | importante": true, "$$ = 42": true,
+		// Abren otra fórmula: empiezan con LaTeX.
+		"$$ \\begin{aligned}": false, "$$x = 1": false, "$$ E = mc^2": false, "$$ \\quad x = 1": false,
+		// Un espaciado al principio no abre: "$$ \\quad" cierra con relleno.
+		"$$ \\quad": true, "$$ \\qquad (1)": true,
+		"$$ a^2 + b^2": false, "$$ x_i": false, "$$ 2^n": false,
+		// No llevan texto después.
+		"$$ $$": false, "$$": false, "$$ x $$": false,
 	} {
 		if _, got := elements.DollarClosingTail(t2); got != want {
 			t.Errorf("DollarClosingTail(%q) = %v, want %v", t2, got, want)
+		}
+	}
+	// El caso de la revisión de #595: un cierre con prosa que trae "=" cierra,
+	// y las tres láminas se leen.
+	body := "# A\n\n$$\nE = mc^2\n$$ donde E = energía y m = masa.\n\n# B\n\nTexto B.\n\n# C\n\n$$\nF = ma\n$$\n\nFin.\n"
+	for file, src := range flexSources(body) {
+		doc, _ := parseFlexSource(t, src, file, true)
+		var all []string
+		for _, b := range flexBlocks(doc) {
+			all = append(all, b.title+"{"+strings.Join(b.elements, " | ")+"}")
+		}
+		if got, want := strings.Join(all, " "), "A{math:E = mc^2 | text:donde E = energía y m = masa.} B{text:Texto B.} C{math:F = ma | text:Fin.}"; got != want {
+			t.Errorf("%s: %s, want %s", file, got, want)
 		}
 	}
 }

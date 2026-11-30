@@ -6,6 +6,7 @@ package parser
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/internal/elements"
+	nfrontmatter "go.ziradocs.com/core/v2/internal/normalize/normalizer/rules/frontmatter"
 	"go.ziradocs.com/core/v2/util"
 )
 
@@ -42,6 +44,28 @@ type rawFrontMatter struct {
 	Header         *rawHeaderConfig            `yaml:"header"`
 	Footer         *rawFooterConfig            `yaml:"footer"`
 	LayoutDefaults map[string]*rawLayoutConfig `yaml:"layout_defaults"`
+}
+
+// frontMatterCollectionKeys son las llaves de rawFrontMatter que esperan una
+// lista o un mapa (todo campo que no es un texto): la regla de escape del
+// normalizador deja como están sus listas o mapas en línea
+// (frontmatter.CollectionKey).
+func frontMatterCollectionKeys() map[string]bool {
+	keys := map[string]bool{}
+	t := reflect.TypeOf(rawFrontMatter{})
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("yaml"), ",")
+		if name != "" && name != "-" && f.Type.Kind() != reflect.String {
+			keys[name] = true
+		}
+	}
+	return keys
+}
+
+func init() {
+	keys := frontMatterCollectionKeys()
+	nfrontmatter.CollectionKey = func(key string) bool { return keys[key] }
 }
 
 // rawVariables es `variables:` con cada fecha sin comillas guardada como texto
