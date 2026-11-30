@@ -1103,8 +1103,8 @@ does not count. A label whose anchor is empty gets `ANCHOR004`, with its own mes
 deck draws that object without an `id` rather than with `id=""`: its `\ref` links to `#`.
 `ANCHOR003` is document-only. The text of a `\ref` is the same
 as in a document (`Figura 1`, `Tabla 1`, `Ecuación 1`), while a deck shows a number only on
-the equation (`(1)`), not on the caption of a figure or a table. In PPTX a link, a `\ref`
-included, is written as its Markdown text, with no destination.
+the equation (`(1)`), not on the caption of a figure or a table. In PPTX a `\ref`
+is its text (`Ecuación 1`), with no destination: the PPTX writes no jump to a slide.
 
 Before, a deck drew no `id` on a labeled object, so a `\ref` linked to an `id` that was not in
 the HTML, and only reached something when a heading shared it.
