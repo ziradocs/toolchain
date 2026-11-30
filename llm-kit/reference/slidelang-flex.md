@@ -48,9 +48,11 @@ Intro paragraph.
   `*italic*`, `` `code` ``, links, inline images): `## Sales grew **18%**`
   puts the figure in bold in the AST (`titleHTML`) and in the HTML/PDF.
   Strict mode's `title:`/`heading:`/`subtitle:`/`kicker:` behave the same.
-  In PPTX only bold, italic and code carry over; strikethrough, links and
-  inline images stay as literal Markdown in the title, as they do in a body
-  paragraph. Keep titles that also ship as PPTX to bold, italic and code.
+  In PPTX bold, italic and code carry over, and a link is its text: a
+  PowerPoint hyperlink when it points outside (`https:`, `mailto:`), plain
+  text when it is internal (`#id`, a `\ref`) or relative, in the title as in
+  a body paragraph. Strikethrough and inline images stay as literal Markdown.
+  Keep titles that also ship as PPTX to bold, italic, code and links.
 - Without a `layout:` block, a slide is typed `title` (the deck's first
   `# ` heading only) or `content` (everything else).
 - `###` through `######` are **subsection headings inside the current

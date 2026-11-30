@@ -39,9 +39,13 @@ import (
 // data.ProcessTextWithVariablesAndMarkdown.
 
 // pptxSplitInline segmenta content en texto plano + code/bold/italic, tokens
-// de clase y spans de idioma. Los links [text](url) quedan fuera del alcance
-// v0: un link se muestra con su sintaxis markdown literal. Su destino y su
-// título no llevan formato (ver pptxMaskLinkDestinations).
+// de clase, spans de idioma y vínculos. Un vínculo [texto](destino) se
+// escribe como su texto, con el formato que lleve, sin su Markdown: si el
+// destino es externo (http, https, mailto, tel, ftp) el texto es un
+// hipervínculo de PowerPoint; uno interno (#id, también el que deja un \ref),
+// uno relativo y uno cuyo esquema el HTML bloquea son texto plano
+// (pptxLinkTarget). Su destino y su título no llevan formato (ver
+// pptxMaskLinkDestinations). Una imagen inline sigue con su Markdown.
 func pptxSplitInline(content string) []pptxInlineSegment {
 	return pptxSplitLines(content)
 }
@@ -168,7 +172,100 @@ func pptxSplitLine(line string) []pptxInlineSegment {
 	pass(pptxItalicKind, pptxItalicRe, string(stars))
 	pass(pptxTokenKind, pptxSpanTokenRe, hay)
 	pass(pptxLangKind, renderer.InlineLangSpanPattern, hay)
+	if strings.Contains(line, "](") {
+		for _, m := range pptxLinks(line, code, kept) {
+			if !bounds.crossedBy(m) {
+				kept = append(kept, m)
+				bounds.add(m)
+			}
+		}
+	}
 	return pptxEmitLine(line, kept)
+}
+
+// pptxLinks devuelve los vínculos [texto](destino) de line como formatos
+// pptxLinkKind: loc es el vínculo entero y su texto, y dest su destino. Los
+// encuentra como la pasada de enlace del HTML, que corre después de las
+// demás: sobre la línea con los code spans tapados, con cada imagen inline
+// tapada entera (las imágenes corren antes, así que [![a](i)](u) es un
+// vínculo) y con los corchetes y las llaves de cada token y span de idioma
+// que el HTML ya volvió etiqueta. Un token desconocido o un idioma inválido
+// se quedan como texto, también para el vínculo. Quien llama descarta el
+// vínculo cuyo texto cruza otro formato, como bracketContentTagsBalanced en
+// el HTML.
+func pptxLinks(line string, code [][4]int, kept []pptxMatch) []pptxMatch {
+	scan := []byte(pptxMaskCodeSpans(line, code))
+	for _, m := range kept {
+		if !pptxSpanResolves(line, m) {
+			continue
+		}
+		scan[m.loc[0]] = 0x1a
+		for i := m.loc[3]; i < m.loc[1]; i++ {
+			scan[i] = 0x1a
+		}
+	}
+	if strings.Contains(line, "![") {
+		images := newLinkScanner(string(scan), true)
+		var found [][]int
+		for from := 0; from < len(scan); {
+			loc, _ := images.find(from)
+			if loc == nil {
+				break
+			}
+			found = append(found, loc)
+			from = loc[1]
+		}
+		for _, loc := range found {
+			for i := loc[0]; i < loc[1]; i++ {
+				scan[i] = 0x1a
+			}
+		}
+	}
+	links := newLinkScanner(string(scan), false)
+	var out []pptxMatch
+	for from := 0; from < len(scan); {
+		loc, _ := links.find(from)
+		if loc == nil {
+			break
+		}
+		out = append(out, pptxMatch{kind: pptxLinkKind, loc: []int{loc[0], loc[1], loc[2], loc[3]}, dest: line[loc[4]:loc[5]]})
+		from = loc[1]
+	}
+	return out
+}
+
+// pptxSpanResolves dice si m es un token de clase o un span de idioma que el
+// HTML vuelve etiqueta: uno conocido, con un idioma válido.
+func pptxSpanResolves(line string, m pptxMatch) bool {
+	switch m.kind {
+	case pptxTokenKind:
+		_, known := pptxSpanTokenStyle[line[m.loc[4]:m.loc[5]]]
+		return known
+	case pptxLangKind:
+		return a11y.IsValidLangTag(line[m.loc[4]:m.loc[5]])
+	}
+	return false
+}
+
+// pptxLinkTarget es el hipervínculo de PowerPoint de un vínculo con destino
+// dest, o "" si se escribe como texto plano. El destino se decodifica y se
+// filtra como en el HTML (renderer.DecodeLinkDestination y
+// renderer.ClassifyURL, sin SanitizeURL, que escapa para un atributo HTML):
+//
+//   - uno con esquema permitido (http, https, mailto, tel, ftp) es el
+//     hipervínculo;
+//   - uno interno (#id, también el que deja un \ref) es texto: el PPTX no
+//     escribe saltos a lámina;
+//   - uno relativo (docs/a.pdf) es texto, como en el DOCX: el PPTX no sabe
+//     dónde quedará el archivo;
+//   - uno que el HTML bloquea (javascript:, data:...) es texto, como en el
+//     HTML.
+func pptxLinkTarget(dest string) string {
+	target := renderer.EscapeURLSpaces(renderer.DecodeLinkDestination(dest))
+	if problem, scheme := renderer.ClassifyURL(target); problem != renderer.URLAllowed || scheme == "" {
+		return ""
+	}
+	return renderer.ValidateURLScheme(target)
 }
 
 // pptxNode es un formato de la línea con los que tiene adentro.
@@ -227,6 +324,16 @@ func pptxEmitRange(line string, from, to int, kids []*pptxNode, base pptxInlineS
 				seg := base
 				seg.text, seg.code = pptxCodeSpanContent(line[from:to]), true
 				segments = append(segments, seg)
+				plainFrom = end
+			case pptxLinkKind:
+				// El texto del vínculo, con su formato y sin su Markdown;
+				// con destino externo, como hipervínculo.
+				flush(start)
+				style := base
+				if target := pptxLinkTarget(n.dest); target != "" {
+					style.link = target
+				}
+				segments = append(segments, pptxEmitRange(line, from, to, n.kids, style)...)
 				plainFrom = end
 			case pptxMarkKind, pptxDelKind:
 				// El PPTX no tiene resaltado ni tachado: los delimitadores se
@@ -316,6 +423,7 @@ const (
 	pptxBoldItalicKind
 	pptxTokenKind
 	pptxLangKind
+	pptxLinkKind
 )
 
 var (
@@ -384,6 +492,8 @@ var pptxStarPatterns = []pptxStarPattern{
 type pptxMatch struct {
 	kind int
 	loc  []int
+	// dest es el destino de un vínculo (pptxLinkKind), tal como se escribió.
+	dest string
 }
 
 // pptxBounds guarda dónde empieza y dónde termina cada formato ya aceptado
