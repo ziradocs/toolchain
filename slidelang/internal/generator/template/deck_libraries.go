@@ -67,13 +67,29 @@ var (
 	// flowchartText es lo que no es un id de nodo: la forma y el texto de un
 	// nodo ([…], (…), {…}, >…], con lo que lleve adentro), el texto de una
 	// arista (|…|), y un texto entre comillas.
-	flowchartText = regexp.MustCompile(`"[^"]*"|\|[^|]*\||\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|>[^\]\n]*\]`)
-	// flowchartWord es un id de nodo candidato.
-	flowchartWord = regexp.MustCompile(`[A-Za-z0-9_]+`)
-	// flowchartEdgeText es una arista con texto, "-- texto -->".
-	flowchartEdgeText = regexp.MustCompile(`--[^->]*-->`)
+	flowchartText = regexp.MustCompile(`"[^"]*"|\|[^|]*\||\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|:::[A-Za-z0-9_-]+`)
+	// flowchartFlag es la forma de bandera id>texto], pegada al id: el ">"
+	// de una arista va después de un "-" o un "=", no de una letra.
+	flowchartFlag = regexp.MustCompile(`([A-Za-z0-9_])>[^\]\n]*\]`)
+	// flowchartWord es un id de nodo candidato: letras, dígitos y "_",
+	// unidos por un "-" suelto (login-page da flowchart-login-page-0).
+	flowchartWord = regexp.MustCompile(`[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*`)
+	// flowchartEdge es una arista: dos o más de "-", "=", ".", "~", con su
+	// punta.
+	flowchartEdge = regexp.MustCompile(`<?[-=.~]{2,}[>xo]?`)
+	// flowchartEdgeHead es una arista con punta en los dos lados, o--o o
+	// x--x, entre espacios. Sin la punta del final, "x-->" es el nodo x.
+	flowchartEdgeHead = regexp.MustCompile(`(\s)[xo][-=.]{2,}[xo](\s|$)`)
+	// flowchartEdgeText es una arista con texto: "-- texto -->",
+	// "== texto ==>", "-. texto .->". Un "---" seguido de un espacio no
+	// abre texto.
+	flowchartEdgeText = regexp.MustCompile(`(^|[^-=.])(?:--\s[^->]*-->|==\s[^=>]*==>|-\.\s[^.>]*\.->)`)
 	// flowchartSkip son las líneas que no declaran nodos.
-	flowchartSkip = regexp.MustCompile(`^\s*(?:%%|classDef\b|class\b|style\b|linkStyle\b|click\b|direction\b|accTitle\b|accDescr\b)`)
+	flowchartSkip = regexp.MustCompile(`^\s*(?:%%|classDef\b|linkStyle\b|direction\b|accTitle\b|accDescr\b)`)
+	// flowchartRefers es una línea que nombra nodos sin dibujar aristas:
+	// style <id> … crea el nodo si no existía (mermaid lo dibuja);
+	// class <id>,<id> <clase> y click <id> … no.
+	flowchartRefers = regexp.MustCompile(`^\s*(?:style)\s+([A-Za-z0-9_-]+)|^\s*(?:class|click)\s+()`)
 )
 
 // flowchartKeywords no son nodos.
@@ -87,10 +103,25 @@ var flowchartKeywords = map[string]bool{
 // que quedan al quitar el texto de los nodos y de las aristas. Una palabra de
 // más solo reserva un flowchart-<palabra>-<n> que no se usa.
 func flowchartNodeIDs(content string) []string {
-	lines := strings.Split(content, "\n")
+	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
 	first := 0
-	for first < len(lines) && strings.TrimSpace(lines[first]) == "" {
-		first++
+	// Antes del encabezado mermaid acepta líneas en blanco, comentarios
+	// (%%, también una directiva %%{init: …}%%) y un front matter ---…---.
+	for first < len(lines) {
+		t := strings.TrimSpace(lines[first])
+		switch {
+		case t == "" || strings.HasPrefix(t, "%%"):
+			first++
+			continue
+		case t == "---":
+			end := first + 1
+			for end < len(lines) && strings.TrimSpace(lines[end]) != "---" {
+				end++
+			}
+			first = end + 1
+			continue
+		}
+		break
 	}
 	if first == len(lines) || !flowchartHeader.MatchString(lines[first]) {
 		return nil
@@ -102,9 +133,22 @@ func flowchartNodeIDs(content string) []string {
 		if flowchartSkip.MatchString(line) {
 			continue
 		}
+		if m := flowchartRefers.FindStringSubmatch(line); m != nil {
+			for _, id := range strings.Split(m[1]+m[2], ",") {
+				if id != "" {
+					out = append(out, id)
+				}
+			}
+			continue
+		}
+		line = flowchartFlag.ReplaceAllString(line, "$1 ")
 		line = flowchartText.ReplaceAllString(line, " ")
 		// El texto de una arista "-- texto -->" va entre los dos guiones.
-		line = flowchartEdgeText.ReplaceAllString(line, " --> ")
+		line = flowchartEdgeText.ReplaceAllString(line, "$1 --> ")
+		// Las aristas (-->, ---, -.->, ==>, --x, <-->, ~~~) se quitan antes
+		// de leer los ids, que pueden llevar un "-" suelto (login-page).
+		line = flowchartEdgeHead.ReplaceAllString(line, "$1 $2")
+		line = flowchartEdge.ReplaceAllString(line, " ")
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "subgraph") {
 			continue // el id de un subgrafo no es flowchart-<id>-<n>
