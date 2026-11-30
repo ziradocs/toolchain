@@ -21,12 +21,18 @@ import (
 // pptxgo ya reutiliza la relación (RelationshipManager.AddImage); para
 // hipervínculos no expone cómo, así que pptxDedupeHyperlinkRels lo hace sobre
 // el paquete ya escrito: deja una relación por par (parte, destino) y le
-// apunta cada a:hlinkClick de esa parte. Si pptxgo llega a reutilizarla al
+// apunta cada atributo r:* de esa parte que nombraba a una de las que quita
+// (a:hlinkClick, y también a:hlinkHover u otro, aunque hoy el PPTX no los
+// escribe). Si pptxgo llega a reutilizarla al
 // agregarla, esto deja de encontrar repetidas y no cambia nada.
 
 var (
 	pptxHyperlinkRelRe = regexp.MustCompile(`\s*<Relationship Id="([^"]+)" Type="http://schemas\.openxmlformats\.org/officeDocument/2006/relationships/hyperlink" Target="([^"]*)" TargetMode="External"(?:></Relationship>|/>)`)
-	pptxHlinkClickIDRe = regexp.MustCompile(`(<a:hlinkClick\b[^>]*\br:id=")([^"]+)(")`)
+	// pptxRelAttrRe es cualquier atributo del espacio de relaciones (r:id,
+	// r:embed, r:link…) de la parte: no solo el de a:hlinkClick, para que un
+	// a:hlinkHover u otro que apunte a una relación fusionada no quede
+	// apuntando a una que ya no existe.
+	pptxRelAttrRe = regexp.MustCompile(`(\sr:[A-Za-z]+=")([^"]+)(")`)
 )
 
 // pptxDedupeHyperlinkRels devuelve data, un .pptx, con una sola relación de
@@ -87,8 +93,8 @@ func pptxDedupeHyperlinkRels(data []byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		rewritten[part] = pptxHlinkClickIDRe.ReplaceAllFunc(body, func(m []byte) []byte {
-			sub := pptxHlinkClickIDRe.FindSubmatch(m)
+		rewritten[part] = pptxRelAttrRe.ReplaceAllFunc(body, func(m []byte) []byte {
+			sub := pptxRelAttrRe.FindSubmatch(m)
 			if keep, dup := alias[string(sub[2])]; dup {
 				return append(append(append([]byte{}, sub[1]...), keep...), sub[3]...)
 			}
