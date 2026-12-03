@@ -107,10 +107,10 @@ func buildMermaidSVGHTML(mermaidCode string, themes ...renderer.DiagramThemeColo
 <body>
     %s
     <script>
-        mermaid.initialize(`+renderer.MermaidInitConfigJSWithTheme(true, theme)+`);
+        mermaid.initialize(%s);
     </script>
 </body>
-</html>`, mermaidRenderCSP, embeddedMermaidScriptTag, mermaidSVGContainerWidthPx, renderer.BuildMermaidDiv(mermaidCode))
+</html>`, mermaidRenderCSP, embeddedMermaidScriptTag, mermaidSVGContainerWidthPx, renderer.BuildMermaidDiv(mermaidCode), mermaidCaptureConfig(theme))
 }
 
 // mathThemeCSS aplica los colores del tema de diagramas a la página de math.
@@ -267,7 +267,7 @@ func buildMermaidPNGHTML(mermaidCode string, width int, themes ...renderer.Diagr
         }, 1500);
     </script>
 </body>
-</html>`, mermaidRenderCSP, embeddedMermaidScriptTag, width, renderer.BuildMermaidDiv(mermaidCode), renderer.MermaidInitConfigJSWithTheme(true, theme))
+</html>`, mermaidRenderCSP, embeddedMermaidScriptTag, width, renderer.BuildMermaidDiv(mermaidCode), mermaidCaptureConfig(theme))
 }
 
 // buildChartHTML arma la página temporal usada para rasterizar un chart de
