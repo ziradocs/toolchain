@@ -45,6 +45,11 @@ type MermaidExtra struct {
 	Value any
 }
 
+// MermaidSVGEdgeLabelSelector empieza en el <svg> y selecciona el fondo de
+// las etiquetas de aristas de flowchart. Mermaid 10.9.6 lo pinta a opacidad
+// 0.5, lo que permite ver el conector a través del texto de la etiqueta.
+const MermaidSVGEdgeLabelSelector = `[aria-roledescription^="flowchart"] .edgeLabels > .edgeLabel > .label > rect`
+
 // MermaidInitConfigJS retorna el object-literal (con llaves) que se pasa a
 // mermaid.initialize(...). securityLevel:'strict' y htmlLabels:false — la
 // invariante de seguridad del issue #70 — van horneados y no son

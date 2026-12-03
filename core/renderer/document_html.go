@@ -784,6 +784,10 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
             border: 1px solid var(--doclang-panel-border, #e2e8f0);
         }
 
+        .mermaid svg` + MermaidSVGEdgeLabelSelector + ` {
+            opacity: 1 !important;
+        }
+
         /* PlantUML Diagrams */
         .plantuml-container {
             margin: 1.5em 0;
@@ -1445,7 +1449,9 @@ func generateDocumentScripts(opts DocumentHTMLOptions) string {
 	return scripts.String()
 }
 
-// generateInitScripts genera el JavaScript de inicialización que va antes del </body>
+// generateInitScripts genera el JavaScript de inicialización que va antes del </body>.
+// La vista previa de Ziraflow verifica el hash exacto de este script. Los
+// estilos de Mermaid en modo browser se ajustan en generateDocumentStyles.
 func generateInitScripts(opts DocumentHTMLOptions, cspNonce string) string {
 	var scripts strings.Builder
 	scriptTag := "<script>"

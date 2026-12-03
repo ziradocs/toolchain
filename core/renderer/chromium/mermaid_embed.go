@@ -8,6 +8,8 @@ package chromium
 import (
 	_ "embed"
 	"strings"
+
+	"go.ziradocs.com/core/v2/renderer"
 )
 
 // embeddedMermaidJS es el mismo build de mermaid que carga el HTML en modo
@@ -44,3 +46,12 @@ func inlineScriptTag(js string) string {
 // aunque quisiera.
 const mermaidRenderCSP = "default-src 'none'; script-src 'unsafe-inline'; " +
 	"style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none';"
+
+func mermaidCaptureConfig(theme renderer.DiagramThemeColors) string {
+	// themeCSS incorpora el estilo al SVG para conservarlo también al
+	// separar el diagrama de la página de captura.
+	return renderer.MermaidInitConfigJSWithTheme(true, theme, renderer.MermaidExtra{
+		Key:   "themeCSS",
+		Value: "&" + renderer.MermaidSVGEdgeLabelSelector + " { opacity: 1; }",
+	})
+}
