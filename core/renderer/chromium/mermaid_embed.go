@@ -47,11 +47,32 @@ func inlineScriptTag(js string) string {
 const mermaidRenderCSP = "default-src 'none'; script-src 'unsafe-inline'; " +
 	"style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none';"
 
+// mermaidLabelLineHeightCSS fija el interlineado de todo el diagrama en el
+// valor con el que Mermaid mide las etiquetas HTML (<foreignObject>) en la
+// página de captura, donde no hay CSS que lo cambie: normal.
+//
+// Mermaid le da a cada <foreignObject> el alto que midió ahí (18 px para una
+// línea a 16 px), y lo que se salga de esa caja queda recortado. El PDF y el
+// HTML offline-inline insertan ese mismo SVG en el documento, que le hereda
+// su line-height (1.7 en DocLang: 27.2 px por línea). La línea crece, el
+// texto baja 4.6 px y el <foreignObject> le corta los descendentes («g»,
+// «p», «y», «¿»). Tiene que llegar también al <foreignObject> y no solo a
+// sus hijos: el <div> de la etiqueta es inline-block y se acomoda en una
+// línea del propio <foreignObject>.
+//
+// Va con el selector universal porque Mermaid pasa themeCSS a minúsculas, y
+// en un elemento SVG el selector de tipo distingue mayúsculas según la
+// especificación: foreignobject no tiene por qué encontrar a foreignObject
+// (Chromium sí lo encuentra). En la página de captura no cambia nada: todo
+// ya estaba en normal y el texto SVG no usa line-height. En el documento, el
+// id del diagrama que Mermaid antepone le gana a las reglas sin id.
+const mermaidLabelLineHeightCSS = "&, & * { line-height: normal; }"
+
 func mermaidCaptureConfig(theme renderer.DiagramThemeColors) string {
 	// themeCSS incorpora el estilo al SVG para conservarlo también al
 	// separar el diagrama de la página de captura.
 	return renderer.MermaidInitConfigJSWithTheme(true, theme, renderer.MermaidExtra{
 		Key:   "themeCSS",
-		Value: "&" + renderer.MermaidSVGEdgeLabelSelector + " { opacity: 1; }",
+		Value: "&" + renderer.MermaidSVGEdgeLabelSelector + " { opacity: 1; } " + mermaidLabelLineHeightCSS,
 	})
 }
