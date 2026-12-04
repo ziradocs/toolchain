@@ -896,6 +896,7 @@ func (r *ChromiumRenderer) RenderMermaidToSVGWithTheme(ctx context.Context, merm
 		navigateAndSetContent(html),
 		chromedp.WaitVisible(chromedp.CSS(".mermaid svg")),
 		chromedp.Sleep(200*time.Millisecond), // Esperar renderizado completo
+		freezeMermaidLabels(),
 		store(&svgContent, chromedp.OuterHTML(chromedp.CSS(".mermaid svg"))),
 	)
 
@@ -1097,6 +1098,7 @@ func (r *ChromiumRenderer) RenderMermaidToPNGWithTheme(ctx context.Context, merm
 		chromedp.WaitVisible(chromedp.CSS(".mermaid svg")),
 		chromedp.WaitReady(chromedp.CSS("#renderComplete[data-ready='true']")),
 		chromedp.Sleep(200*time.Millisecond), // Buffer adicional
+		freezeMermaidLabels(),
 		store(&box, chromedp.Evaluate[captureBox](`(() => { const r = document.querySelector('.mermaid svg').getBoundingClientRect(); return {x: r.left + window.scrollX, y: r.top + window.scrollY, width: r.width, height: r.height}; })()`)),
 		bringTabToFront(),
 		// Captura de la caja del <svg> en coordenadas de página, con

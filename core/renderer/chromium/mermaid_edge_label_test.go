@@ -63,9 +63,44 @@ func TestMermaidSVGEdgeLabelsHaveOpaqueThemedBackground(t *testing.T) {
 	t.Run("DOCX capture", func(t *testing.T) {
 		assertOpaqueMermaidEdgeLabels(t, r, buildMermaidPNGHTML(svgFlowchart, 800), "rgb(232, 232, 232)")
 	})
+	t.Run("standalone SVG with its own themeCSS", func(t *testing.T) {
+		// A themeCSS in the directive replaces the capture's instead of adding to it.
+		source := `%%{init: {"flowchart": {"htmlLabels": false}, "themeCSS": ".node rect { stroke-width: 2px; }"}}%%` + "\n" + flowchart
+		svg, err := r.RenderMermaidToSVGWithTheme(ctx, source, theme)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertOpaqueMermaidEdgeLabels(t, r, `<!DOCTYPE html><div class="mermaid">`+svg+`</div>`, "rgb(243, 179, 129)")
+	})
+	t.Run("an opacity set by the diagram's themeCSS is kept", func(t *testing.T) {
+		source := `%%{init: {"flowchart": {"htmlLabels": false}, "themeCSS": ".edgeLabel rect { opacity: 0.3; }"}}%%` + "\n" + flowchart
+		svg, err := r.RenderMermaidToSVGWithTheme(ctx, source, theme)
+		if err != nil {
+			t.Fatal(err)
+		}
+		labels := mermaidEdgeLabelStyles(t, r, `<!DOCTYPE html><div class="mermaid">`+svg+`</div>`)
+		for _, text := range []string{"Sí", "No"} {
+			if got := labels[text]; len(got) != 2 || got[0] != "0.3" {
+				t.Errorf("edge label %q: got opacity/fill %v, want the diagram's 0.3", text, got)
+			}
+		}
+	})
 }
 
 func assertOpaqueMermaidEdgeLabels(t *testing.T, r *ChromiumRenderer, html, fill string) {
+	t.Helper()
+	labels := mermaidEdgeLabelStyles(t, r, html)
+	for _, text := range []string{"Sí", "No"} {
+		got := labels[text]
+		if len(got) != 2 || got[0] != "1" || got[1] != fill {
+			t.Errorf("edge label %q: got opacity/fill %v, want 1 and %s", text, got, fill)
+		}
+	}
+}
+
+// mermaidEdgeLabelStyles returns the computed opacity and fill of each edge
+// label background, by label text.
+func mermaidEdgeLabelStyles(t *testing.T, r *ChromiumRenderer, html string) map[string][]string {
 	t.Helper()
 	ctx, cancel := r.newCaptureContext(context.Background(), captureTimeout)
 	defer cancel()
@@ -82,12 +117,7 @@ func assertOpaqueMermaidEdgeLabels(t *testing.T, r *ChromiumRenderer, html, fill
 	); err != nil {
 		t.Fatal(err)
 	}
-	for _, text := range []string{"Sí", "No"} {
-		got := labels[text]
-		if len(got) != 2 || got[0] != "1" || got[1] != fill {
-			t.Errorf("edge label %q: got opacity/fill %v, want 1 and %s", text, got, fill)
-		}
-	}
+	return labels
 }
 
 func TestMermaidFetcherDoesNotReuseTranslucentEdgeLabelAssets(t *testing.T) {
