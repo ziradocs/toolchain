@@ -69,10 +69,20 @@ var mermaidLabelStyleProps = []string{
 	"tab-size", "direction",
 }
 
+// mermaidLabelSizeProps son las medidas de una <img> dentro de la etiqueta,
+// que un documento le puede cambiar (img { height: auto } en DocLang le da a
+// una imagen de width="60" height="20" el alto de su proporción). Solo van en
+// las <img>: en el texto no hacen falta, y escribir el ancho calculado de un
+// <div> con <br> movía la segunda línea una fracción de píxel en la captura.
+var mermaidLabelSizeProps = []string{
+	"width", "height", "min-width", "min-height", "max-width", "max-height",
+}
+
 // mermaidFreezeLabelsJS corre en la página de captura después de que Mermaid
 // dibujó, antes de sacar el SVG o la imagen, y escribe en el style de cada
 // <foreignObject> y de todo lo que contiene el valor calculado de
-// mermaidLabelStyleProps, con !important.
+// mermaidLabelStyleProps (y de mermaidLabelSizeProps en cada <img>), con
+// !important.
 //
 // Mermaid mide cada etiqueta HTML en la página de captura y le da a su
 // <foreignObject> el alto que midió; lo que se salga queda recortado. El PDF
@@ -96,11 +106,12 @@ var mermaidLabelStyleProps = []string{
 // su propio themeCSS. Si ese themeCSS fija otra opacidad, se respeta.
 var mermaidFreezeLabelsJS = `(() => {
     const props = ` + jsJSON(mermaidLabelStyleProps) + `;
+    const sizes = props.concat(` + jsJSON(mermaidLabelSizeProps) + `);
     for (const fo of document.querySelectorAll('.mermaid svg foreignObject')) {
         if (!fo.textContent.trim() && !fo.querySelector('img, i, svg')) continue;
         for (const el of [fo, ...fo.querySelectorAll('*')]) {
             const cs = getComputedStyle(el);
-            for (const [p, v] of props.map(p => [p, cs.getPropertyValue(p)])) {
+            for (const [p, v] of (el.localName === 'img' ? sizes : props).map(p => [p, cs.getPropertyValue(p)])) {
                 if (v) el.style.setProperty(p, v, 'important');
             }
         }
