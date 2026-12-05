@@ -26,9 +26,9 @@ func (f *MermaidFetcher) SetDiagramThemeColors(themeColors renderer.DiagramTheme
 }
 
 func (f *MermaidFetcher) cacheKey(mermaidCode string) string {
-	// Include the initializer so changes to the SVG styles also invalidate
-	// assets in an existing output directory.
-	return GenerateContentHash(mermaidCode + "|" + mermaidCaptureConfig(f.themeColors))
+	// Include the initializer and the label freeze so changes to the SVG
+	// styles also invalidate assets in an existing output directory.
+	return GenerateContentHash(mermaidCode + "|" + mermaidCaptureConfig(f.themeColors) + "|" + mermaidFreezeLabelsJS)
 }
 
 // NewMermaidFetcher crea un nuevo fetcher con Chromium renderer
