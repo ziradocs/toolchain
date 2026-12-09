@@ -138,6 +138,8 @@ Every layout type below has a schema: required properties, allowed vs.
 forbidden element types, and min/max element counts. Violations surface as
 `LAYOUT_MIN_ELEMENTS`, `LAYOUT_MAX_ELEMENTS`, `LAYOUT_FORBIDDEN_ELEMENT`
 (all warnings), plus a layout-specific rule with its own code (see table).
+The same data, minus the allowed column, is published as JSON in
+`schema/layout-content-v1.json` (generated from the linter's schemas).
 
 | Layout | Required props | Allowed elements | Forbidden elements | Min/Max | Specific rule |
 |---|---|---|---|---|---|
@@ -148,7 +150,7 @@ forbidden element types, and min/max element counts. Violations surface as
 | `comparison` | `title` | text, points, table, special_block | code, mermaid, chart | 2 / 4 | `LAYOUT006` <2 elements (warning) |
 | `stats` | `title` | text, chart, table, metric, special_block | code, mermaid | 1 / 3 | `LAYOUT007` no chart/table/metric (warning) |
 | `code_example` | `title` | text, code, points | table, chart, map | 1 / 4 | `LAYOUT008` no code block (**error**) |
-| `hero` | `title` | text, image, special_block | code, table, chart | 0 / 3 | `LAYOUT009` no title (**error**) |
+| `hero` | `title` | text, points, checklist, quote, metric, image, directive | code, code_group, table, chart, mermaid, plantuml, map, grid, special_block, math, media, quiz, poll | 0 / 3 | `LAYOUT009` no title (**error**) |
 | `testimonial` | *(none)* | text, image, special_block | code, table, chart | 1 / 3 | `LAYOUT010` no quote/author signal (warning) |
 | `timeline` | `title` | text, points, special_block | code, table, chart | 2 / 6 | `LAYOUT011` <2 events (warning) |
 | `before_after` | `title` | text, image, points, special_block | code, chart | 2 / 4 | `LAYOUT012` missing before/after sections (warning) |
