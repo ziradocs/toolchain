@@ -1,0 +1,302 @@
+{
+  "$comment": "Generado por `go test ./linter -run TestLayoutContentContract -update` (en core/) desde GetSlideLayoutSchemas(); no editar a mano. forbiddenElements usa el valor de NodeType del AST (el campo `type` de cada elemento) y solo se compara contra los elementos de primer nivel de la lámina. maxElements 0 = sin límite. validationRules lista solo los nombres de las reglas con función propia. Un alias no hereda el schema de su canónico.",
+  "schemaVersion": "1.0.0",
+  "layouts": {
+    "before_after": {
+      "requiredProperties": [
+        "title"
+      ],
+      "forbiddenElements": [
+        "code",
+        "chart"
+      ],
+      "minElements": 2,
+      "maxElements": 4,
+      "validationRules": [
+        "before_after_requires_both_sections"
+      ]
+    },
+    "call_to_action": {
+      "requiredProperties": [
+        "title"
+      ],
+      "forbiddenElements": [
+        "code",
+        "table",
+        "chart",
+        "mermaid"
+      ],
+      "minElements": 1,
+      "maxElements": 3,
+      "validationRules": [
+        "cta_requires_action"
+      ]
+    },
+    "closing": {
+      "requiredProperties": [],
+      "forbiddenElements": [
+        "code",
+        "table",
+        "chart",
+        "mermaid",
+        "map"
+      ],
+      "minElements": 0,
+      "maxElements": 3,
+      "validationRules": [
+        "closing_simple_content"
+      ]
+    },
+    "code_example": {
+      "requiredProperties": [
+        "title"
+      ],
+      "forbiddenElements": [
+        "table",
+        "chart",
+        "map"
+      ],
+      "minElements": 1,
+      "maxElements": 4,
+      "validationRules": [
+        "code_example_requires_code"
+      ]
+    },
+    "comparison": {
+      "requiredProperties": [
+        "title"
+      ],
+      "forbiddenElements": [
+        "code",
+        "mermaid",
+        "chart"
+      ],
+      "minElements": 2,
+      "maxElements": 4,
+      "validationRules": [
+        "comparison_balanced_content"
+      ]
+    },
+    "content": {
+      "requiredProperties": [
+        "title"
+      ],
+      "forbiddenElements": [],
+      "minElements": 1,
+      "maxElements": 0,
+      "validationRules": [
+        "content_requires_title",
+        "content_requires_elements"
+      ]
+    },
+    "dashboard": {
+      "requiredProperties": [
+        "title"
+      ],
+      "forbiddenElements": [
+        "code",
+        "mermaid"
+      ],
+      "minElements": 1,
+      "maxElements": 6,
+      "validationRules": [
+        "dashboard_requires_metrics"
+      ]
+    },
+    "default": {
+      "requiredProperties": [],
+      "forbiddenElements": [],
+      "minElements": 0,
+      "maxElements": 0,
+      "validationRules": []
+    },
+    "feature_showcase": {
+      "requiredProperties": [
+        "title"
+      ],
+      "forbiddenElements": [
+        "code",
+        "table"
+      ],
+      "minElements": 2,
+      "maxElements": 6,
+      "validationRules": [
+        "feature_showcase_requires_multiple_features"
+      ]
+    },
+    "hero": {
+      "requiredProperties": [
+        "title"
+      ],
+      "forbiddenElements": [
+        "code",
+        "code_group",
+        "table",
+        "chart",
+        "mermaid",
+        "plantuml",
+        "map",
+        "grid",
+        "special_block",
+        "math",
+        "media",
+        "quiz",
+        "poll"
+      ],
+      "minElements": 0,
+      "maxElements": 3,
+      "validationRules": [
+        "hero_requires_title"
+      ]
+    },
+    "pricing": {
+      "requiredProperties": [
+        "title"
+      ],
+      "forbiddenElements": [
+        "code",
+        "chart",
+        "mermaid"
+      ],
+      "minElements": 1,
+      "maxElements": 4,
+      "validationRules": [
+        "pricing_requires_plans"
+      ]
+    },
+    "process": {
+      "requiredProperties": [
+        "title"
+      ],
+      "forbiddenElements": [
+        "code",
+        "table",
+        "chart"
+      ],
+      "minElements": 2,
+      "maxElements": 6,
+      "validationRules": [
+        "process_requires_multiple_steps"
+      ]
+    },
+    "section": {
+      "requiredProperties": [
+        "title"
+      ],
+      "forbiddenElements": [
+        "code",
+        "table",
+        "chart",
+        "map"
+      ],
+      "minElements": 1,
+      "maxElements": 3,
+      "validationRules": [
+        "section_simple_content"
+      ]
+    },
+    "stats": {
+      "requiredProperties": [
+        "title"
+      ],
+      "forbiddenElements": [
+        "code",
+        "mermaid"
+      ],
+      "minElements": 1,
+      "maxElements": 3,
+      "validationRules": [
+        "stats_requires_data"
+      ]
+    },
+    "team": {
+      "requiredProperties": [
+        "title"
+      ],
+      "forbiddenElements": [
+        "code",
+        "chart",
+        "table"
+      ],
+      "minElements": 1,
+      "maxElements": 8,
+      "validationRules": [
+        "team_requires_members"
+      ]
+    },
+    "testimonial": {
+      "requiredProperties": [],
+      "forbiddenElements": [
+        "code",
+        "table",
+        "chart"
+      ],
+      "minElements": 1,
+      "maxElements": 3,
+      "validationRules": [
+        "testimonial_requires_quote_and_author"
+      ]
+    },
+    "timeline": {
+      "requiredProperties": [
+        "title"
+      ],
+      "forbiddenElements": [
+        "code",
+        "table",
+        "chart"
+      ],
+      "minElements": 2,
+      "maxElements": 6,
+      "validationRules": [
+        "timeline_requires_multiple_events"
+      ]
+    },
+    "title": {
+      "requiredProperties": [
+        "heading"
+      ],
+      "forbiddenElements": [
+        "text",
+        "code",
+        "points",
+        "table",
+        "image"
+      ],
+      "minElements": 0,
+      "maxElements": 0,
+      "validationRules": [
+        "title_requires_heading",
+        "title_no_content_elements"
+      ]
+    },
+    "title_slide": {
+      "requiredProperties": [
+        "heading"
+      ],
+      "forbiddenElements": [
+        "text",
+        "code",
+        "points",
+        "table"
+      ],
+      "minElements": 0,
+      "maxElements": 1,
+      "validationRules": []
+    }
+  },
+  "aliases": {
+    "chapter": "section",
+    "cover": "title",
+    "end": "closing",
+    "intro": "title",
+    "title_slide": "title"
+  },
+  "schemalessLayouts": [
+    "chapter",
+    "cover",
+    "end",
+    "intro",
+    "with_directive"
+  ]
+}

@@ -138,9 +138,20 @@ func GetSlideLayoutSchemas() map[string]SlideLayoutSchema {
 		},
 		"hero": {
 			RequiredProperties: []string{"title"},
-			ForbiddenElements:  []string{"code", "table", "chart"},
-			MinElements:        0,
-			MaxElements:        3,
+			// Un hero es título, una entrada corta y, si acaso, una foto de
+			// fondo. Admite text, points, checklist, quote, metric e image
+			// (y directivas, que no son contenido); todo bloque pesado o con
+			// tarjeta propia queda fuera. special_block entra completo: el
+			// tipo agrupa info/tip/warning/details y también left/right/
+			// highlight, y el linter compara el NodeType, no la variante.
+			// heading (encabezado tipado opt-in) no está en la lista a
+			// propósito: no es un bloque pesado.
+			ForbiddenElements: []string{
+				"code", "code_group", "table", "chart", "mermaid", "plantuml",
+				"map", "grid", "special_block", "math", "media", "quiz", "poll",
+			},
+			MinElements: 0,
+			MaxElements: 3,
 			ValidationRules: []LayoutValidationRule{
 				{
 					Name:        "hero_requires_title",
