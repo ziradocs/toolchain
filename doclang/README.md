@@ -234,18 +234,91 @@ The title of a build is, in this order:
 The rule is the same with or without frontmatter, and the same in every format: it goes to the
 `<title>` and the page-view header and footer in HTML, the document title (`/Title`) and the
 default running header in PDF, and the title property (`dc:title`) in DOCX. Only a declared title
-(`--title` or `title:`) is painted in the body: the DOCX title paragraph, `{{title}}` and the
-Markdown output's `title:` and `# title`. A `title:` of only spaces paints none of them,
+(`--title` or `title:`) is painted in the body: the DOCX title paragraph, the title block of HTML
+and PDF (see below), `{{title}}` and the Markdown output's `title:` and `# title`. A `title:` of only spaces paints none of them,
 although `{{title}}` still reads it as written. A title taken from the first `#` is already in the
 body as that heading, and the file name only reaches the surfaces listed above (in HTML and PDF
 with the `page-view` theme, that includes the header of every page, and in HTML its footer).
 Neither changes a heading id. To title a temporary copy of a file (`/tmp/document.doclang`)
 after the real document, pass `--title`.
 
+#### Title block in HTML and PDF
+
+A source with frontmatter starts its PDF, and its HTML when it has no interactive viewer
+(`--toc=false`), with a title block: the title, then the author and the date on one line
+(`Ana · 2026-12-10`), above the table of contents. It follows the rule the DOCX title paragraph
+already follows:
+
+- when the first section's heading says the same as `title:` (compared with `{{variables}}`
+  substituted on both sides, ignoring case, repeated spaces and the `*`, `_` and `` ` `` marks)
+  and nothing comes before it, that heading moves up into the block, with its id and its number,
+  and is not repeated below; the table of contents still points to it;
+- when the same heading comes after other content, the block has no title and the heading stays
+  in its place;
+- otherwise the block shows `title:` read as the body reads it: inline Markdown and
+  `{{variables}}`, with its HTML escaped.
+
+The author and the date are escaped as written; an empty one is left out, and a frontmatter with
+neither and no title to show gives no block. A source without frontmatter has no block, also with
+`--title` (which changes only the `<title>` there, as above). The interactive viewer, which
+`doclang build` uses for HTML when the table of contents is on, does not change: its sidebar is
+the table of contents and its body starts at the first section. The MCP `preview` tool does not
+draw the block either. DOCX keeps its own title paragraph (`Por:` author, then the date), which
+shows `title:` as written.
+
 ### Themes
 
 `professional` (default), `academic`, `technical`, `page-view`, selected with `--theme` or a
 frontmatter `theme:` key; the flag wins.
+
+#### Layout in HTML and PDF
+
+Every theme shares one layout: text aligned left (`academic` justifies it), a table of contents as
+a plain list that does not take a page of its own, a flat light-gray table header with a rule under
+it that repeats with the header on every page a long table runs into, compact special blocks with a
+3px bar and a mark drawn in CSS (a circle with `i`, `!` or `×` for `info`, `warning` and `danger`, a
+check for `success`, a small diamond for `tip`, a dot for the rest; the emoji in the AST is not
+painted, so the PDF needs no emoji font), blockquotes with a bar, and drawn checkboxes. These
+variables tune it; each one falls back to another theme variable or to the value shown:
+
+| Variable | What it sets | Fallback |
+|----------|--------------|----------|
+| `--doclang-text-align` | alignment of paragraphs | `left` |
+| `--doclang-title-size` | size of the title in the title block | `2.5em` |
+| `--doclang-toc-padding` | padding of the table of contents (set it when `--doclang-toc-bg` is not the page color; doclang sets it for an external theme whose index background shows) | `0 0 1.2em 0` |
+| `--doclang-toc-rule` | rule under the table of contents | `--doclang-toc-border`, `--doclang-table-border`, `#e2e8f0` |
+| `--doclang-toc-break-after` | page break after the table of contents in PDF (`page` gives it its own page) | `auto` |
+| `--doclang-table-header-rule` | rule under the table header | `--doclang-table-border`, `#e2e8f0` |
+| `--doclang-code-inline-border`, `--doclang-code-block-border` | border of inline code and of code blocks | `--doclang-code-border`, `#e1e4e8`; `#333` |
+| `--doclang-checklist-border`, `--doclang-checklist-checked` | border of an empty checkbox, fill of a checked one | `--doclang-text-light`, `#8a94a3`; `--doclang-link-color`, `#3498db` |
+| `--doclang-print-padding`, `--doclang-print-font-size` | padding of the body and base font size in PDF | `15mm`, `11pt` |
+| `--doclang-print-page-margin` | PDF page margins | `0.4in` on every side |
+| `--doclang-callout-<kind>-mark` | color of a special block's mark | `--doclang-callout-<kind>-border`, the block's literal |
+| `--doclang-title-meta-color` | author and date line of the title block | `--doclang-text-light`, `#718096` |
+
+The static table of contents no longer reads `--doclang-toc-accent` or `--doclang-shadow-sm`
+(before, an accent bar on its left and a shadow); the viewer's sidebar still reads
+`--doclang-toc-accent`.
+
+In PDF, a list item without a nested list, a special block and a table row do not split across
+pages; a list item with a nested list, a blockquote and a paragraph do, keeping at least three
+lines on each side. A list of four items or more does not leave its first or its last item alone on
+a page. A special block taller than the page starts on a new page and is split there.
+
+The table header colors are `--doclang-table-header-bg` and `--doclang-table-header-color`
+(`#f3f5f8` and `#111827` when an embedded theme sets neither; an external theme gets them from its
+own colors, see below). The mark of a special block takes `--doclang-callout-<kind>-mark`, or the
+block's `--doclang-callout-<kind>-border` color, drawn over its `--doclang-callout-<kind>-bg`.
+
+`--doclang-print-page-margin` takes one to four lengths, in the order of the CSS `margin`
+shorthand (`20mm`, `20mm 24mm`, `20mm 22mm 18mm`, `20mm 22mm 18mm 24mm`), each with a unit
+(`mm`, `cm`, `in`, `pt`, `px`) or a bare zero (`0`, `0.0`). The PDF margins are, from weakest to
+strongest: the default `0.4in`, this variable, and the frontmatter `page.margins`, which wins side
+by side. A value that does not parse, or that leaves no content area on the paper (left plus right,
+or top plus bottom, as wide or as tall as the paper), is ignored with a warning and the default
+stays. Themes set the margins
+this way and not with `@page { margin }` in CSS, because Chromium prints with the CSS page size
+and a CSS margin would override `page.margins`.
 
 External themes are JSON files in `~/.doclang/themes`, `/usr/local/share/doclang/themes` or
 `./themes`. HTML and PDF read their `--doclang-*` CSS variables directly.
@@ -255,7 +328,11 @@ External themes are JSON files in `~/.doclang/themes`, `/usr/local/share/doclang
 Tables, grid columns, diagram and map panels, keys (`[x]{.kbd}`), blockquotes, special blocks,
 links, the PDF page margin and the viewer's sidebar take their colors from the variables below.
 Each one falls back to the value doclang has always used, so a theme that defines none of them
-renders as before, and the embedded themes render exactly as before.
+renders as before. Of the embedded themes, only `professional` defines some of them: its links
+(body, blockquote, special blocks, table and table header), the blockquote, the special blocks, and
+the status-color shades it needs on its table header
+and its special blocks (`--doclang-table-header-ink-danger` and
+`--doclang-callout-<kind>-ink-danger` for info, success, danger and tip).
 
 For an **external** theme, doclang fills in the ones the theme does not define, from the theme's own
 variables, and checks the contrast (WCAG) so that no text ends up less readable than with the old
@@ -311,8 +388,8 @@ fixed colors. A variable the theme defines itself always wins.
   - **Keys** inherit the text of wherever they are, but always sit on `--doclang-kbd-bg`. If any of
     those texts (the page, a table, a table header, a blockquote, a special block, a panel, the
     quiz) would not read on it, the key gets `--doclang-kbd-color`: the theme's text color, or
-    black or white. This includes a table header with the default gradient: the gradient cannot
-    be measured, but the key paints its own background and would inherit the header's white text.
+    black or white. This includes a table header with a gradient background: the gradient cannot
+    be measured, but the key paints its own background and would inherit the header's text.
     A theme's own `--doclang-kbd-color` is used when deciding whether the key's background has to
     change.
   - **Inline code** paints its own background, so only its pair is checked: if
@@ -328,8 +405,27 @@ fixed colors. A variable the theme defines itself always wins.
     which also paints its own background, follows the same rule with `--doclang-code-bg` and
     `--doclang-code-color`. A pair the theme set completely is left as is.
 
-  A background that cannot be measured (the default gradient of the table header, when the theme
-  does not set `--doclang-table-header-bg`) is left alone.
+  - **The table header** comes from the theme's own colors when it sets neither half: the table
+    background (or the page, if that one cannot be measured) with 6% of the theme's text color mixed
+    in, and the theme's text color (black or white if that does not read at 4.5:1). Before, it was a
+    dark gradient with white text, and the common layout's light gray would be a light stripe with
+    dark text in a dark theme's table. A theme that sets only one half of the pair and counted on
+    the old other half gets the missing one: with only a background, the text is the old white when it
+    reads there or when the background cannot be measured, and otherwise the theme's text color or
+    black or white; with only a text color that does not read on the gray, the background is the
+    first of the table, the page or the theme's link color where it reads.
+  - **The table of contents** gets `--doclang-toc-padding: 1.2em 1.5em` when its background
+    (`--doclang-toc-bg`, or the literal `#f8f9fa`) is a color other than the page's, so its text
+    does not touch the edge of its box.
+  - **The mark of a special block** is a graphic, so it needs 3:1 on the block's background. When
+    the border color does not reach it, `--doclang-callout-<kind>-mark` takes the block's text
+    color, or black or white.
+  - **The author and date line of the title block** takes `--doclang-title-meta-color`, the
+    theme's text color (or black or white), when `--doclang-text-light` (or its literal) does not
+    read at 4.5:1 on the page.
+
+  A background that cannot be measured (a gradient the theme sets on the table header, for
+  instance) is left alone.
 - **Charts** keep their white card: Chart.js and the chart image draw on their own light background.
 - **PDF header and footer.** Chromium prints them in the page margin, in black. When the margin is
   painted, their text takes `--doclang-text-light` or `--doclang-text-color` if one reads on it; if
@@ -374,18 +470,24 @@ The new names are separate from `--doclang-link-color`, `--doclang-quote-*`, `--
 `--doclang-page-bg` on purpose: the embedded themes define those with values that were never applied
 to links, blockquotes, special blocks or the PDF margin, and reading them there would change how the
 embedded themes look. The filled-in values are copies, not `var()` references, so what is checked
-is exactly what is painted; the viewer's dark-mode toggle does not repaint them. The one exception is
-the code color, which may be `var(--doclang-text-color)`.
+is exactly what is painted. The one exception is the code color, which may be
+`var(--doclang-text-color)`. The viewer's dark mode replaces some of them with its own pairs; see
+below.
 
-**Limitation: the viewer's dark mode** (the toggle, or `theme_mode: dark`) redefines some contract
-variables on top of the theme's (page, text, headings, `--doclang-link-color`, the code
-backgrounds, the status colors) but not the filled-in ones above, which were measured for the light
-page. With an external theme, a filled-in link color (`--doclang-body-link-color`,
-`--doclang-table-link-color`, `--doclang-table-stripe-link-color`) can fall under 4.5:1 on the
-dark page, as it already could before.
-The code colors are the exception: they are only filled in when they do not read worse than before
-on the dark mode's code background (dark mode also replaces the code backgrounds, so a filled-in
-code background does not matter there).
+**The viewer's dark mode** (the toggle, or `theme_mode: dark`) redefines contract variables on top
+of the theme's: page, text, headings, `--doclang-link-color`, the status colors, and each surface
+it repaints with its whole pair, measured at 4.5:1 or more: code blocks and inline code
+(background and color), tables (background, text, stripes, hover, header and its rule),
+blockquotes (no background, light text), keys (background, border and text), grid columns, quiz
+and poll, the body, blockquote and table links, and the checkboxes. Before, it changed the code
+backgrounds but not the code colors, and left tables, grid columns, quiz and poll light under light
+text. Inside the surfaces it repaints (tables with their stripes and header, blockquotes, grid
+columns, quiz and poll), the status colors go
+back to the dark mode's own, whatever `--doclang-<surface>-ink-<color>` the theme sets or doclang
+fills in. A quiz's correct answer keeps its light green pair. Special blocks keep their light
+backgrounds, dark text and their own status colors, and
+diagram, map and PlantUML panels keep their light background, since they are drawn with light
+colors.
 
 In PDF and `offline-*` HTML, Mermaid diagrams, maps and charts are inserted as images without a
 panel around them: Mermaid follows the diagram colors of the theme, and charts and maps keep their

@@ -4,6 +4,7 @@
 package generator
 
 import (
+	"fmt"
 	"math"
 	"strings"
 
@@ -139,8 +140,26 @@ const (
 	quizCorrectFgLiteral  = "#22543d"
 	headerFooterFgLiteral = "#666"
 	bodyTextLiteral       = "#2c3e50" // body.doclang-document
-	tableHeaderFgLiteral  = "white"   // table th (sobre el degradado literal)
+	tableHeaderBgLiteral  = "#f3f5f8" // table th
+	tableHeaderFgLiteral  = "#111827" // table th
+	titleMetaLiteral      = "#718096" // .doc-title-block .doc-meta
+	// tableHeaderMix es cuánto del texto del tema se mezcla sobre el fondo de
+	// la tabla para el encabezado de un tema externo que no define ninguna
+	// mitad del par: con el texto y el blanco de siempre da casi el gris
+	// literal (#f3f5f8).
+	tableHeaderMix = 0.06
+	// tocPaddingBoxed es el relleno del índice estático cuando tiene un
+	// fondo que se distingue de la página, el mismo de academic, technical
+	// y page-view.
+	tocPaddingBoxed = "1.2em 1.5em"
 )
+
+// alertMarkLiterals son los fallbacks de la marca de cada aviso
+// (--_doclang-alert-mark en core). El de warning no es el del borde
+// (#ed8936): ese da 2.45:1 sobre el fondo literal del aviso.
+var alertMarkLiterals = map[string]string{
+	"info": "#3182ce", "warning": "#dd6b20", "danger": "#e53e3e", "success": "#38a169", "tip": "#805ad5",
+}
 
 // Tintas de estado ([x]{.danger}, .info, .success, .warning, .accent,
 // inks.Names). El CSS del documento las pinta con --doclang-<tinta>-color y,
@@ -363,8 +382,16 @@ func (d *themeDeriver) derive() {
 	d.implicitBg("table-hover-bg", cssFallbacks["table-hover-bg"], text, stripe, sheet)
 
 	// Paneles y teclas; el borde sigue al fondo solo si el fondo se derivó.
+	// En un panel también van vínculos: si el tema fija el del cuerpo, el
+	// fondo nuevo tiene que dejarlo leer (ese color no se deriva).
 	border, hasBorder := d.get("table-border")
-	if d.implicitBg("panel-bg", cssFallbacks["panel-bg"], text, stripe, sheet) && hasBorder {
+	panelFgs := []fgReq{{text, minTextContrast}}
+	if l, ok := d.get("body-link-color"); ok {
+		panelFgs = append(panelFgs, fgReq{l, minTextContrast})
+	}
+	panelBefore := d.themed("panel-bg")
+	d.implicitBgFor("panel-bg", cssFallbacks["panel-bg"], panelFgs, stripe, sheet)
+	if panelBefore == "" && d.themed("panel-bg") != "" && hasBorder {
 		d.set("panel-border", border)
 	}
 	// La tecla se mide con su propio color si el tema lo trae: derivarle
@@ -422,6 +449,35 @@ func (d *themeDeriver) derive() {
 		}
 	}
 
+	// Marca de cada aviso (círculo, check o rombo de color): un objeto
+	// gráfico, 3:1 sobre el fondo del aviso. Pinta el color del borde; si
+	// ese no llega, el texto del aviso o el negro o el blanco.
+	for _, kind := range []string{"info", "warning", "danger", "success", "tip"} {
+		bg := d.resolved("callout-"+kind+"-bg", cssFallbacks["callout-"+kind+"-bg"])
+		mark := d.resolved("callout-"+kind+"-border", alertMarkLiterals[kind])
+		if d.defined("callout-"+kind+"-mark") || reads(mark, minLargeContrast, bg) {
+			continue
+		}
+		fg := d.resolved("callout-"+kind+"-color", cssFallbacks["callout-"+kind+"-color"])
+		if c, ok := pickText(minLargeContrast, []string{bg}, fg, blackOrWhite(bg)); ok {
+			d.set("callout-"+kind+"-mark", c)
+		}
+	}
+
+	// Línea de datos del bloque de título (autor, fecha): texto secundario
+	// sobre la página (en page-view, el lienzo; ahí va el bloque) y la
+	// hoja. Si no se lee, el texto del cuerpo o el negro o el blanco.
+	if !reads(d.resolved("text-light", titleMetaLiteral), minTextContrast, pageBgs...) {
+		cands := []string{}
+		if text != "" {
+			cands = append(cands, text)
+		}
+		cands = append(cands, blackOrWhite(sheet))
+		if c, ok := pickText(minTextContrast, pageBgs, cands...); ok {
+			d.set("title-meta-color", c)
+		}
+	}
+
 	// Quiz y poll: fondo (cae a --doclang-quote-bg) y opción correcta.
 	quizText, ok := d.get("quiz-question-color")
 	if !ok {
@@ -472,6 +528,12 @@ func (d *themeDeriver) derive() {
 	}
 	d.implicitBgFor("toc-bg", themeToggleBgLiteral, tocFgs, sheet)
 	tocBg := d.resolved("toc-bg", tocBgLiteral)
+	// El índice estático va sin relleno, al ras de la columna; con un fondo
+	// que se distingue de la página (o de la hoja) el texto tocaría su
+	// borde, así que lleva el relleno de los temas embebidos con fondo.
+	if !d.defined("toc-padding") && visibleOn(tocBg, pageBgs) {
+		d.set("toc-padding", tocPaddingBoxed)
+	}
 	d.implicitFg("toc-title-color", tocTitleLiteral, minLargeContrast, []string{tocBg}, text)
 	d.implicitFg("toc-subsection-color", tocSubsectionLiteral, minTextContrast, []string{tocBg}, text)
 	// --doclang-toc-link-color pinta el TOC estático y el del sidebar, con
@@ -508,11 +570,9 @@ func (d *themeDeriver) derive() {
 	if v := d.themed("panel-color"); v != "" {
 		panelFg = v
 	}
-	thBg, _ := d.get("table-header-bg") // sin él, el degradado literal: no se mide
-	thFg, ok := d.get("table-header-color")
-	if !ok {
-		thFg = tableHeaderFgLiteral
-	}
+	d.tableHeaderPair(text, tableBg, sheet)
+	thBg := d.resolved("table-header-bg", tableHeaderBgLiteral)
+	thFg := d.resolved("table-header-color", tableHeaderFgLiteral)
 	quizBgResolved := d.resolved("quiz-bg", quizBg)
 	surfaces := []inkSurface{
 		{"table", tableBg, tableFg},
@@ -623,8 +683,8 @@ type inkSurface struct {
 // cada superficie (--doclang-<superficie>-ink-<tinta>) solo donde la del
 // documento no se lee sobre su fondo: el literal, su versión oscura, su
 // versión clara, el texto de la superficie o, como último recurso, el negro o
-// el blanco, el que más contraste dé. Un fondo que no se puede medir (el
-// degradado literal del encabezado de la tabla) se deja como está.
+// el blanco, el que más contraste dé. Un fondo que no se puede medir (un
+// degradado del tema en el encabezado de la tabla) se deja como está.
 func (d *themeDeriver) inks(pageBgs []string, bodyText string, surfaces []inkSurface) {
 	for _, ink := range inks.Names {
 		name := ink + "-color"
@@ -660,6 +720,107 @@ func blackOrWhite(bg string) string {
 	return "#000000"
 }
 
+// tableHeaderPair da el encabezado de la tabla a un tema que no define
+// ninguna mitad del par (tableHeaderFromPalette) y lo completa cuando define
+// solo una mitad. El CSS pinta un gris claro con texto oscuro; antes
+// era un degradado oscuro con texto blanco, y un tema que contaba con ese
+// par (solo el fondo oscuro, o solo el texto blanco) quedaría ilegible con
+// el nuevo. Con solo el fondo, el texto es el blanco de antes si se lee (o
+// si el fondo no se puede medir, como un degradado), y si no, el texto del
+// cuerpo o el negro o el blanco. Con solo el texto, el fondo es el primero
+// de la tabla, la hoja o el color de vínculo del tema donde ese texto se
+// lea.
+func (d *themeDeriver) tableHeaderPair(text, tableBg, sheet string) {
+	bg, hasBg := d.get("table-header-bg")
+	fg, hasFg := d.get("table-header-color")
+	switch {
+	case !d.defined("table-header-bg") && !d.defined("table-header-color"):
+		d.tableHeaderFromPalette(text, tableBg, sheet)
+	case hasBg && !hasFg:
+		if reads(tableHeaderFgLiteral, minTextContrast, bg) {
+			return
+		}
+		if _, measurable := a11y.ContrastRatio("#000000", bg); !measurable {
+			d.set("table-header-color", "#ffffff")
+			return
+		}
+		if c, ok := pickText(minTextContrast, []string{bg}, "#ffffff", text, blackOrWhite(bg)); ok {
+			d.set("table-header-color", c)
+		}
+	case hasFg && !hasBg:
+		if reads(fg, minTextContrast, tableHeaderBgLiteral) {
+			return
+		}
+		link, _ := d.get("link-color")
+		for _, c := range []string{tableBg, sheet, link} {
+			if c != "" && reads(fg, minTextContrast, c) {
+				d.set("table-header-bg", c)
+				return
+			}
+		}
+	}
+}
+
+// tableHeaderFromPalette da el encabezado de la tabla a un tema externo que
+// no define ninguna mitad del par: el fondo de la tabla (o la hoja, si ese no
+// se puede medir) con un 6% del texto del tema encima, y el texto del tema.
+// El gris claro literal sobre una tabla oscura sería una franja clara con
+// texto oscuro ajena al tema; así el encabezado sale de su propia paleta y se
+// distingue de las filas en un tema claro o en uno oscuro. Sin texto del tema
+// o sin un fondo que se pueda medir queda el literal. Si el texto no llega a
+// 4.5:1 sobre la mezcla, el negro o el blanco.
+func (d *themeDeriver) tableHeaderFromPalette(text, tableBg, sheet string) {
+	if text == "" {
+		return
+	}
+	for _, base := range []string{tableBg, sheet} {
+		bg, ok := mixColor(text, base, tableHeaderMix)
+		if !ok {
+			continue
+		}
+		fg, ok := pickText(minTextContrast, []string{bg}, text, blackOrWhite(bg))
+		if !ok {
+			return
+		}
+		d.set("table-header-bg", bg)
+		d.set("table-header-color", fg)
+		return
+	}
+}
+
+// mixColor mezcla top sobre base en la proporción p (0 a 1), como un
+// color-mix() en sRGB, y devuelve #rrggbb. ok es false si alguno de los dos
+// no se puede leer como un color opaco.
+func mixColor(top, base string, p float64) (string, bool) {
+	tr, tg, tb, ok := a11y.ParseColor(top)
+	if !ok {
+		return "", false
+	}
+	br, bg, bb, ok := a11y.ParseColor(base)
+	if !ok {
+		return "", false
+	}
+	mix := func(t, b uint8) uint8 { return uint8(float64(t)*p + float64(b)*(1-p) + 0.5) }
+	return fmt.Sprintf("#%02x%02x%02x", mix(tr, br), mix(tg, bg), mix(tb, bb)), true
+}
+
+// visibleOn dice si bg es un color opaco que se distingue de todos los
+// fondos de la página. Un fondo que no se puede leer (transparent, un
+// degradado) no cuenta.
+func visibleOn(bg string, pageBgs []string) bool {
+	r, g, b, ok := a11y.ParseColor(bg)
+	if !ok {
+		return false
+	}
+	for _, p := range pageBgs {
+		pr, pg, pb, ok := a11y.ParseColor(p)
+		if ok && pr == r && pg == g && pb == b {
+			return false
+		}
+	}
+	return true
+}
+
 // tableHeaderLink: un vínculo en el encabezado de la tabla toma el del cuerpo
 // mientras se lea sobre ese fondo; si no, el del tema, el del navegador, el
 // azul claro de respaldo, el texto del encabezado o el negro o el blanco, el
@@ -686,7 +847,7 @@ func (d *themeDeriver) tableHeaderLink(thBg, thFg string) {
 // siempre --doclang-kbd-bg. Si alguno de esos textos no se lee sobre él, la
 // tecla lleva color propio: el texto del cuerpo o, si tampoco, el negro o el
 // blanco de siempre. A diferencia de las tintas, aquí cuenta también una
-// superficie cuyo fondo no se puede medir (el degradado literal del
+// superficie cuyo fondo no se puede medir (un degradado del tema en el
 // encabezado de la tabla): la tecla pinta su propio fondo, que sí se mide, y
 // el texto que hereda de esa superficie se conoce.
 func (d *themeDeriver) kbdColor(bodyText string, surfaces []inkSurface) {
@@ -711,8 +872,9 @@ func (d *themeDeriver) kbdColor(bodyText string, surfaces []inkSurface) {
 // Modo oscuro del viewer (html[data-theme="dark"], también con
 // theme_mode: dark): redefine algunas variables del contrato encima de las
 // del tema, entre ellas el fondo del código y del código en línea y el
-// texto del cuerpo, pero no los colores del código. Un color de código
-// derivado aquí sigue pintándose en ese modo sobre el fondo oscuro.
+// texto del cuerpo. Desde que también fija los colores del código, un color
+// derivado aquí ya no se pinta en ese modo; la medición contra el fondo
+// oscuro se conserva para no cambiar lo que se deriva para el modo claro.
 const (
 	viewerDarkCodeBg = "#2d2d2d" // --doclang-code-bg y --doclang-code-inline-bg
 	viewerDarkText   = "#e0e0e0" // --doclang-text-color

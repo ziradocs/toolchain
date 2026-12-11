@@ -294,13 +294,13 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 		}
 	}
 
-	// Título duplicado: ver planDOCXTitle.
+	// Título duplicado: ver planDocumentTitle.
 	// sectionAnchors es el id de cada encabezado de sección, el mismo que
 	// le da el HTML (renderer.DocumentSectionAnchors, issue #267): el
 	// destino de un link #ancla. Con el código literal de doclang, como el
 	// HTML y el PDF, para que los tres repartan igual.
 	sectionAnchors := renderer.DocumentSectionAnchors(astDoc, true)
-	titlePlan := planDOCXTitle(astDoc, opts.Numbering, sectionAnchors, g.variables)
+	titlePlan := planDocumentTitle(astDoc, opts.Numbering, sectionAnchors, g.variables)
 
 	// Renderizar frontmatter (título del documento)
 	if err := g.renderFrontMatter(doc, astDoc.FrontMatter, titlePlan); err != nil {
@@ -419,26 +419,26 @@ func docxTOCTitle(lang string) string {
 	return docxTOCTitles["es"]
 }
 
-// docxTitlePlan dice cómo sale el título del front matter cuando el primer
-// encabezado de sección dice lo mismo (un .md con "# Proyecto" y title:
-// Proyecto, o el título que se sintetiza del primer H1 cuando no hay front
-// matter). Antes salían los dos: el título centrado y, debajo, el mismo
-// texto como Heading1.
+// documentTitlePlan dice cómo sale el título del front matter cuando el
+// primer encabezado de sección dice lo mismo (un .md con "# Proyecto" y
+// title: Proyecto). Antes salían los dos en el DOCX: el título centrado y,
+// debajo, el mismo texto como Heading1. La misma regla decide el bloque de
+// título del HTML sin viewer y del PDF (documentTitleBlock).
 //
-// Se conserva el Heading1 y se descarta el párrafo centrado, porque el
-// Heading1 es lo único que ven el panel de navegación de Word y el campo
-// TOC (el título centrado es texto con formato directo, sin nivel de
-// esquema), y porque es lo que emiten HTML y Markdown: ahí el título del
-// front matter no se pinta en el cuerpo. La numeración tampoco cambia: si
-// la sección se numera en HTML, aquí también, y el TOC estático
-// (collectHeadings) sigue coincidiendo con lo que se renderiza.
+// Se conserva el encabezado y se descarta el título aparte, porque en el
+// DOCX el Heading1 es lo único que ven el panel de navegación de Word y el
+// campo TOC (el título centrado es texto con formato directo, sin nivel de
+// esquema), y porque en el HTML y el PDF es el destino de su entrada del
+// índice. La numeración tampoco cambia: si la sección se numera, el
+// encabezado elevado conserva su número, y el TOC estático (collectHeadings)
+// sigue coincidiendo con lo que se renderiza.
 //
 //   - hoistedBlock >= 0: no hay contenido antes de ese encabezado, así que
 //     se pinta en el lugar del título (arriba de autor, fecha y TOC) y la
 //     sección se renderiza sin él.
 //   - omitTitle: hay contenido antes, así que el encabezado se queda en su
-//     lugar y solo se omite el título centrado.
-type docxTitlePlan struct {
+//     lugar y solo se omite el título aparte.
+type documentTitlePlan struct {
 	hoistedBlock int
 	headingText  string
 	// headingAnchor es el ancla de ese encabezado (ver renderSection).
@@ -450,13 +450,13 @@ type docxTitlePlan struct {
 // y el encabezado se escribe así, como sale en el HTML: `# {{title}}` con
 // title: Proyecto es el mismo encabezado que `# Proyecto`, y `# Informe
 // {{author}}` con title: "Informe {{author}}" también se eleva.
-func planDOCXTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string, variables map[string]interface{}) docxTitlePlan {
-	plan := docxTitlePlan{hoistedBlock: -1}
+func planDocumentTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string, variables map[string]interface{}) documentTitlePlan {
+	plan := documentTitlePlan{hoistedBlock: -1}
 	if !declaredTitle(astDoc.FrontMatter) {
 		return plan
 	}
 	flat := flatVariables(variables)
-	want := normalizeDOCXTitle(fieldVariables(astDoc.FrontMatter.Title, flat))
+	want := normalizeTitle(fieldVariables(astDoc.FrontMatter.Title, flat))
 	sectionNum := 1
 	contentBefore := false
 	for i := range astDoc.ContentBlocks {
@@ -471,7 +471,7 @@ func planDOCXTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string, var
 		}
 		// Solo cuenta el primer encabezado de sección: un título que se
 		// repite más abajo es otra cosa.
-		if normalizeDOCXTitle(title) != want {
+		if normalizeTitle(title) != want {
 			return plan
 		}
 		if contentBefore {
@@ -490,9 +490,9 @@ func planDOCXTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string, var
 	return plan
 }
 
-// normalizeDOCXTitle compara títulos sin distinguir mayúsculas, espacios
+// normalizeTitle compara títulos sin distinguir mayúsculas, espacios
 // repetidos ni marcas de énfasis Markdown (**, _, `).
-func normalizeDOCXTitle(s string) string {
+func normalizeTitle(s string) string {
 	s = strings.NewReplacer("*", "", "_", "", "`", "").Replace(s)
 	return strings.ToLower(strings.Join(strings.Fields(s), " "))
 }
@@ -513,7 +513,7 @@ func resolveDOCXThemeName(astDoc *ast.AST, opts GeneratorOptions) string {
 }
 
 // renderFrontMatter renderiza el título, autor y fecha del documento
-func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatterNode, plan docxTitlePlan) error {
+func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatterNode, plan documentTitlePlan) error {
 	if fm == nil {
 		return nil
 	}

@@ -4,6 +4,10 @@
 package generator
 
 import (
+	"fmt"
+	"strconv"
+	"strings"
+
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/renderer"
 	"go.ziradocs.com/core/v2/util"
@@ -30,19 +34,28 @@ import (
 // already warned once at parse time (FRONT006) and conserved the value
 // verbatim; this is the point where a still-unresolvable value finally
 // falls back to something renderable.
-func resolvePDFOptions(page *ast.PageConfig, logger util.Logger) renderer.PDFOptions {
+//
+// Los márgenes se resuelven en tres capas, cada una sobre la anterior: el
+// default (0.4in por lado), la variable del tema --doclang-print-page-margin
+// (ver themePageMargins) y page.margins del front matter, que gana por lado.
+// El tema no los pone con un `@page { margin }` en el CSS porque Chromium
+// imprime con preferCSSPageSize y ese margen pisaría el de page.margins.
+func resolvePDFOptions(page *ast.PageConfig, themeVars map[string]string, logger util.Logger) renderer.PDFOptions {
 	opts := renderer.DefaultPDFOptions()
-	if page == nil {
-		return opts
-	}
-
-	if page.Size != "" {
+	if page != nil && page.Size != "" {
 		if w, h, ok := util.PaperSizeInches(page.Size); ok {
 			opts.PaperWidth = w
 			opts.PaperHeight = h
 		} else {
 			logger.Warn("page.size %q is not a recognized paper size (e.g. A4, Letter, Legal) — keeping the default", page.Size)
 		}
+	}
+	// Los márgenes del tema se miden contra el papel ya resuelto.
+	if margins, ok := themePageMargins(themeVars, opts.PaperWidth, opts.PaperHeight, logger); ok {
+		opts.MarginTop, opts.MarginRight, opts.MarginBottom, opts.MarginLeft = margins[0], margins[1], margins[2], margins[3]
+	}
+	if page == nil {
+		return opts
 	}
 
 	if page.Margins != nil {
@@ -53,6 +66,70 @@ func resolvePDFOptions(page *ast.PageConfig, logger util.Logger) renderer.PDFOpt
 	}
 
 	return opts
+}
+
+// themePageMarginVariable es la variable de tema con los márgenes de página
+// del PDF.
+const themePageMarginVariable = "--doclang-print-page-margin"
+
+// themePageMargins lee --doclang-print-page-margin: de una a cuatro
+// longitudes separadas por espacios, con el mismo orden y la misma expansión
+// que el atajo `margin` de CSS (una: los cuatro lados; dos: arriba y abajo,
+// derecha e izquierda; tres: arriba, derecha e izquierda, abajo; cuatro:
+// arriba, derecha, abajo, izquierda). Cada una con una unidad que entienda
+// util.ParseLengthInches, o un 0 sin unidad. Devuelve los márgenes en
+// pulgadas en orden arriba, derecha, abajo, izquierda, y false si el tema no
+// la define. Un valor que no se entiende entero, con una longitud negativa o
+// que deja sin área de contenido el papel de paperW x paperH pulgadas
+// (izquierda más derecha, o arriba más abajo, igual o mayor que el papel) se
+// avisa y se ignora: quedan los márgenes por defecto.
+func themePageMargins(vars map[string]string, paperW, paperH float64, logger util.Logger) ([4]float64, bool) {
+	raw, ok := vars[themePageMarginVariable]
+	if !ok {
+		return [4]float64{}, false
+	}
+	values, err := parseMarginShorthand(raw)
+	if err == nil && (values[1]+values[3] >= paperW || values[0]+values[2] >= paperH) {
+		err = fmt.Errorf("no deja área de contenido en un papel de %.2f x %.2f pulgadas", paperW, paperH)
+	}
+	if err != nil {
+		logger.Warn("la variable de tema %s %q no es un margen válido (de una a cuatro longitudes, como 20mm o 0.5in); quedan los márgenes por defecto: %v", themePageMarginVariable, raw, err)
+		return [4]float64{}, false
+	}
+	return values, true
+}
+
+func parseMarginShorthand(raw string) ([4]float64, error) {
+	fields := strings.Fields(raw)
+	if len(fields) == 0 || len(fields) > 4 {
+		return [4]float64{}, fmt.Errorf("se esperaban de una a cuatro longitudes, hay %d", len(fields))
+	}
+	inches := make([]float64, len(fields))
+	for i, f := range fields {
+		// Un cero sin unidad (0, 0.0) vale, como en CSS; con unidad
+		// (0mm) lo lee ParseLengthInches.
+		if z, err := strconv.ParseFloat(f, 64); err == nil && z == 0 {
+			continue
+		}
+		v, err := util.ParseLengthInches(f)
+		if err != nil {
+			return [4]float64{}, err
+		}
+		if v < 0 {
+			return [4]float64{}, fmt.Errorf("longitud negativa %q", f)
+		}
+		inches[i] = v
+	}
+	switch len(inches) {
+	case 1:
+		return [4]float64{inches[0], inches[0], inches[0], inches[0]}, nil
+	case 2:
+		return [4]float64{inches[0], inches[1], inches[0], inches[1]}, nil
+	case 3:
+		return [4]float64{inches[0], inches[1], inches[2], inches[1]}, nil
+	default:
+		return [4]float64{inches[0], inches[1], inches[2], inches[3]}, nil
+	}
 }
 
 // resolveMargin overrides *target in place only when value is declared and

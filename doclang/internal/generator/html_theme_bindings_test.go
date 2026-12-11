@@ -40,17 +40,51 @@ var bindingNames = []string{
 	"--doclang-callout-info-link-color", "--doclang-callout-warning-link-color", "--doclang-callout-danger-link-color",
 	"--doclang-callout-success-link-color", "--doclang-callout-tip-link-color",
 	"--doclang-table-header-link-color", "--doclang-table-link-color", "--doclang-table-stripe-link-color",
+	"--doclang-callout-info-mark", "--doclang-callout-warning-mark", "--doclang-callout-danger-mark",
+	"--doclang-callout-success-mark", "--doclang-callout-tip-mark",
+	"--doclang-title-meta-color",
 }
 
 func init() { bindingNames = append(bindingNames, inks.Variables()...) }
 
-// El render de los temas embebidos no cambia porque ninguno define una
-// variable de superficie y htmlThemeVariables no les deriva ninguna. Si un
-// tema embebido llega a definir una, su HTML/PDF cambia: que sea a propósito.
+// embeddedSurfaceBindings son las variables de superficie que un tema
+// embebido define a propósito. professional pinta su cita sin fondo, sus
+// avisos con un par propio, sus vínculos (cuerpo, cita, avisos y tabla) con
+// el azul del tema y un
+// rojo de [x]{.danger} que se lee sobre sus avisos y el encabezado de su
+// tabla: los literales del CSS común no son los suyos.
+var embeddedSurfaceBindings = map[string][]string{
+	"professional": {
+		"--doclang-body-link-color",
+		"--doclang-blockquote-bg", "--doclang-blockquote-border", "--doclang-blockquote-color",
+		"--doclang-callout-info-bg", "--doclang-callout-info-border", "--doclang-callout-info-color",
+		"--doclang-callout-warning-bg", "--doclang-callout-warning-border", "--doclang-callout-warning-color",
+		"--doclang-callout-danger-bg", "--doclang-callout-danger-border", "--doclang-callout-danger-color",
+		"--doclang-callout-success-bg", "--doclang-callout-success-border", "--doclang-callout-success-color",
+		"--doclang-callout-tip-bg", "--doclang-callout-tip-border", "--doclang-callout-tip-color",
+		"--doclang-table-header-ink-danger", "--doclang-callout-info-ink-danger", "--doclang-callout-success-ink-danger",
+		"--doclang-callout-danger-ink-danger", "--doclang-callout-tip-ink-danger",
+		"--doclang-blockquote-link-color", "--doclang-table-link-color", "--doclang-table-stripe-link-color",
+		"--doclang-table-header-link-color", "--doclang-callout-info-link-color", "--doclang-callout-warning-link-color",
+		"--doclang-callout-danger-link-color", "--doclang-callout-success-link-color", "--doclang-callout-tip-link-color",
+	},
+}
+
+// htmlThemeVariables no deriva nada para un tema embebido, y ninguno define
+// una variable de superficie fuera de embeddedSurfaceBindings. Si un tema
+// embebido llega a definir otra, su HTML/PDF cambia: que sea a propósito y
+// quede en esa lista.
 func TestHTMLThemeVariables_EmbeddedThemesUntouched(t *testing.T) {
 	for name, theme := range document.EmbeddedThemes {
+		allowed := map[string]bool{}
+		for _, b := range embeddedSurfaceBindings[name] {
+			allowed[b] = true
+			if _, ok := theme.Variables[b]; !ok {
+				t.Errorf("embeddedSurfaceBindings lista %s para %s, que ya no la define", b, name)
+			}
+		}
 		for _, b := range bindingNames {
-			if _, ok := theme.Variables[b]; ok {
+			if _, ok := theme.Variables[b]; ok && !allowed[b] {
 				t.Errorf("el tema embebido %s define %s", name, b)
 			}
 		}
@@ -80,6 +114,8 @@ func TestCSSFallbacksMatchCore(t *testing.T) {
 	}
 	want = append(want,
 		"var(--doclang-toc-bg, "+tocBgLiteral+")",
+		"var(--doclang-table-header-bg, "+tableHeaderBgLiteral+")",
+		"var(--doclang-table-header-color, "+tableHeaderFgLiteral+")",
 		"var(--doclang-toc-bg, "+themeToggleBgLiteral+")",
 		"var(--doclang-toc-title-color, "+tocTitleLiteral+")",
 		"var(--doclang-toc-link-color, "+tocLinkLiteral+")",
@@ -95,7 +131,11 @@ func TestCSSFallbacksMatchCore(t *testing.T) {
 		"var(--_doclang-table-link, var(--doclang-body-link-color, LinkText))",
 		"--_doclang-table-link: var(--doclang-table-link-color);",
 		"--_doclang-table-link: var(--doclang-table-stripe-link-color, var(--doclang-table-link-color));",
+		"var(--doclang-title-meta-color, var(--doclang-text-light, "+titleMetaLiteral+"))",
 	)
+	for kind, lit := range alertMarkLiterals {
+		want = append(want, "--_doclang-alert-mark: var(--doclang-callout-"+kind+"-mark, var(--doclang-callout-"+kind+"-border, "+lit+"));")
+	}
 	compact := strings.Join(strings.Fields(html), " ")
 	for _, ink := range inks.Names {
 		want = append(want, "var(--_doclang-ink-"+ink+", var(--doclang-"+ink+"-color, "+inkLiterals[ink]+"))")
@@ -256,13 +296,13 @@ var documentPairs = func() []cssPair {
 		name   string
 		bg, fg []string
 	}
-	thBg := []string{"--doclang-table-header-bg", "linear-gradient(135deg, #667eea 0%, #764ba2 100%)"}
+	thBg := []string{"--doclang-table-header-bg", tableHeaderBgLiteral}
 	tableFg := []string{"--doclang-table-color", "--doclang-text-color", "#2c3e50"}
 	surfaces := []surface{
 		{"página", page, text},
 		{"table", table, tableFg},
 		{"table-stripe", stripe, tableFg},
-		{"table-header", thBg, []string{"--doclang-table-header-color", "white"}},
+		{"table-header", thBg, []string{"--doclang-table-header-color", tableHeaderFgLiteral}},
 		{"panel", panel, []string{"--doclang-panel-color", "--doclang-text-color", "#2c3e50"}},
 		{"blockquote", []string{"--doclang-blockquote-bg", "#f7fafc"}, []string{"--doclang-blockquote-color", "#4a5568"}},
 		{"quiz", []string{"--doclang-quiz-bg", "--doclang-quote-bg", "#f8fafc"}, []string{"--doclang-quiz-question-color", "--doclang-text-color", "#2c3e50"}},
@@ -360,10 +400,85 @@ func TestHTMLThemeVariables_ContrastNeverWorse(t *testing.T) {
 	}, false)
 }
 
-// professional copiado como tema externo es el caso de un tema claro que ya
-// existe: lo que su literal ya resolvía bien no se toca.
+// legacyProfessionalVars son las variables de professional antes de pintar
+// sus propias superficies (doclang hasta v2.63, commit 3cabe5f), copiadas
+// tal cual: el caso de un tema claro externo que ya existe, copiado de aquel
+// professional.
+func legacyProfessionalVars() map[string]string {
+	return map[string]string{
+		"--doclang-page-bg":              "#ffffff",
+		"--doclang-page-max-width":       "210mm",
+		"--doclang-page-padding":         "20mm",
+		"--doclang-page-margin":          "0 auto",
+		"--doclang-font-main":            "'Segoe UI', -apple-system, BlinkMacSystemFont, 'Roboto', 'Helvetica Neue', Arial, sans-serif",
+		"--doclang-font-code":            "'Consolas', 'Monaco', 'Courier New', monospace",
+		"--doclang-font-heading":         "'Segoe UI', sans-serif",
+		"--doclang-font-size-base":       "12pt",
+		"--doclang-line-height":          "1.7",
+		"--doclang-h1-color":             "#1a202c",
+		"--doclang-h1-size":              "2.5em",
+		"--doclang-h1-weight":            "700",
+		"--doclang-h1-border":            "3px solid",
+		"--doclang-h1-border-color":      "#3498db",
+		"--doclang-h2-color":             "#2d3748",
+		"--doclang-h2-size":              "2em",
+		"--doclang-h3-color":             "#4a5568",
+		"--doclang-h3-size":              "1.5em",
+		"--doclang-h4-color":             "#718096",
+		"--doclang-h4-size":              "1.2em",
+		"--doclang-text-color":           "#2c3e50",
+		"--doclang-text-light":           "#718096",
+		"--doclang-text-muted":           "#a0aec0",
+		"--doclang-link-color":           "#3498db",
+		"--doclang-link-hover-color":     "#2980b9",
+		"--doclang-code-bg":              "#1e1e1e",
+		"--doclang-code-color":           "#d4d4d4",
+		"--doclang-code-inline-bg":       "#f6f8fa",
+		"--doclang-code-inline-color":    "#e83e8c",
+		"--doclang-code-border":          "#e1e4e8",
+		"--doclang-code-font":            "'Consolas', 'Monaco', monospace",
+		"--doclang-table-header-bg":      "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
+		"--doclang-table-header-color":   "#ffffff",
+		"--doclang-table-border":         "#e2e8f0",
+		"--doclang-table-hover-bg":       "#edf2f7",
+		"--doclang-table-stripe-bg":      "#f8fafc",
+		"--doclang-quote-bg":             "#f8fafc",
+		"--doclang-quote-border":         "#3498db",
+		"--doclang-quote-color":          "#4a5568",
+		"--doclang-alert-info-bg":        "#ebf8ff",
+		"--doclang-alert-info-border":    "#3182ce",
+		"--doclang-alert-info-color":     "#2c5282",
+		"--doclang-alert-success-bg":     "#f0fff4",
+		"--doclang-alert-success-border": "#38a169",
+		"--doclang-alert-warning-bg":     "#fffaf0",
+		"--doclang-alert-warning-border": "#ed8936",
+		"--doclang-alert-danger-bg":      "#fff5f5",
+		"--doclang-alert-danger-border":  "#e53e3e",
+		"--doclang-toc-bg":               "#f8f9fa",
+		"--doclang-toc-border":           "#3498db",
+		"--doclang-toc-color":            "#2c3e50",
+		"--doclang-toc-title-color":      "#1a202c",
+		"--doclang-toc-link-color":       "#2c3e50",
+		"--doclang-toc-link-hover":       "#3498db",
+		"--doclang-toc-accent":           "#3498db",
+		"--doclang-toc-subsection-color": "#4a5568",
+		"--doclang-toc-border-nested":    "#cbd5e0",
+		"--doclang-shadow-sm":            "0 1px 3px rgba(0,0,0,0.1)",
+		"--doclang-shadow-md":            "0 2px 4px rgba(0,0,0,0.1)",
+		"--doclang-shadow-lg":            "0 4px 6px rgba(0,0,0,0.1)",
+		"--doclang-border-radius":        "6px",
+		"--doclang-page-shadow":          "none",
+		"--doclang-page-break-margin":    "0",
+		"--doclang-page-number-bg":       "#ffffff",
+		"--doclang-header-footer-bg":     "#fafafa",
+		"--doclang-header-height":        "0",
+		"--doclang-footer-height":        "0",
+	}
+}
+
+// Un tema claro que ya existe: lo que su literal ya resolvía bien no se toca.
 func TestHTMLThemeVariables_LightThemeKeepsLegibleLiterals(t *testing.T) {
-	in := document.GetProfessionalTheme().Variables
+	in := legacyProfessionalVars()
 	got := htmlThemeVariables(in, true)
 	for _, k := range []string{
 		"--doclang-body-link-color",         // #3498db da 3.15:1 sobre blanco: queda el del navegador
@@ -380,6 +495,22 @@ func TestHTMLThemeVariables_LightThemeKeepsLegibleLiterals(t *testing.T) {
 			t.Errorf("%s no debe derivarse en un tema claro, salió %q", k, v)
 		}
 	}
+	checkPairs(t, "professional de antes como externo", in, false)
+}
+
+// professional actual copiado como externo: su vínculo #1e4fa3 se lee en
+// los avisos y es el que toman; su código claro ya no deja leer el blanco de
+// la pestaña activa, que toma el color del código.
+func TestHTMLThemeVariables_ProfessionalAsExternal(t *testing.T) {
+	in := document.GetProfessionalTheme().Variables
+	got := htmlThemeVariables(in, true)
+	if got["--doclang-callout-info-link-color"] != in["--doclang-link-color"] {
+		t.Errorf("callout-info-link-color = %q, want el vínculo del tema %s", got["--doclang-callout-info-link-color"], in["--doclang-link-color"])
+	}
+	if got["--doclang-code-tab-active-color"] != in["--doclang-code-color"] {
+		t.Errorf("code-tab-active-color = %q, want el color del código %s", got["--doclang-code-tab-active-color"], in["--doclang-code-color"])
+	}
+	checkPairs(t, "professional como externo", in, true)
 }
 
 func minimalDarkVars() map[string]string {
@@ -563,12 +694,12 @@ func TestHTMLGenerate_ExternalThemeEmitsSurfaces(t *testing.T) {
 
 func TestPDFDocumentOptions_DerivesForExternalTheme(t *testing.T) {
 	opts := GeneratorOptions{Format: "pdf", ThemeVariables: darkExternalVars(), ThemeExternal: true}
-	got := pdfDocumentOptions(opts, "T").ThemeVariables
+	got := pdfDocumentOptions(nil, opts, "T").ThemeVariables
 	if got["--doclang-table-bg"] != "#0f172a" || got["--doclang-print-margin-bg"] != "#0f172a" {
 		t.Errorf("el PDF no recibe las superficies derivadas: table-bg=%q margin=%q", got["--doclang-table-bg"], got["--doclang-print-margin-bg"])
 	}
 	opts.ThemeExternal = false
-	if _, ok := pdfDocumentOptions(opts, "T").ThemeVariables["--doclang-table-bg"]; ok {
+	if _, ok := pdfDocumentOptions(nil, opts, "T").ThemeVariables["--doclang-table-bg"]; ok {
 		t.Error("un tema no externo recibe superficies derivadas en el PDF")
 	}
 }
@@ -651,12 +782,12 @@ func TestPDFMarginForChrome(t *testing.T) {
 
 // Un tema claro copiado con la página oscura y sus colores de TOC oscuros: el
 // fondo del TOC no puede pasar a la hoja oscura, porque esos colores
-// quedarían ilegibles. Antes se medía solo el texto del cuerpo.
+// quedarían ilegibles. Antes se medía solo el texto del cuerpo. La copia es
+// del professional de antes (legacyProfessionalVars): el de ahora fija sus
+// vínculos de tabla, que un tema copiado conserva aunque la tabla pase a
+// oscura (lo que el tema define gana).
 func TestHTMLThemeVariables_TOCKeepsLiteralWhenThemeColorsWouldFail(t *testing.T) {
-	vars := map[string]string{}
-	for k, v := range document.GetProfessionalTheme().Variables {
-		vars[k] = v
-	}
+	vars := legacyProfessionalVars()
 	delete(vars, "--doclang-toc-bg")
 	vars["--doclang-page-bg"] = "#0f172a"
 	vars["--doclang-text-color"] = "#e2e8f0"

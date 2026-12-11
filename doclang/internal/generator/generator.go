@@ -37,6 +37,11 @@ type GeneratorOptions struct {
 	TOCDepth          int               // TOC depth (1-6)
 	Numbering         bool              // Section numbering
 	PageBreaks        bool              // Page breaks between sections
+	// TitleBlock pide el bloque de título (título, autor y fecha del front
+	// matter) al inicio del HTML sin viewer y del PDF, con la regla de
+	// documentTitleBlock. El pipeline lo prende cuando la fuente trae front
+	// matter; false deja la salida como antes del bloque.
+	TitleBlock bool
 	// Title es el título de respaldo para los metadatos y los encabezados
 	// corridos (<title> y encabezado y pie de vista de página del HTML,
 	// /Title y encabezado del PDF, dc:title del DOCX) de un documento sin
