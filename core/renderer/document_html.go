@@ -31,6 +31,12 @@ type DocumentHTMLOptions struct {
 	ShowHeaders        bool // 🆕 Mostrar headers (para page-view)
 	ShowFooters        bool // 🆕 Mostrar footers con numeración (para page-view)
 	InteractiveViewer  bool // 🆕 Viewer interactivo con sidebar, dark mode, etc.
+	// TitleBlock es el bloque de título que se dibuja al inicio del
+	// documento, antes del índice estático y del cuerpo. nil no dibuja nada:
+	// la salida es la de siempre. Cuándo se dibuja y con qué datos lo decide
+	// quien llama (doclang aplica la regla de duplicados del título del
+	// DOCX); core solo lo dibuja. Ver DocumentTitleBlock.
+	TitleBlock *DocumentTitleBlock
 	// HeaderFooter es la config de front matter (`header:`/`footer:`/
 	// `layout_defaults:`) parseada a ast.HeaderFooterConfig — issue #117.
 	// Cuando está presente, gana sobre el gate de tema que gobierna
@@ -66,6 +72,29 @@ type DocumentHTMLOptions struct {
 	// Image format options (for charts and maps in offline modes)
 	ImageFormat string // "png" or "webp" (default: "png")
 	WebPQuality int    // WebP quality: 1-100 (default: 85)
+}
+
+// DocumentTitleBlock es el bloque de título del documento (título y una
+// línea de datos como autor y fecha) que GenerateDocumentHTML dibuja con
+// DocumentHTMLOptions.TitleBlock. Su valor cero es un bloque vacío, que no
+// dibuja nada.
+type DocumentTitleBlock struct {
+	// Title es el título, leído como una línea del cuerpo: Markdown en línea
+	// y {{variables}} del front matter, con el mismo escapado y filtro de
+	// esquemas que un encabezado. Vacío no dibuja la línea del título (queda
+	// solo la de datos). Se ignora con HoistFirstSection.
+	Title string
+	// Meta son los datos de la línea bajo el título (autor, fecha...), en
+	// ese orden y como texto plano: se escapan y se separan con un punto
+	// medio. Los vacíos o de puros espacios se omiten.
+	Meta []string
+	// HoistFirstSection eleva el encabezado de la primera sección con título
+	// al lugar del título: se dibuja ahí, con su ancla (sigue siendo el
+	// destino de su entrada del índice y de cualquier vínculo) y su número, y
+	// el cuerpo ya no lo repite. Es para cuando el título dice lo mismo que
+	// ese encabezado y no hay contenido antes; core no lo comprueba. Sin
+	// ninguna sección con título no se eleva nada.
+	HoistFirstSection bool
 }
 
 // GenerateDocumentHTML genera un documento HTML completo desde un AST. Usa
@@ -157,6 +186,10 @@ func GenerateDocumentHTML(doc *ast.AST, opts DocumentHTMLOptions, ctx *RenderCon
     <div class="reading-progress"></div>
 `)
 	}
+
+	// Bloque de título: antes del índice, que puede apuntar al encabezado
+	// elevado (ver DocumentTitleBlock).
+	html.WriteString(generateDocumentTitleBlock(doc, opts, variables))
 
 	// Table of Contents estático (solo si NO hay viewer interactivo)
 	if opts.TOC && !opts.InteractiveViewer {
@@ -319,7 +352,11 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
            doclang/internal/generator/html_theme_bindings.go). Los colores
            de texto que hoy se heredan caen a inherit. */
         @page {
-            /* Margen del PDF: Chromium pinta el fondo de @page detrás del
+            /* Sin margin aquí: los márgenes del PDF van por las opciones de
+               impresión (PDFOptions), y Chromium imprime con
+               preferCSSPageSize, así que un margin de @page pisaría los de
+               page.margins del front matter.
+               Margen del PDF: Chromium pinta el fondo de @page detrás del
                área de la página; sin la variable no se pinta nada, igual
                que antes (el margen queda blanco). */
             background: var(--doclang-print-margin-bg, transparent);
@@ -387,17 +424,19 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
         /* Typography */
         h1 {
             font-size: var(--doclang-h1-size, 2.5em);
-            margin: 1.5em 0 0.8em 0;
+            line-height: 1.2;
+            margin: 1.6em 0 0.7em 0;
             color: var(--doclang-h1-color, #1a202c);
             border-bottom: var(--doclang-h1-border, 3px solid) var(--doclang-h1-border-color, #3498db);
-            padding-bottom: 0.4em;
+            padding-bottom: 0.3em;
             font-weight: var(--doclang-h1-weight, 700);
             font-family: var(--doclang-font-heading, inherit);
         }
 
         h2 {
             font-size: var(--doclang-h2-size, 2em);
-            margin: 1.3em 0 0.6em 0;
+            line-height: 1.25;
+            margin: 1.5em 0 0.5em 0;
             color: var(--doclang-h2-color, #2d3748);
             font-weight: 600;
             font-family: var(--doclang-font-heading, inherit);
@@ -405,7 +444,8 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
 
         h3 {
             font-size: var(--doclang-h3-size, 1.5em);
-            margin: 1.1em 0 0.5em 0;
+            line-height: 1.3;
+            margin: 1.3em 0 0.4em 0;
             color: var(--doclang-h3-color, #4a5568);
             font-weight: 600;
             font-family: var(--doclang-font-heading, inherit);
@@ -413,26 +453,26 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
 
         h4 {
             font-size: var(--doclang-h4-size, 1.2em);
-            margin: 1em 0 0.4em 0;
+            line-height: 1.35;
+            margin: 1.2em 0 0.3em 0;
             color: var(--doclang-h4-color, #718096);
             font-weight: 600;
             font-family: var(--doclang-font-heading, inherit);
         }
 
         p {
-            margin: 0.8em 0;
-            text-align: justify;
+            margin: 0.7em 0;
+            text-align: var(--doclang-text-align, left);
         }
 
         /* Lists */
         ul, ol {
-            margin: 1em 0;
-            padding-left: 2.5em;
+            margin: 0.7em 0;
+            padding-left: 1.7em;
         }
 
         li {
-            margin: 0.5em 0;
-            line-height: 1.8;
+            margin: 0.3em 0;
         }
 
         ul ul, ol ul, ul ol, ol ol {
@@ -442,23 +482,24 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
         /* Code */
         code {
             background: var(--doclang-code-inline-bg, #f6f8fa);
-            padding: 2px 6px;
-            border-radius: var(--doclang-border-radius, 3px);
+            padding: 0.1em 0.35em;
+            border-radius: 3px;
             font-family: var(--doclang-code-font, 'Consolas', 'Monaco', 'Courier New', monospace);
-            font-size: 0.9em;
+            font-size: 0.88em;
             color: var(--doclang-code-inline-color, #e83e8c);
-            border: 1px solid var(--doclang-code-border, #e1e4e8);
+            border: 1px solid var(--doclang-code-inline-border, var(--doclang-code-border, #e1e4e8));
         }
 
         pre {
             background: var(--doclang-code-bg, #1e1e1e);
             color: var(--doclang-code-color, #d4d4d4);
-            padding: 1.2em;
+            padding: 0.9em 1.1em;
             border-radius: var(--doclang-border-radius, 6px);
             overflow-x: auto;
-            margin: 1.5em 0;
+            margin: 1.2em 0;
             line-height: 1.5;
-            border: 1px solid #333;
+            font-size: 0.92em;
+            border: 1px solid var(--doclang-code-block-border, #333);
         }
 
         pre code {
@@ -473,17 +514,19 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
         table {
             width: 100%;
             border-collapse: collapse;
-            margin: 1.5em 0;
+            margin: 1.3em 0;
             background: var(--doclang-table-bg, white);
             color: var(--doclang-table-color, inherit);
-            box-shadow: var(--doclang-shadow-sm, 0 1px 3px rgba(0,0,0,0.1));
+            font-size: 0.95em;
+            font-variant-numeric: tabular-nums;
         }
 
         table th,
         table td {
             border: 1px solid var(--doclang-table-border, #e2e8f0);
-            padding: 0.9em 1em;
+            padding: 0.5em 0.8em;
             text-align: left;
+            vertical-align: top;
         }
 
         /* Una celda que es un solo ID corto ("RF-12", "NFR-SEG-3") no se
@@ -494,12 +537,20 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
         }
 
         table th {
-            background: var(--doclang-table-header-bg, linear-gradient(135deg, #667eea 0%, #764ba2 100%));
-            color: var(--doclang-table-header-color, white);
+            background: var(--doclang-table-header-bg, #f3f5f8);
+            color: var(--doclang-table-header-color, #111827);
             font-weight: 600;
-            text-transform: uppercase;
-            font-size: 0.85em;
-            letter-spacing: 0.5px;
+        }
+
+        /* Encabezado de columnas: alineado abajo y con una regla más marcada
+           debajo. La regla es una sombra sin desenfoque dentro de la celda y
+           no el borde inferior: con border-collapse, Chromium no pinta ese
+           borde en el encabezado que una tabla partida repite en la hoja
+           siguiente. Solo en <thead>: un <th scope="row"> del cuerpo es un
+           encabezado de fila. */
+        thead th {
+            vertical-align: bottom;
+            box-shadow: inset 0 -1.5px 0 var(--doclang-table-header-rule, var(--doclang-table-border, #e2e8f0));
         }
 
         table tr:nth-child(even) {
@@ -521,13 +572,12 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
 
         /* Blockquotes */
         blockquote {
-            border-left: 4px solid var(--doclang-blockquote-border, #3498db);
-            padding: 1em 1.5em;
-            margin: 1.5em 0;
+            border-left: 3px solid var(--doclang-blockquote-border, #3498db);
+            padding: 0.2em 0 0.2em 1.2em;
+            margin: 1.3em 0;
             background: var(--doclang-blockquote-bg, #f7fafc);
             font-style: italic;
             color: var(--doclang-blockquote-color, #4a5568);
-            border-radius: 0 4px 4px 0;
         }
 
         blockquote p {
@@ -583,17 +633,44 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
         }
 
         ul.checklist li {
-            padding-left: 2em;
+            padding-left: 1.8em;
             position: relative;
         }
 
         ul.checklist input[type="checkbox"] {
+            appearance: none;
+            -webkit-appearance: none;
             position: absolute;
             left: 0;
-            top: 0.3em;
-            width: 1.2em;
-            height: 1.2em;
+            top: 0.22em;
+            width: 1.05em;
+            height: 1.05em;
+            border: 1.5px solid var(--doclang-checklist-border, var(--doclang-text-light, #8a94a3));
+            border-radius: 3px;
+            background: transparent;
+            opacity: 1;
             cursor: default;
+            print-color-adjust: exact;
+            -webkit-print-color-adjust: exact;
+        }
+
+        ul.checklist input[type="checkbox"]:checked {
+            background: var(--doclang-checklist-checked, var(--doclang-link-color, #3498db));
+            border-color: var(--doclang-checklist-checked, var(--doclang-link-color, #3498db));
+        }
+
+        ul.checklist input[type="checkbox"]:checked::after {
+            content: "";
+            position: absolute;
+            left: 0.28em;
+            top: 0.06em;
+            width: 0.26em;
+            height: 0.54em;
+            /* La palomita toma el color de la página: blanca sobre el
+               relleno de un tema claro, oscura sobre el de uno oscuro. */
+            border: solid var(--doclang-page-bg, #fff);
+            border-width: 0 0.14em 0.14em 0;
+            transform: rotate(45deg);
         }
 
         ul.checklist-sub {
@@ -604,27 +681,128 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
 
         /* Special Blocks */
         .alert {
-            padding: 1.2em;
-            margin: 1.5em 0;
-            border-radius: 6px;
-            border-left: 4px solid;
+            display: grid;
+            grid-template-columns: auto 1fr;
+            align-items: start;
+            padding: 0.75em 1em;
+            margin: 1.3em 0;
+            border-radius: 4px;
+            border-left: 3px solid;
             position: relative;
         }
 
+        /* Marca del aviso. El marcado trae un emoji como ícono (el mismo que
+           pinta slidelang), que depende de una fuente de emoji y no toma el
+           color del aviso: aquí no se ve y en su lugar se dibuja una marca
+           con CSS en el color del borde del aviso (--_doclang-alert-mark),
+           sin texto ni fuentes, igual en pantalla, en el PDF y en modo
+           oscuro. En pantalla el emoji queda fuera de la caja (text-indent,
+           con overflow: hidden) pero en el árbol de accesibilidad: en un
+           aviso sin título es lo único que dice su tipo. Al imprimir se
+           oculta con visibility: hidden, para que el PDF no lleve una
+           fuente de emoji. La separación con el texto es margen
+           de la marca y no column-gap, para que un aviso sin ícono no deje
+           una columna vacía con su hueco. */
         .alert-icon {
-            font-size: 1.3em;
-            margin-right: 0.6em;
-            vertical-align: middle;
+            grid-column: 1;
+            grid-row: 1;
+            position: relative;
+            display: block;
+            width: 1.1em;
+            height: 1.1em;
+            margin-right: 0.7em;
+            /* Centrada en el primer renglón del aviso (1lh es su alto). */
+            margin-top: 0.2em;
+            margin-top: calc((1lh - 1.1em) / 2);
+            overflow: hidden;
+            white-space: nowrap;
+            text-indent: 2em;
+            --_doclang-alert-mark-stroke: 0.15em;
         }
 
+        @media print {
+            .alert-icon {
+                visibility: hidden;
+            }
+        }
+
+        .alert-icon::before {
+            content: "";
+            content: "" / "";
+            visibility: visible;
+            position: absolute;
+            inset: 0.32em;
+            border-radius: 50%;
+            background: var(--_doclang-alert-mark, currentColor);
+            forced-color-adjust: none;
+            print-color-adjust: exact;
+            -webkit-print-color-adjust: exact;
+        }
+
+        /* info: círculo con una "i" (punto y trazo) del color del fondo del
+           aviso; warning: círculo con un "!"; danger: círculo con una "×"
+           (dos trazos cruzados y girados). */
+        .alert-info .alert-icon::before {
+            inset: 0;
+            background:
+                linear-gradient(var(--_doclang-alert-mark-ink), var(--_doclang-alert-mark-ink)) center top 0.2em / var(--_doclang-alert-mark-stroke) var(--_doclang-alert-mark-stroke) no-repeat,
+                linear-gradient(var(--_doclang-alert-mark-ink), var(--_doclang-alert-mark-ink)) center bottom 0.2em / var(--_doclang-alert-mark-stroke) 0.45em no-repeat,
+                var(--_doclang-alert-mark, currentColor);
+        }
+
+        .alert-warning .alert-icon::before {
+            inset: 0;
+            background:
+                linear-gradient(var(--_doclang-alert-mark-ink), var(--_doclang-alert-mark-ink)) center top 0.2em / var(--_doclang-alert-mark-stroke) 0.45em no-repeat,
+                linear-gradient(var(--_doclang-alert-mark-ink), var(--_doclang-alert-mark-ink)) center bottom 0.2em / var(--_doclang-alert-mark-stroke) var(--_doclang-alert-mark-stroke) no-repeat,
+                var(--_doclang-alert-mark, currentColor);
+        }
+
+        .alert-error .alert-icon::before,
+        .alert-danger .alert-icon::before {
+            inset: 0;
+            transform: rotate(45deg);
+            background:
+                linear-gradient(var(--_doclang-alert-mark-ink), var(--_doclang-alert-mark-ink)) center / var(--_doclang-alert-mark-stroke) 0.62em no-repeat,
+                linear-gradient(var(--_doclang-alert-mark-ink), var(--_doclang-alert-mark-ink)) center / 0.62em var(--_doclang-alert-mark-stroke) no-repeat,
+                var(--_doclang-alert-mark, currentColor);
+        }
+
+        /* success: palomita trazada con dos bordes girados, como la de la
+           casilla. */
+        .alert-success .alert-icon::before {
+            inset: auto;
+            left: 0.36em;
+            top: 0.08em;
+            width: 0.34em;
+            height: 0.68em;
+            border-radius: 0;
+            background: none;
+            border: solid var(--_doclang-alert-mark, currentColor);
+            border-width: 0 0.17em 0.17em 0;
+            transform: rotate(45deg);
+        }
+
+        /* tip: rombo relleno pequeño. note y example (y cualquier otro tipo
+           con ícono): un punto, en el color del aviso, que en esos tipos es
+           el del texto. */
+        .alert-tip .alert-icon::before {
+            inset: 0.3em;
+            border-radius: 0.06em;
+            transform: rotate(45deg);
+        }
+
+
         .alert-title {
+            grid-column: 2;
             font-weight: 600;
             display: block;
-            margin-bottom: 0.5em;
+            margin-bottom: 0.2em;
         }
 
         .alert-content {
-            margin-top: 0.5em;
+            grid-column: 2;
+            min-width: 0;
         }
 
         /* --doclang-callout-*: ver "Superficies tematizables" arriba. Los
@@ -633,30 +811,45 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
         .alert-info {
             background: var(--doclang-callout-info-bg, #ebf8ff);
             border-color: var(--doclang-callout-info-border, #3182ce);
+            --_doclang-alert-mark: var(--doclang-callout-info-mark, var(--doclang-callout-info-border, #3182ce));
+            --_doclang-alert-mark-ink: var(--doclang-callout-info-bg, #ebf8ff);
             color: var(--doclang-callout-info-color, #2c5282);
         }
 
         .alert-warning {
             background: var(--doclang-callout-warning-bg, #fffaf0);
             border-color: var(--doclang-callout-warning-border, #ed8936);
+            /* La marca no usa el naranja literal del borde: da 2.45:1
+               sobre el fondo literal del aviso, menos del 3:1 de un gráfico.
+               Este, del mismo tono, da 3.26:1. --doclang-callout-<tipo>-mark
+               fija la marca aparte del borde (doclang la deriva para un tema
+               externo cuyo borde no llega a 3:1 sobre el fondo del aviso). */
+            --_doclang-alert-mark: var(--doclang-callout-warning-mark, var(--doclang-callout-warning-border, #dd6b20));
+            --_doclang-alert-mark-ink: var(--doclang-callout-warning-bg, #fffaf0);
             color: var(--doclang-callout-warning-color, #7c2d12);
         }
 
         .alert-error, .alert-danger {
             background: var(--doclang-callout-danger-bg, #fff5f5);
             border-color: var(--doclang-callout-danger-border, #e53e3e);
+            --_doclang-alert-mark: var(--doclang-callout-danger-mark, var(--doclang-callout-danger-border, #e53e3e));
+            --_doclang-alert-mark-ink: var(--doclang-callout-danger-bg, #fff5f5);
             color: var(--doclang-callout-danger-color, #742a2a);
         }
 
         .alert-success {
             background: var(--doclang-callout-success-bg, #f0fff4);
             border-color: var(--doclang-callout-success-border, #38a169);
+            --_doclang-alert-mark: var(--doclang-callout-success-mark, var(--doclang-callout-success-border, #38a169));
+            --_doclang-alert-mark-ink: var(--doclang-callout-success-bg, #f0fff4);
             color: var(--doclang-callout-success-color, #22543d);
         }
 
         .alert-tip {
             background: var(--doclang-callout-tip-bg, #faf5ff);
             border-color: var(--doclang-callout-tip-border, #805ad5);
+            --_doclang-alert-mark: var(--doclang-callout-tip-mark, var(--doclang-callout-tip-border, #805ad5));
+            --_doclang-alert-mark-ink: var(--doclang-callout-tip-bg, #faf5ff);
             color: var(--doclang-callout-tip-color, #44337a);
         }
 
@@ -1046,22 +1239,46 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
             border: 1px solid var(--doclang-panel-border, #e2e8f0);
         }
 
+        /* Bloque de título */
+        .doc-title-block {
+            margin: 0 0 2.2em 0;
+        }
+
+        /* .doc-title es un <p> con el título, o el <h1> de la primera sección
+           cuando se eleva: aquí pierde el borde y el relleno de h1. */
+        .doc-title-block .doc-title {
+            margin: 0;
+            padding: 0;
+            border: 0;
+            text-align: left;
+            font-family: var(--doclang-font-heading, inherit);
+            font-size: var(--doclang-title-size, 2.5em);
+            font-weight: 700;
+            line-height: 1.15;
+            letter-spacing: -0.01em;
+            color: var(--doclang-h1-color, #1a202c);
+        }
+
+        .doc-title-block .doc-meta {
+            margin: 0.6em 0 0 0;
+            text-align: left;
+            color: var(--doclang-title-meta-color, var(--doclang-text-light, #718096));
+        }
+
         /* Table of Contents */
         /* Table of Contents - Themed */
         .toc {
             background: var(--doclang-toc-bg, #f8f9fa);
-            padding: 2em;
-            border-radius: var(--doclang-border-radius, 8px);
-            margin: 2em 0 3em 0;
-            border-left: 4px solid var(--doclang-toc-border, #3498db);
-            box-shadow: var(--doclang-shadow-sm, 0 1px 3px rgba(0,0,0,0.1));
+            padding: var(--doclang-toc-padding, 0 0 1.2em 0);
+            margin: 1.5em 0 2em 0;
+            border-bottom: 1px solid var(--doclang-toc-rule, var(--doclang-toc-border, var(--doclang-table-border, #e2e8f0)));
         }
 
         .toc h2 {
             margin-top: 0;
-            margin-bottom: 1em;
+            margin-bottom: 0.6em;
             color: var(--doclang-toc-title-color, #1a202c);
-            font-size: 1.6em;
+            font-size: 1.25em;
             font-weight: 600;
             font-family: var(--doclang-font-heading, inherit);
         }
@@ -1078,15 +1295,14 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
         }
 
         .toc > ul > li {
-            margin: 0.8em 0;
-            line-height: 1.6;
+            margin: 0.35em 0;
+            line-height: 1.45;
         }
 
         .toc > ul > li > a {
             color: var(--doclang-toc-link-color, #1a202c);
             text-decoration: none;
             font-weight: 600;
-            font-size: 1.05em;
             display: inline-block;
             transition: color 0.2s ease;
         }
@@ -1096,30 +1312,27 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
         }
 
         .toc > ul > li > a::before {
-            content: "▸ ";
-            color: var(--doclang-toc-accent, #3498db);
-            font-weight: bold;
-            margin-right: 0.5em;
+            content: none;
         }
 
-        /* Nivel 2+: Subsecciones anidadas */
+        /* Nivel 2+: Subsecciones anidadas (cada <ul> va dentro del <li> de
+           su sección) */
         .toc li ul {
-            margin-top: 0.4em;
-            margin-left: 1.5em;
-            padding-left: 1em;
-            border-left: 2px solid var(--doclang-toc-border-nested, #cbd5e0);
+            margin-top: 0.2em;
+            margin-left: 0;
+            padding-left: 1.3em;
         }
 
         .toc li ul li {
-            margin: 0.3em 0;
-            line-height: 1.5;
+            margin: 0.2em 0;
+            line-height: 1.45;
         }
 
         .toc li ul li a {
             color: var(--doclang-toc-subsection-color, #4a5568);
             text-decoration: none;
-            font-weight: 500;
-            font-size: 0.9em;
+            font-weight: 400;
+            font-size: 0.95em;
             display: inline-block;
             transition: color 0.2s ease;
         }
@@ -1129,27 +1342,16 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
         }
 
         .toc li ul li a::before {
-            content: "• ";
-            color: var(--doclang-toc-accent, #a0aec0);
-            opacity: 0.6;
-            margin-right: 0.4em;
+            content: none;
         }
 
         /* Nivel 3+: Sub-subsecciones */
-        .toc li ul li ul {
-            margin-left: 1em;
-            padding-left: 0.8em;
-            border-left-width: 1px;
+        .toc li li ul {
+            padding-left: 1.3em;
         }
 
-        .toc li ul li ul li a {
-            font-size: 0.85em;
-            font-weight: 400;
-        }
-
-        .toc li ul li ul li a::before {
-            content: "◦ ";
-            opacity: 0.5;
+        .toc li li ul li a {
+            font-size: 0.92em;
         }
 
         /* Page Breaks */
@@ -1326,37 +1528,103 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
             margin-right: 0;
         }
 
+        /* page-view sin viewer: el bloque de título va antes de la primera
+           hoja. En pantalla se alinea con la columna de las hojas en vez de
+           quedar pegado al borde del lienzo; al imprimir no cambia. */
+        @media screen {
+            body.page-view-mode .doc-title-block {
+                max-width: var(--doclang-page-max-width, 210mm);
+                margin-left: auto;
+                margin-right: auto;
+            }
+        }
+
         /* Print Styles */
         @media print {
+            /* Un px menos que el área de impresión, pegado a la izquierda.
+               Ese ancho casi nunca es un número entero de px (con márgenes
+               de 22mm en A4, 629.36px) y Chromium ajusta los bordes a px
+               enteros: el borde derecho de una tabla o de un bloque de
+               código a todo lo ancho caía en 629-630px, fuera del recorte
+               de la hoja, y se imprimía con un tercio de su grosor. */
             body.doclang-document {
-                max-width: 100%;
-                padding: 15mm;
-                font-size: 11pt;
+                max-width: calc(100% - 1px);
+                margin-left: 0;
+                padding: var(--doclang-print-padding, 15mm);
+                font-size: var(--doclang-print-font-size, 11pt);
             }
 
-            h1 {
+            h1, h2, h3, h4 {
                 page-break-after: avoid;
+                break-after: avoid;
             }
 
-            h2, h3, h4 {
-                page-break-after: avoid;
+            p, blockquote {
+                orphans: 3;
+                widows: 3;
             }
 
-            table, figure, .chart, .mermaid, .plantuml-container, .map {
+            /* Un renglón de lista no se parte, salvo que lleve una sublista:
+               ese se parte entre sus renglones (si no, una lista anidada
+               larga se iba entera a la hoja siguiente). Una cita se parte
+               como un párrafo. Un aviso es corto y no se parte; uno más alto
+               que la hoja empieza en una hoja nueva y Chromium lo parte de
+               todos modos, así que deja libre el final de la anterior. */
+            li:not(:has(> ul, > ol)), .alert {
+                break-inside: avoid;
+            }
+
+            /* Una lista de cuatro renglones o más no deja su primer ni su
+               último renglón solos en otra hoja. En una más corta esas dos
+               reglas encadenarían la lista entera en un bloque que no se
+               parte. */
+            li:first-child:nth-last-child(n+4) {
+                break-after: avoid;
+            }
+
+            li:last-child:nth-child(n+4) {
+                break-before: avoid;
+            }
+
+            /* Una tabla larga se parte entre hojas, repite su encabezado y
+               no corta un renglón a la mitad. */
+            thead {
+                display: table-header-group;
+            }
+
+            tr {
+                break-inside: avoid;
+            }
+
+            /* Ni el encabezado ni los dos primeros o los dos últimos
+               renglones se quedan solos: una tabla de hasta cinco renglones
+               no se parte. */
+            thead, tbody tr:nth-child(-n+2) {
+                break-after: avoid;
+            }
+
+            tbody tr:nth-last-child(-n+2) {
+                break-before: avoid;
+            }
+
+            figure, .chart, .mermaid, .plantuml-container, .map {
                 page-break-inside: avoid;
             }
 
             pre {
                 page-break-inside: avoid;
+                white-space: pre-wrap;
             }
 
             .toc {
-                page-break-after: always;
+                break-after: var(--doclang-toc-break-after, auto);
             }
         }
 
-        /* Responsive */
-        @media (max-width: 768px) {
+        /* Responsive. Solo pantalla: el área de impresión de una hoja A4
+           mide menos de 768px y sin "screen" estas reglas también caían
+           sobre el PDF (grids a una columna, títulos y padding de móvil). */
+        @media screen and (max-width: 768px) {
             body.doclang-document {
                 padding: 10mm;
             }
@@ -1768,19 +2036,25 @@ func generateDocumentTOC(doc *ast.AST, opts DocumentHTMLOptions, variables map[s
 			titleEscaped := EscapeHTML(titleProcessed)
 
 			if opts.Numbering && numbered {
-				fmt.Fprintf(&toc, `        <li><a href="#%s">%d. %s</a></li>
-`, anchor, sectionNum, titleEscaped)
+				fmt.Fprintf(&toc, `        <li><a href="#%s">%d. %s</a>`, anchor, sectionNum, titleEscaped)
 			} else {
-				fmt.Fprintf(&toc, `        <li><a href="#%s">%s</a></li>
-`, anchor, titleEscaped)
+				fmt.Fprintf(&toc, `        <li><a href="#%s">%s</a>`, anchor, titleEscaped)
 			}
 
-			// Buscar subsecciones (h2, h3, etc.) dentro del slide
+			// Subsecciones (h2, h3, etc.) de la sección: su <ul> va dentro
+			// del <li> de la sección. Antes se cerraba el <li> primero y la
+			// lista quedaba como hermana (<ul> dentro de <ul>), que es HTML
+			// inválido.
+			var subsections []Subsection
 			if opts.TOCDepth > 1 {
-				subsections := extractSubsections(slide, opts.TOCDepth, variables)
-				if len(subsections) > 0 {
-					writeNestedTOC(&toc, subsections, 2, 0)
-				}
+				subsections = extractSubsections(slide, opts.TOCDepth, variables)
+			}
+			if len(subsections) > 0 {
+				toc.WriteString("\n")
+				writeNestedTOC(&toc, subsections, 2, 0)
+				toc.WriteString("        </li>\n")
+			} else {
+				toc.WriteString("</li>\n")
 			}
 
 			if numbered {
@@ -2132,21 +2406,16 @@ func generateDocumentBody(doc *ast.AST, opts DocumentHTMLOptions, variables map[
 	// Standard mode: continuous flow. The watermark itself is emitted once
 	// by GenerateDocumentHTML, right after <body> opens — see its comment.
 	sectionAnchors := documentSectionAnchors(doc, variables)
+	hoisted := hoistedSection(doc, opts)
 	sectionNum := 1
 	for i, slide := range doc.ContentBlocks {
 		title, numbered := resolveSectionTitle(slide)
 
 		if title != "" {
-			titleProcessed := proseLineVariables(title, headingVariables(variables))
-			anchor := sectionAnchors[i]
-			titleEscaped := EscapeHTML(titleProcessed)
-
-			if opts.Numbering && numbered {
-				fmt.Fprintf(&body, `<h1 id="%s">%d. %s</h1>
-`, anchor, sectionNum, titleEscaped)
-			} else {
-				fmt.Fprintf(&body, `<h1 id="%s">%s</h1>
-`, anchor, titleEscaped)
+			// La sección elevada ya salió en el bloque de título, con su
+			// número: aquí solo cuenta para la numeración de las demás.
+			if i != hoisted {
+				body.WriteString(documentSectionHeading(title, sectionAnchors[i], sectionNumber(opts, numbered, sectionNum), "", variables))
 			}
 			if numbered {
 				sectionNum++
@@ -2170,6 +2439,96 @@ func generateDocumentBody(doc *ast.AST, opts DocumentHTMLOptions, variables map[
 	}
 
 	return body.String()
+}
+
+// documentSectionHeading es el <h1> de una sección del cuerpo: el título
+// con sus {{variables}}, escapado, con su ancla y, si num > 0, su número.
+// class, si no está vacío, se agrega como atributo (el encabezado elevado al
+// bloque de título lleva "doc-title").
+func documentSectionHeading(title, anchor string, num int, class string, variables map[string]interface{}) string {
+	titleEscaped := EscapeHTML(proseLineVariables(title, headingVariables(variables)))
+	classAttr := ""
+	if class != "" {
+		classAttr = ` class="` + class + `"`
+	}
+	if num > 0 {
+		return fmt.Sprintf("<h1 id=\"%s\"%s>%d. %s</h1>\n", anchor, classAttr, num, titleEscaped)
+	}
+	return fmt.Sprintf("<h1 id=\"%s\"%s>%s</h1>\n", anchor, classAttr, titleEscaped)
+}
+
+// sectionNumber es el número que lleva el encabezado de una sección: next
+// si la numeración está activa y la sección se numera, 0 si no.
+func sectionNumber(opts DocumentHTMLOptions, numbered bool, next int) int {
+	if opts.Numbering && numbered {
+		return next
+	}
+	return 0
+}
+
+// hoistedSection es el índice en doc.ContentBlocks de la sección cuyo
+// encabezado se eleva al bloque de título (la primera con título), o -1.
+func hoistedSection(doc *ast.AST, opts DocumentHTMLOptions) int {
+	if opts.TitleBlock == nil || !opts.TitleBlock.HoistFirstSection {
+		return -1
+	}
+	for i, block := range doc.ContentBlocks {
+		if title, _ := resolveSectionTitle(block); title != "" {
+			return i
+		}
+	}
+	return -1
+}
+
+// generateDocumentTitleBlock dibuja opts.TitleBlock (ver DocumentTitleBlock):
+// un <header> con el título, o el encabezado elevado, y la línea de datos.
+// Sin bloque, o con un bloque que no tiene nada que dibujar, devuelve "".
+func generateDocumentTitleBlock(doc *ast.AST, opts DocumentHTMLOptions, variables map[string]interface{}) string {
+	tb := opts.TitleBlock
+	if tb == nil {
+		return ""
+	}
+	title := ""
+	if i := hoistedSection(doc, opts); i >= 0 {
+		// El mismo <h1> que el cuerpo: ancla, número y escapado.
+		sectionTitle, numbered := resolveSectionTitle(doc.ContentBlocks[i])
+		num := 0
+		if numbered {
+			num = sectionNumber(opts, true, 1+countNumberedBefore(doc, i))
+		}
+		title = documentSectionHeading(sectionTitle, documentSectionAnchors(doc, variables)[i], num, "doc-title", variables)
+	} else if !tb.HoistFirstSection && strings.TrimSpace(tb.Title) != "" {
+		title = `<p class="doc-title">` + BlockTitleHTML(tb.Title, headingVariables(variables)) + "</p>\n"
+	}
+	var meta []string
+	for _, m := range tb.Meta {
+		if m = strings.TrimSpace(m); m != "" {
+			meta = append(meta, EscapeHTML(m))
+		}
+	}
+	if title == "" && len(meta) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(`<header class="doc-title-block">` + "\n")
+	b.WriteString(title)
+	if len(meta) > 0 {
+		b.WriteString(`<p class="doc-meta">` + strings.Join(meta, ` <span aria-hidden="true">·</span> `) + "</p>\n")
+	}
+	b.WriteString("</header>\n")
+	return b.String()
+}
+
+// countNumberedBefore cuenta las secciones numeradas antes de doc.ContentBlocks[i]:
+// el número de la sección i es ese conteo más uno, como en el cuerpo.
+func countNumberedBefore(doc *ast.AST, i int) int {
+	n := 0
+	for _, block := range doc.ContentBlocks[:i] {
+		if title, numbered := resolveSectionTitle(block); title != "" && numbered {
+			n++
+		}
+	}
+	return n
 }
 
 // generatePageViewBody genera el cuerpo con páginas visuales (Word-style).
@@ -2225,20 +2584,13 @@ func generatePageViewBody(doc *ast.AST, opts DocumentHTMLOptions, variables map[
 
 	// Generate content
 	sectionAnchors := documentSectionAnchors(doc, variables)
+	hoisted := hoistedSection(doc, opts)
 	for i, slide := range doc.ContentBlocks {
 		title, numbered := resolveSectionTitle(slide)
 
 		if title != "" {
-			titleProcessed := proseLineVariables(title, headingVariables(variables))
-			anchor := sectionAnchors[i]
-			titleEscaped := EscapeHTML(titleProcessed)
-
-			if opts.Numbering && numbered {
-				fmt.Fprintf(&body, `<h1 id="%s">%d. %s</h1>
-`, anchor, sectionNum, titleEscaped)
-			} else {
-				fmt.Fprintf(&body, `<h1 id="%s">%s</h1>
-`, anchor, titleEscaped)
+			if i != hoisted {
+				body.WriteString(documentSectionHeading(title, sectionAnchors[i], sectionNumber(opts, numbered, sectionNum), "", variables))
 			}
 			if numbered {
 				sectionNum++
@@ -2799,6 +3151,47 @@ func generateViewerStyles(opts DocumentHTMLOptions) string {
             --doclang-sidebar-bg: #1e1e1e;
             --doclang-sidebar-border: #333333;
 
+            /* Superficies que el tema pinta con un par de fondo y texto. Este
+               bloque cambiaba el fondo del código pero no su color, y no tocaba
+               la tabla, la cita, la tecla ni los vínculos del cuerpo (que leen
+               --doclang-body-link-color, no --doclang-link-color): con un tema
+               claro el código quedaba oscuro sobre oscuro, la tabla con texto
+               claro sobre blanco, la tecla con texto claro sobre su gris y una
+               cita sin fondo propio con texto gris sobre la página oscura. Aquí
+               va el par completo de cada una. Mínimos medidos con
+               a11y.ContrastRatio: vínculos 5.58:1 (sobre el encabezado de la
+               tabla), código 9.29:1, tecla 11.03:1, cita 9.57:1, texto de la
+               tabla 10.87:1 (sobre hover), encabezado 12.6:1, borde de la
+               casilla 5.04:1. Las tintas dentro de estas superficies vuelven a
+               las del documento de este bloque (viewerDarkSurfaceInksCSS). Los
+               avisos conservan su fondo claro y su texto oscuro, como antes. */
+            --doclang-body-link-color: #6fa3ef;
+            --doclang-blockquote-link-color: #6fa3ef;
+            --doclang-table-link-color: #6fa3ef;
+            --doclang-table-stripe-link-color: #6fa3ef;
+            --doclang-table-header-link-color: #6fa3ef;
+            --doclang-code-color: #d4d4d4;
+            --doclang-code-inline-color: #e6e6e6;
+            --doclang-code-border: #404040;
+            --doclang-code-inline-border: #404040;
+            --doclang-code-block-border: #404040;
+            --doclang-kbd-bg: #2d2d2d;
+            --doclang-kbd-border: #555555;
+            --doclang-kbd-color: #e6e6e6;
+            --doclang-blockquote-bg: transparent;
+            --doclang-blockquote-color: #c0c0c0;
+            --doclang-blockquote-border: #6b7280;
+            --doclang-table-bg: #1a1a1a;
+            --doclang-table-color: #e0e0e0;
+            --doclang-table-stripe-bg: #222222;
+            --doclang-table-hover-bg: #2a2a2a;
+            --doclang-table-border: #404040;
+            --doclang-table-header-bg: #2a2a2a;
+            --doclang-table-header-color: #f0f0f0;
+            --doclang-table-header-rule: #6b7280;
+            --doclang-checklist-border: #8a8a8a;
+            --doclang-checklist-checked: #6fa3ef;
+
             /* Inline style spans (issue #81, hallazgo de code-review sobre
                PR #158): los fallbacks hex de .slidelang-text-* y
                .slidelang-highlight-* en generateDocumentStyles están
@@ -2821,7 +3214,7 @@ func generateViewerStyles(opts DocumentHTMLOptions) string {
             --doclang-highlight-success-bg: #14532d;
             --doclang-highlight-success-text: #bbf7d0;
         }
-
+` + viewerDarkSurfaceInksCSS() + `
         /* Layout con Sidebar */
         body.doclang-viewer {
             margin: 0;
@@ -3397,6 +3790,68 @@ var documentInkSurfaces = []struct{ selector, name string }{
 	{".alert-success", "callout-success"},
 	{".alert-tip", "callout-tip"},
 	{".quiz, .poll", "quiz"},
+}
+
+// viewerDarkSurfaceInks son las superficies que el modo oscuro del viewer
+// repinta con su propio par (tabla, fila alterna, encabezado y cita).
+var viewerDarkSurfaceInks = []string{"table", "table-stripe", "table-header", "blockquote"}
+
+// viewerDarkGridColumn es el par de las columnas de una cuadrícula, y de las
+// preguntas y encuestas, en el modo oscuro del viewer (fondo, texto y borde).
+// Medido con a11y.ContrastRatio: texto 12.05:1, texto secundario 7.34:1,
+// vínculo del cuerpo 6.18:1, tintas 5.75:1 o más.
+var viewerDarkGridColumn = struct{ bg, color, border string }{"#222222", "#e0e0e0", "#404040"}
+
+// viewerDarkTextContainers son los contenedores de texto con fondo claro
+// propio que el modo oscuro del viewer repinta con viewerDarkGridColumn: el
+// selector y la superficie de sus tintas (ver documentInkSurfaces).
+var viewerDarkTextContainers = []struct{ selector, inks string }{
+	{".grid-column", "panel"},
+	{".quiz, .poll", "quiz"},
+}
+
+// viewerDarkSurfaceInksCSS devuelve las tintas de esas superficies en el
+// modo oscuro: las del documento de ese modo (--doclang-danger-color, ...,
+// claras, 5.19:1 o más sobre #2a2a2a). Una tinta de superficie que un tema
+// fija, o que doclang deriva, se midió contra el fondo claro de esa
+// superficie; sobre el fondo oscuro que le pone este modo dejaría de leerse.
+// Los avisos conservan las suyas.
+//
+// Las columnas de una cuadrícula y las preguntas y encuestas
+// (viewerDarkTextContainers) se repintan con reglas sobre el elemento y no
+// con --doclang-panel-bg: los diagramas, mapas y PlantUML comparten esa
+// variable y se dibujan con colores de tema claro, así que conservan su
+// fondo claro. Las tintas de cada contenedor se redirigen en su regla. La
+// respuesta correcta de una pregunta conserva su par verde claro.
+func viewerDarkSurfaceInksCSS() string {
+	var b strings.Builder
+	b.WriteString("        html[data-theme=\"dark\"] {\n")
+	for _, s := range viewerDarkSurfaceInks {
+		for _, ink := range documentInks {
+			fmt.Fprintf(&b, "            --doclang-%s-ink-%s: var(--doclang-%s-color);\n", s, ink, ink)
+		}
+	}
+	b.WriteString("        }\n")
+	b.WriteString("\n        /* Columnas de una cuadrícula, preguntas y encuestas en el modo\n")
+	b.WriteString("           oscuro: su fondo era claro con el texto claro de este modo\n")
+	b.WriteString("           (1.26:1). */\n")
+	for _, c := range viewerDarkTextContainers {
+		var sel []string
+		for _, one := range strings.Split(c.selector, ",") {
+			sel = append(sel, "html[data-theme=\"dark\"] "+strings.TrimSpace(one))
+		}
+		fmt.Fprintf(&b, "        %s {\n", strings.Join(sel, ", "))
+		fmt.Fprintf(&b, "            background: %s;\n            color: %s;\n            border-color: %s;\n",
+			viewerDarkGridColumn.bg, viewerDarkGridColumn.color, viewerDarkGridColumn.border)
+		if c.inks == "quiz" {
+			b.WriteString("            --doclang-quiz-question-color: var(--doclang-text-color);\n")
+		}
+		for _, ink := range documentInks {
+			fmt.Fprintf(&b, "            --doclang-%s-ink-%s: var(--doclang-%s-color);\n", c.inks, ink, ink)
+		}
+		b.WriteString("        }\n")
+	}
+	return b.String()
 }
 
 // documentInks son las tintas de estado, en el orden de las reglas
