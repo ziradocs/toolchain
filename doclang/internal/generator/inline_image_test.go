@@ -5,6 +5,9 @@ package generator
 
 import (
 	"bytes"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -42,6 +45,29 @@ func writePNGs(t *testing.T, dir string, names ...string) {
 	t.Helper()
 	for _, n := range names {
 		if err := os.WriteFile(filepath.Join(dir, n), pngOfSize(t, 96, 48), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// writeDistinctPNGs escribe un PNG opaco de un color distinto por nombre.
+// Para contar imágenes en un PDF: Chromium guarda una sola vez las imágenes
+// idénticas (las de writePNGs son todas iguales y transparentes).
+func writeDistinctPNGs(t *testing.T, dir string, names ...string) {
+	t.Helper()
+	for i, n := range names {
+		img := image.NewRGBA(image.Rect(0, 0, 96, 48))
+		c := color.RGBA{R: uint8(60 * (i + 1)), G: uint8(255 - 70*i), B: uint8(40 * i), A: 255}
+		for y := 0; y < 48; y++ {
+			for x := 0; x < 96; x++ {
+				img.Set(x, y, c)
+			}
+		}
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, n), buf.Bytes(), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -152,7 +178,9 @@ func TestHTML_InlineImagesOfflineInline(t *testing.T) {
 
 // TestPDF_InlineImagesEmbedded (Chromium real): el PDF lleva las tres
 // imágenes inline como imágenes de verdad. Antes no llevaba ninguna, solo
-// el ícono de imagen rota.
+// el ícono de imagen rota. Las tres son distintas: con tres iguales Chromium
+// guarda una sola, y la cuenta dependía de otras imágenes del PDF (las
+// sombras que el CSS dibujaba alrededor del índice y de la tabla).
 func TestPDF_InlineImagesEmbedded(t *testing.T) {
 	if testing.Short() {
 		t.Skip("needs Chromium")
@@ -161,7 +189,7 @@ func TestPDF_InlineImagesEmbedded(t *testing.T) {
 		t.Skip("this core does not resolve inline images yet")
 	}
 	dir := t.TempDir()
-	writePNGs(t, dir, "a.png", "b.png", "c.png")
+	writeDistinctPNGs(t, dir, "a.png", "b.png", "c.png")
 	doc := parseInline(t, inlineImageSource("es", "a.png", "b.png", "c.png"))
 	out := filepath.Join(t.TempDir(), "out.pdf")
 	logger := newTestLogger()
