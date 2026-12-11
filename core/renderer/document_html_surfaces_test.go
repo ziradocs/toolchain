@@ -241,6 +241,51 @@ func TestViewerDarkMode_SurfacePairsReadable(t *testing.T) {
 	}
 }
 
+// En el modo oscuro la cita no tiene fondo y su color es claro, pensado para
+// la página oscura. Un aviso conserva su fondo claro, así que una cita
+// dentro de un aviso quedaba clara sobre claro (1.68:1 sobre el fondo
+// literal del aviso info). Ahí la cita toma el texto y las tintas del aviso.
+func TestViewerDarkMode_QuoteInsideCalloutTakesCalloutText(t *testing.T) {
+	viewer := generateViewerStyles(DocumentHTMLOptions{InteractiveViewer: true})
+	start := strings.Index(viewer, viewerDarkCalloutQuoteSelector+" {")
+	if start < 0 {
+		t.Fatalf("el modo oscuro no tiene la regla %s", viewerDarkCalloutQuoteSelector)
+	}
+	rule := viewer[start : start+strings.Index(viewer[start:], "}")]
+	want := []string{"color: inherit;"}
+	for _, ink := range documentInks {
+		want = append(want, "--_doclang-ink-"+ink+": inherit;")
+	}
+	for _, d := range want {
+		if !strings.Contains(rule, d) {
+			t.Errorf("la regla %s no tiene %q", viewerDarkCalloutQuoteSelector, d)
+		}
+	}
+	if strings.Contains(rule, "background") {
+		t.Error("la cita dentro de un aviso no debe pintar fondo propio: taparía el del aviso")
+	}
+	// El caso que la regla corrige: el color de cita del modo oscuro sobre el
+	// fondo literal de cada aviso no se lee, y el texto literal del aviso sí.
+	quote := regexp.MustCompile(`--doclang-blockquote-color:\s*(#[0-9a-fA-F]{6});`).FindStringSubmatch(viewer)
+	if quote == nil {
+		t.Fatal("el modo oscuro no define --doclang-blockquote-color")
+	}
+	css := generateDocumentStyles(DocumentHTMLOptions{}, util.NewNoop())
+	for _, kind := range []string{"info", "warning", "danger", "success", "tip"} {
+		bg := regexp.MustCompile(`background: var\(--doclang-callout-` + kind + `-bg, (#[0-9a-fA-F]{6})\);`).FindStringSubmatch(css)
+		fg := regexp.MustCompile(`color: var\(--doclang-callout-` + kind + `-color, (#[0-9a-fA-F]{6})\);`).FindStringSubmatch(css)
+		if bg == nil || fg == nil {
+			t.Fatalf("no encontré el par literal del aviso %s", kind)
+		}
+		if r, ok := a11y.ContrastRatio(quote[1], bg[1]); !ok || r >= 4.5 {
+			t.Errorf("aviso %s: el color de cita del modo oscuro %s ya se lee sobre %s (%.2f); la regla sobra", kind, quote[1], bg[1], r)
+		}
+		if r, ok := a11y.ContrastRatio(fg[1], bg[1]); !ok || r < 4.5 {
+			t.Errorf("aviso %s: su texto %s sobre %s da %.2f, menos de 4.5", kind, fg[1], bg[1], r)
+		}
+	}
+}
+
 // Todas las reglas de vínculo del documento tienen especificidad (0,0,1) y la
 // de :active va después de todas: así un vínculo presionado vuelve a pintarse
 // con ActiveText, como lo hacía la hoja del navegador antes de que existieran

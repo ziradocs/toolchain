@@ -3815,7 +3815,8 @@ var viewerDarkTextContainers = []struct{ selector, inks string }{
 // claras, 5.19:1 o más sobre #2a2a2a). Una tinta de superficie que un tema
 // fija, o que doclang deriva, se midió contra el fondo claro de esa
 // superficie; sobre el fondo oscuro que le pone este modo dejaría de leerse.
-// Los avisos conservan las suyas.
+// Los avisos conservan las suyas, y una cita dentro de un aviso toma el
+// texto y las tintas del aviso: no tiene fondo propio en este modo.
 //
 // Las columnas de una cuadrícula y las preguntas y encuestas
 // (viewerDarkTextContainers) se repintan con reglas sobre el elemento y no
@@ -3851,8 +3852,22 @@ func viewerDarkSurfaceInksCSS() string {
 		}
 		b.WriteString("        }\n")
 	}
+	b.WriteString("\n        /* Cita dentro de un aviso. El aviso conserva su par (fondo claro\n")
+	b.WriteString("           y texto oscuro, o el que le dé el tema) y la cita no tiene\n")
+	b.WriteString("           fondo: con el color de cita de este modo quedaba clara sobre\n")
+	b.WriteString("           el fondo claro del aviso (1.68:1). Toma el texto y las tintas\n")
+	b.WriteString("           del aviso; sus vínculos ya usan los del aviso. */\n")
+	b.WriteString("        " + viewerDarkCalloutQuoteSelector + " {\n            color: inherit;\n")
+	for _, ink := range documentInks {
+		fmt.Fprintf(&b, "            --_doclang-ink-%s: inherit;\n", ink)
+	}
+	b.WriteString("        }\n")
 	return b.String()
 }
+
+// viewerDarkCalloutQuoteSelector es la cita dentro de un aviso en el modo
+// oscuro del viewer (ver viewerDarkSurfaceInksCSS).
+const viewerDarkCalloutQuoteSelector = `html[data-theme="dark"] .alert blockquote`
 
 // documentInks son las tintas de estado, en el orden de las reglas
 // .slidelang-text-<tinta>.
