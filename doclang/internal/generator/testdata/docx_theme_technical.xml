@@ -3,8 +3,7 @@
   <w:body>
     <w:p>
       <w:pPr>
-        <w:spacing w:before="240" w:after="120"></w:spacing>
-        <w:jc w:val="center"></w:jc>
+        <w:spacing w:after="60"></w:spacing>
       </w:pPr>
       <w:r>
         <w:rPr>
@@ -19,27 +18,13 @@
     <w:p>
       <w:pPr>
         <w:spacing w:after="100"></w:spacing>
-        <w:jc w:val="center"></w:jc>
       </w:pPr>
       <w:r>
         <w:rPr>
           <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
           <w:color w:val="4A4A4A"></w:color>
         </w:rPr>
-        <w:t>Por: Test Author</w:t>
-      </w:r>
-    </w:p>
-    <w:p>
-      <w:pPr>
-        <w:spacing w:after="100"></w:spacing>
-        <w:jc w:val="center"></w:jc>
-      </w:pPr>
-      <w:r>
-        <w:rPr>
-          <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
-          <w:color w:val="4A4A4A"></w:color>
-        </w:rPr>
-        <w:t>2025-01-01</w:t>
+        <w:t>Test Author · 2025-01-01</w:t>
       </w:r>
     </w:p>
     <w:p>
@@ -134,11 +119,16 @@
         <w:tc>
           <w:tcPr>
             <w:tcW w:type="dxa" w:w="3760"></w:tcW>
+            <w:tcBorders>
+              <w:bottom w:val="single" w:sz="12" w:color="333333"></w:bottom>
+            </w:tcBorders>
             <w:shd w:val="clear" w:fill="000000"></w:shd>
+            <w:vAlign w:val="bottom"></w:vAlign>
           </w:tcPr>
           <w:p>
             <w:pPr>
-              <w:spacing w:before="40" w:after="40"></w:spacing>
+              <w:spacing w:before="80" w:after="80"></w:spacing>
+              <w:ind w:left="60" w:right="60"></w:ind>
             </w:pPr>
             <w:r>
               <w:rPr>
@@ -153,11 +143,16 @@
         <w:tc>
           <w:tcPr>
             <w:tcW w:type="dxa" w:w="2256"></w:tcW>
+            <w:tcBorders>
+              <w:bottom w:val="single" w:sz="12" w:color="333333"></w:bottom>
+            </w:tcBorders>
             <w:shd w:val="clear" w:fill="000000"></w:shd>
+            <w:vAlign w:val="bottom"></w:vAlign>
           </w:tcPr>
           <w:p>
             <w:pPr>
-              <w:spacing w:before="40" w:after="40"></w:spacing>
+              <w:spacing w:before="80" w:after="80"></w:spacing>
+              <w:ind w:left="60" w:right="60"></w:ind>
               <w:jc w:val="center"></w:jc>
             </w:pPr>
             <w:r>
@@ -173,11 +168,16 @@
         <w:tc>
           <w:tcPr>
             <w:tcW w:type="dxa" w:w="3010"></w:tcW>
+            <w:tcBorders>
+              <w:bottom w:val="single" w:sz="12" w:color="333333"></w:bottom>
+            </w:tcBorders>
             <w:shd w:val="clear" w:fill="000000"></w:shd>
+            <w:vAlign w:val="bottom"></w:vAlign>
           </w:tcPr>
           <w:p>
             <w:pPr>
-              <w:spacing w:before="40" w:after="40"></w:spacing>
+              <w:spacing w:before="80" w:after="80"></w:spacing>
+              <w:ind w:left="60" w:right="60"></w:ind>
               <w:jc w:val="right"></w:jc>
             </w:pPr>
             <w:r>
@@ -201,7 +201,8 @@
           </w:tcPr>
           <w:p>
             <w:pPr>
-              <w:spacing w:before="40" w:after="40"></w:spacing>
+              <w:spacing w:before="80" w:after="80"></w:spacing>
+              <w:ind w:left="60" w:right="60"></w:ind>
             </w:pPr>
             <w:r>
               <w:rPr>
@@ -218,7 +219,8 @@
           </w:tcPr>
           <w:p>
             <w:pPr>
-              <w:spacing w:before="40" w:after="40"></w:spacing>
+              <w:spacing w:before="80" w:after="80"></w:spacing>
+              <w:ind w:left="60" w:right="60"></w:ind>
               <w:jc w:val="center"></w:jc>
             </w:pPr>
             <w:r>
@@ -236,7 +238,8 @@
           </w:tcPr>
           <w:p>
             <w:pPr>
-              <w:spacing w:before="40" w:after="40"></w:spacing>
+              <w:spacing w:before="80" w:after="80"></w:spacing>
+              <w:ind w:left="60" w:right="60"></w:ind>
               <w:jc w:val="right"></w:jc>
             </w:pPr>
             <w:r>
@@ -260,7 +263,8 @@
           </w:tcPr>
           <w:p>
             <w:pPr>
-              <w:spacing w:before="40" w:after="40"></w:spacing>
+              <w:spacing w:before="80" w:after="80"></w:spacing>
+              <w:ind w:left="60" w:right="60"></w:ind>
             </w:pPr>
             <w:r>
               <w:rPr>
@@ -278,7 +282,8 @@
           </w:tcPr>
           <w:p>
             <w:pPr>
-              <w:spacing w:before="40" w:after="40"></w:spacing>
+              <w:spacing w:before="80" w:after="80"></w:spacing>
+              <w:ind w:left="60" w:right="60"></w:ind>
               <w:jc w:val="center"></w:jc>
             </w:pPr>
             <w:r>
@@ -297,7 +302,8 @@
           </w:tcPr>
           <w:p>
             <w:pPr>
-              <w:spacing w:before="40" w:after="40"></w:spacing>
+              <w:spacing w:before="80" w:after="80"></w:spacing>
+              <w:ind w:left="60" w:right="60"></w:ind>
               <w:jc w:val="right"></w:jc>
             </w:pPr>
             <w:r>
@@ -320,7 +326,8 @@
           </w:tcPr>
           <w:p>
             <w:pPr>
-              <w:spacing w:before="40" w:after="40"></w:spacing>
+              <w:spacing w:before="80" w:after="80"></w:spacing>
+              <w:ind w:left="60" w:right="60"></w:ind>
             </w:pPr>
             <w:r>
               <w:rPr>
@@ -337,7 +344,8 @@
           </w:tcPr>
           <w:p>
             <w:pPr>
-              <w:spacing w:before="40" w:after="40"></w:spacing>
+              <w:spacing w:before="80" w:after="80"></w:spacing>
+              <w:ind w:left="60" w:right="60"></w:ind>
               <w:jc w:val="center"></w:jc>
             </w:pPr>
             <w:r>
@@ -355,7 +363,8 @@
           </w:tcPr>
           <w:p>
             <w:pPr>
-              <w:spacing w:before="40" w:after="40"></w:spacing>
+              <w:spacing w:before="80" w:after="80"></w:spacing>
+              <w:ind w:left="60" w:right="60"></w:ind>
               <w:jc w:val="right"></w:jc>
             </w:pPr>
             <w:r>
@@ -419,9 +428,13 @@
     </w:p>
     <w:p>
       <w:pPr>
+        <w:pBdr>
+          <w:left w:val="single" w:sz="64" w:color="F0F0F0"></w:left>
+          <w:right w:val="single" w:sz="64" w:color="F0F0F0"></w:right>
+        </w:pBdr>
         <w:shd w:val="clear" w:color="auto" w:fill="F0F0F0"></w:shd>
         <w:spacing w:before="80" w:after="80"></w:spacing>
-        <w:ind w:left="360"></w:ind>
+        <w:ind w:left="160" w:right="160"></w:ind>
       </w:pPr>
       <w:r>
         <w:rPr>
@@ -533,172 +546,272 @@
     </w:p>
     <w:p>
       <w:pPr>
-        <w:spacing w:before="240" w:after="60"></w:spacing>
-        <w:ind w:left="360"></w:ind>
-      </w:pPr>
-      <w:r>
-        <w:rPr>
-          <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
-          <w:b w:val="true"></w:b>
-          <w:color w:val="1F77B4"></w:color>
-          <w:sz w:val="24"></w:sz>
-          <w:szCs w:val="24"></w:szCs>
-        </w:rPr>
-        <w:t>ℹ️ Información</w:t>
-      </w:r>
-    </w:p>
-    <w:p>
-      <w:pPr>
-        <w:spacing w:after="50"></w:spacing>
-        <w:ind w:left="720"></w:ind>
-      </w:pPr>
-      <w:r>
-        <w:rPr>
-          <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
-          <w:color w:val="1A1A1A"></w:color>
-        </w:rPr>
-        <w:t>Contenido del bloque info</w:t>
-      </w:r>
-    </w:p>
-    <w:p>
-      <w:pPr>
-        <w:spacing w:after="120"></w:spacing>
+        <w:spacing w:after="0" w:line="100" w:lineRule="exact"></w:spacing>
       </w:pPr>
     </w:p>
+    <w:tbl>
+      <w:tblPr>
+        <w:tblW w:type="dxa" w:w="9026"></w:tblW>
+        <w:tblBorders>
+          <w:left w:val="single" w:sz="18" w:color="1F77B4"></w:left>
+        </w:tblBorders>
+        <w:tblLook w:val="04A0"></w:tblLook>
+      </w:tblPr>
+      <w:tblGrid>
+        <w:gridCol w:w="9026"></w:gridCol>
+      </w:tblGrid>
+      <w:tr>
+        <w:trPr>
+          <w:cantSplit></w:cantSplit>
+        </w:trPr>
+        <w:tc>
+          <w:tcPr>
+            <w:tcW w:type="dxa" w:w="9026"></w:tcW>
+            <w:shd w:val="clear" w:fill="E6F4FF"></w:shd>
+          </w:tcPr>
+          <w:p>
+            <w:pPr>
+              <w:spacing w:before="100" w:after="100"></w:spacing>
+              <w:ind w:left="100" w:right="100"></w:ind>
+            </w:pPr>
+            <w:r>
+              <w:rPr>
+                <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
+                <w:b w:val="true"></w:b>
+                <w:color w:val="1E73AF"></w:color>
+              </w:rPr>
+              <w:t xml:space="preserve">Información: </w:t>
+            </w:r>
+            <w:r>
+              <w:rPr>
+                <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
+                <w:color w:val="1A1A1A"></w:color>
+              </w:rPr>
+              <w:t>Contenido del bloque info</w:t>
+            </w:r>
+          </w:p>
+        </w:tc>
+      </w:tr>
+    </w:tbl>
     <w:p>
       <w:pPr>
-        <w:spacing w:before="240" w:after="60"></w:spacing>
-        <w:ind w:left="360"></w:ind>
-      </w:pPr>
-      <w:r>
-        <w:rPr>
-          <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
-          <w:b w:val="true"></w:b>
-          <w:color w:val="FF9800"></w:color>
-          <w:sz w:val="24"></w:sz>
-          <w:szCs w:val="24"></w:szCs>
-        </w:rPr>
-        <w:t>⚠️ Advertencia</w:t>
-      </w:r>
-    </w:p>
-    <w:p>
-      <w:pPr>
-        <w:spacing w:after="50"></w:spacing>
-        <w:ind w:left="720"></w:ind>
-      </w:pPr>
-      <w:r>
-        <w:rPr>
-          <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
-          <w:color w:val="1A1A1A"></w:color>
-        </w:rPr>
-        <w:t>Contenido del bloque warning</w:t>
-      </w:r>
-    </w:p>
-    <w:p>
-      <w:pPr>
-        <w:spacing w:after="120"></w:spacing>
+        <w:spacing w:after="0" w:line="160" w:lineRule="exact"></w:spacing>
       </w:pPr>
     </w:p>
     <w:p>
       <w:pPr>
-        <w:spacing w:before="240" w:after="60"></w:spacing>
-        <w:ind w:left="360"></w:ind>
-      </w:pPr>
-      <w:r>
-        <w:rPr>
-          <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
-          <w:b w:val="true"></w:b>
-          <w:color w:val="F44336"></w:color>
-          <w:sz w:val="24"></w:sz>
-          <w:szCs w:val="24"></w:szCs>
-        </w:rPr>
-        <w:t>🚨 Peligro</w:t>
-      </w:r>
-    </w:p>
-    <w:p>
-      <w:pPr>
-        <w:spacing w:after="50"></w:spacing>
-        <w:ind w:left="720"></w:ind>
-      </w:pPr>
-      <w:r>
-        <w:rPr>
-          <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
-          <w:color w:val="1A1A1A"></w:color>
-        </w:rPr>
-        <w:t>Contenido del bloque danger</w:t>
-      </w:r>
-    </w:p>
-    <w:p>
-      <w:pPr>
-        <w:spacing w:after="120"></w:spacing>
+        <w:spacing w:after="0" w:line="100" w:lineRule="exact"></w:spacing>
       </w:pPr>
     </w:p>
+    <w:tbl>
+      <w:tblPr>
+        <w:tblW w:type="dxa" w:w="9026"></w:tblW>
+        <w:tblBorders>
+          <w:left w:val="single" w:sz="18" w:color="FF9800"></w:left>
+        </w:tblBorders>
+        <w:tblLook w:val="04A0"></w:tblLook>
+      </w:tblPr>
+      <w:tblGrid>
+        <w:gridCol w:w="9026"></w:gridCol>
+      </w:tblGrid>
+      <w:tr>
+        <w:trPr>
+          <w:cantSplit></w:cantSplit>
+        </w:trPr>
+        <w:tc>
+          <w:tcPr>
+            <w:tcW w:type="dxa" w:w="9026"></w:tcW>
+            <w:shd w:val="clear" w:fill="FFF3E0"></w:shd>
+          </w:tcPr>
+          <w:p>
+            <w:pPr>
+              <w:spacing w:before="100" w:after="100"></w:spacing>
+              <w:ind w:left="100" w:right="100"></w:ind>
+            </w:pPr>
+            <w:r>
+              <w:rPr>
+                <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
+                <w:b w:val="true"></w:b>
+                <w:color w:val="A16000"></w:color>
+              </w:rPr>
+              <w:t xml:space="preserve">Advertencia: </w:t>
+            </w:r>
+            <w:r>
+              <w:rPr>
+                <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
+                <w:color w:val="1A1A1A"></w:color>
+              </w:rPr>
+              <w:t>Contenido del bloque warning</w:t>
+            </w:r>
+          </w:p>
+        </w:tc>
+      </w:tr>
+    </w:tbl>
     <w:p>
       <w:pPr>
-        <w:spacing w:before="240" w:after="60"></w:spacing>
-        <w:ind w:left="360"></w:ind>
-      </w:pPr>
-      <w:r>
-        <w:rPr>
-          <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
-          <w:b w:val="true"></w:b>
-          <w:color w:val="4CAF50"></w:color>
-          <w:sz w:val="24"></w:sz>
-          <w:szCs w:val="24"></w:szCs>
-        </w:rPr>
-        <w:t>✅ Éxito</w:t>
-      </w:r>
-    </w:p>
-    <w:p>
-      <w:pPr>
-        <w:spacing w:after="50"></w:spacing>
-        <w:ind w:left="720"></w:ind>
-      </w:pPr>
-      <w:r>
-        <w:rPr>
-          <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
-          <w:color w:val="1A1A1A"></w:color>
-        </w:rPr>
-        <w:t>Contenido del bloque success</w:t>
-      </w:r>
-    </w:p>
-    <w:p>
-      <w:pPr>
-        <w:spacing w:after="120"></w:spacing>
+        <w:spacing w:after="0" w:line="160" w:lineRule="exact"></w:spacing>
       </w:pPr>
     </w:p>
     <w:p>
       <w:pPr>
-        <w:spacing w:before="240" w:after="60"></w:spacing>
-        <w:ind w:left="360"></w:ind>
+        <w:spacing w:after="0" w:line="100" w:lineRule="exact"></w:spacing>
       </w:pPr>
-      <w:r>
-        <w:rPr>
-          <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
-          <w:b w:val="true"></w:b>
-          <w:color w:val="9C27B0"></w:color>
-          <w:sz w:val="24"></w:sz>
-          <w:szCs w:val="24"></w:szCs>
-        </w:rPr>
-        <w:t>💡 Consejo</w:t>
-      </w:r>
+    </w:p>
+    <w:tbl>
+      <w:tblPr>
+        <w:tblW w:type="dxa" w:w="9026"></w:tblW>
+        <w:tblBorders>
+          <w:left w:val="single" w:sz="18" w:color="F44336"></w:left>
+        </w:tblBorders>
+        <w:tblLook w:val="04A0"></w:tblLook>
+      </w:tblPr>
+      <w:tblGrid>
+        <w:gridCol w:w="9026"></w:gridCol>
+      </w:tblGrid>
+      <w:tr>
+        <w:trPr>
+          <w:cantSplit></w:cantSplit>
+        </w:trPr>
+        <w:tc>
+          <w:tcPr>
+            <w:tcW w:type="dxa" w:w="9026"></w:tcW>
+            <w:shd w:val="clear" w:fill="FFEBEE"></w:shd>
+          </w:tcPr>
+          <w:p>
+            <w:pPr>
+              <w:spacing w:before="100" w:after="100"></w:spacing>
+              <w:ind w:left="100" w:right="100"></w:ind>
+            </w:pPr>
+            <w:r>
+              <w:rPr>
+                <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
+                <w:b w:val="true"></w:b>
+                <w:color w:val="C8372C"></w:color>
+              </w:rPr>
+              <w:t xml:space="preserve">Peligro: </w:t>
+            </w:r>
+            <w:r>
+              <w:rPr>
+                <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
+                <w:color w:val="1A1A1A"></w:color>
+              </w:rPr>
+              <w:t>Contenido del bloque danger</w:t>
+            </w:r>
+          </w:p>
+        </w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:p>
+      <w:pPr>
+        <w:spacing w:after="0" w:line="160" w:lineRule="exact"></w:spacing>
+      </w:pPr>
     </w:p>
     <w:p>
       <w:pPr>
-        <w:spacing w:after="50"></w:spacing>
-        <w:ind w:left="720"></w:ind>
+        <w:spacing w:after="0" w:line="100" w:lineRule="exact"></w:spacing>
       </w:pPr>
-      <w:r>
-        <w:rPr>
-          <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
-          <w:color w:val="1A1A1A"></w:color>
-        </w:rPr>
-        <w:t>Contenido del bloque tip</w:t>
-      </w:r>
+    </w:p>
+    <w:tbl>
+      <w:tblPr>
+        <w:tblW w:type="dxa" w:w="9026"></w:tblW>
+        <w:tblBorders>
+          <w:left w:val="single" w:sz="18" w:color="4CAF50"></w:left>
+        </w:tblBorders>
+        <w:tblLook w:val="04A0"></w:tblLook>
+      </w:tblPr>
+      <w:tblGrid>
+        <w:gridCol w:w="9026"></w:gridCol>
+      </w:tblGrid>
+      <w:tr>
+        <w:trPr>
+          <w:cantSplit></w:cantSplit>
+        </w:trPr>
+        <w:tc>
+          <w:tcPr>
+            <w:tcW w:type="dxa" w:w="9026"></w:tcW>
+            <w:shd w:val="clear" w:fill="E8F5E9"></w:shd>
+          </w:tcPr>
+          <w:p>
+            <w:pPr>
+              <w:spacing w:before="100" w:after="100"></w:spacing>
+              <w:ind w:left="100" w:right="100"></w:ind>
+            </w:pPr>
+            <w:r>
+              <w:rPr>
+                <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
+                <w:b w:val="true"></w:b>
+                <w:color w:val="367C39"></w:color>
+              </w:rPr>
+              <w:t xml:space="preserve">Éxito: </w:t>
+            </w:r>
+            <w:r>
+              <w:rPr>
+                <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
+                <w:color w:val="1A1A1A"></w:color>
+              </w:rPr>
+              <w:t>Contenido del bloque success</w:t>
+            </w:r>
+          </w:p>
+        </w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:p>
+      <w:pPr>
+        <w:spacing w:after="0" w:line="160" w:lineRule="exact"></w:spacing>
+      </w:pPr>
     </w:p>
     <w:p>
       <w:pPr>
-        <w:spacing w:after="120"></w:spacing>
+        <w:spacing w:after="0" w:line="100" w:lineRule="exact"></w:spacing>
+      </w:pPr>
+    </w:p>
+    <w:tbl>
+      <w:tblPr>
+        <w:tblW w:type="dxa" w:w="9026"></w:tblW>
+        <w:tblBorders>
+          <w:left w:val="single" w:sz="18" w:color="9C27B0"></w:left>
+        </w:tblBorders>
+        <w:tblLook w:val="04A0"></w:tblLook>
+      </w:tblPr>
+      <w:tblGrid>
+        <w:gridCol w:w="9026"></w:gridCol>
+      </w:tblGrid>
+      <w:tr>
+        <w:trPr>
+          <w:cantSplit></w:cantSplit>
+        </w:trPr>
+        <w:tc>
+          <w:tcPr>
+            <w:tcW w:type="dxa" w:w="9026"></w:tcW>
+            <w:shd w:val="clear" w:fill="F3E5F5"></w:shd>
+          </w:tcPr>
+          <w:p>
+            <w:pPr>
+              <w:spacing w:before="100" w:after="100"></w:spacing>
+              <w:ind w:left="100" w:right="100"></w:ind>
+            </w:pPr>
+            <w:r>
+              <w:rPr>
+                <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
+                <w:b w:val="true"></w:b>
+                <w:color w:val="9C27B0"></w:color>
+              </w:rPr>
+              <w:t xml:space="preserve">Consejo: </w:t>
+            </w:r>
+            <w:r>
+              <w:rPr>
+                <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
+                <w:color w:val="1A1A1A"></w:color>
+              </w:rPr>
+              <w:t>Contenido del bloque tip</w:t>
+            </w:r>
+          </w:p>
+        </w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:p>
+      <w:pPr>
+        <w:spacing w:after="0" w:line="160" w:lineRule="exact"></w:spacing>
       </w:pPr>
     </w:p>
     <w:sectPr>

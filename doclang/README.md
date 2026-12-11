@@ -263,8 +263,9 @@ neither and no title to show gives no block. A source without frontmatter has no
 `--title` (which changes only the `<title>` there, as above). The interactive viewer, which
 `doclang build` uses for HTML when the table of contents is on, does not change: its sidebar is
 the table of contents and its body starts at the first section. The MCP `preview` tool does not
-draw the block either. DOCX keeps its own title paragraph (`Por:` author, then the date), which
-shows `title:` as written.
+draw the block either. DOCX draws the same block with the same rule: the title (inline Markdown and
+`{{variables}}`, left-aligned), then one `Author · Date` line in the light text color (the body
+text color when the light one does not reach 4.5:1 on white).
 
 ### Themes
 
@@ -533,8 +534,9 @@ DOCX reads these:
 | Text, light text, links | `--doclang-text-color`, `--doclang-text-light`, `--doclang-link-color` |
 | Code block | `--doclang-code-bg`, `--doclang-code-color` |
 | Inline code | `--doclang-code-inline-color` |
-| Table | `--doclang-table-header-bg`, `--doclang-table-header-color`, `--doclang-table-border`, `--doclang-table-stripe-bg` |
-| Special blocks | `--doclang-alert-info-color`, `--doclang-alert-warning-border`, `--doclang-alert-danger-border`, `--doclang-alert-success-border`, `--doclang-alert-tip-border` (optional) |
+| Table | `--doclang-table-header-bg`, `--doclang-table-header-color`, `--doclang-table-border`, `--doclang-table-stripe-bg`, `--doclang-table-header-rule` (else the border) |
+| Blockquote | `--doclang-blockquote-bg`, `-color`, `-border`, else `--doclang-quote-bg`, `-color`, `-border` |
+| Special blocks | `--doclang-callout-<kind>-bg`, `-color`, `-border`, else `--doclang-alert-<kind>-bg`, `-color`, `-border` (`info`, `warning`, `danger`, `success`, `tip`) |
 
 Rules, because these values end up in Word's XML:
 
@@ -553,14 +555,25 @@ Rules, because these values end up in Word's XML:
 - **Pairs** resolve together: code block background and text, and table header background and text,
   must both be valid, defined and at least 4.5:1 against each other; otherwise both come from
   `professional`. A table stripe that leaves the body text under 4.5:1 is ignored too, and so is one that leaves the links under 4.5:1 when the theme defines an accepted `--doclang-link-color` (the fallback link color is not checked).
-- Special blocks (`:::info`, `warning`, `danger`, `success`, `tip`) take the title color from the
-  variables above in external themes (embedded themes keep their own colors). The title is drawn on
-  white, so an alert color under 3:1 is ignored; a dark theme's pastel alert colors come out with
-  the `professional` ones.
+- Special blocks (`:::info`, `warning`, `danger`, `success`, `tip`) and blockquotes are a block
+  with a bar on the left, the background and the text color of their kind: a one-column table,
+  because Word draws a paragraph border without inner spacing. Lists, code and tables inside stay
+  in the same block. A special block names its kind, since color alone does not: its title in bold
+  on the first line or, without a title, the kind's label (`Advertencia`) in bold at the start of
+  its first paragraph. Background and text resolve as a pair (4.5:1 between them, a missing
+  background is white paper and `transparent` is no background), and a new background must also
+  keep the document's links and inline code at 4.5:1; the bar needs 3:1 on white. A dark theme's
+  dark blocks therefore come out with the `professional` ones. Inside a block, a heading, link or
+  inline code color under 4.5:1 on its background takes the block's text color. `academic`,
+  `technical` and `page-view` keep their bar colors; their label takes the same hue, darkened until
+  it reads at 4.5:1 on the block. A short block (up to 6 paragraphs and 500 characters, with no
+  table, code or image) does not split across pages; a longer one does. An empty blockquote draws
+  nothing.
 
 Anything the theme does not define or that is ignored comes from `professional`, as do sizes,
 spacing and bold (the theme does not control those in DOCX). Page background, gradients, heading
-borders and the heading font are not applied in DOCX. Embedded themes are unchanged.
+borders and the heading font are not applied in DOCX. Embedded themes keep their colors (except
+`professional`, which has the approved palette) and take the same block structure.
 
 ### Parsing and linting
 

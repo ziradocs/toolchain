@@ -181,23 +181,127 @@ func styleFromThemeVariables(vars map[string]string, logger util.Logger) DOCXSty
 	// texto del cuerpo y, si el tema definió un enlace que se aceptó, los
 	// enlaces. Con el azul de respaldo de professional no se mide: ninguna
 	// franja pasaría nunca.
+	//
+	// professional ya no alterna filas: la fila alterna sale solo si el tema
+	// la define y pasa el filtro.
+	proBorder := style.TableBorderColor
 	color(&style.TableBorderColor, "--doclang-table-border")
 	if stripe, ok := sanitizeThemeColor(vars["--doclang-table-stripe-bg"]); ok &&
 		contrastAtLeast(style.TextColor, "#"+stripe, docxMinBodyRatio) &&
 		(!linkFromTheme || contrastAtLeast(style.LinkColor, "#"+stripe, docxMinBodyRatio)) {
 		style.TableStripeBg = stripe
+		style.TableStripeEnabled = true
+	}
+	// La regla bajo el encabezado: la del tema o, si no la define, su borde
+	// (como el CSS); sin ninguno de los dos, la de professional.
+	if style.TableBorderColor != proBorder {
+		style.TableHeaderRule = style.TableBorderColor
+	}
+	color(&style.TableHeaderRule, "--doclang-table-header-rule")
+
+	// Cita: barra y texto, con o sin fondo. --doclang-blockquote-* es lo que
+	// lee el CSS del documento; --doclang-quote-* lo que definen los temas
+	// de antes (el HTML deriva uno del otro, ver html_theme_bindings.go).
+	keep := []string{style.LinkColor, style.CodeInlineColor}
+	themeSurface(vars, &style.QuoteBg, &style.QuoteColor, &style.QuoteBorderColor, keep,
+		[]string{"--doclang-blockquote-bg", "--doclang-quote-bg"},
+		[]string{"--doclang-blockquote-color", "--doclang-quote-color"},
+		[]string{"--doclang-blockquote-border", "--doclang-quote-border"})
+
+	// Avisos: --doclang-callout-<tipo>-* y, si no, --doclang-alert-<tipo>-*.
+	for _, kind := range []struct {
+		name string
+		dst  *DOCXCallout
+	}{
+		{"info", &style.CalloutInfo},
+		{"warning", &style.CalloutWarning},
+		{"danger", &style.CalloutDanger},
+		{"success", &style.CalloutSuccess},
+		{"tip", &style.CalloutTip},
+	} {
+		c := kind.dst
+		themeSurface(vars, &c.Bg, &c.Ink, &c.Bar, keep,
+			[]string{"--doclang-callout-" + kind.name + "-bg", "--doclang-alert-" + kind.name + "-bg"},
+			[]string{"--doclang-callout-" + kind.name + "-color", "--doclang-alert-" + kind.name + "-color"},
+			[]string{"--doclang-callout-" + kind.name + "-border", "--doclang-alert-" + kind.name + "-border"})
+		c.Label = c.Ink
 	}
 
-	// Bloques especiales: info usa el color de texto del bloque, el resto el
-	// color del borde, igual que el DOCX de los temas embebidos. Se pintan
-	// como título sobre papel blanco, así que pasan el mismo filtro de contraste.
-	withContrast(&style.InfoColor, docxMinLargeRatio, "--doclang-alert-info-color")
-	withContrast(&style.WarningColor, docxMinLargeRatio, "--doclang-alert-warning-border")
-	withContrast(&style.DangerColor, docxMinLargeRatio, "--doclang-alert-danger-border")
-	withContrast(&style.SuccessColor, docxMinLargeRatio, "--doclang-alert-success-border")
-	withContrast(&style.TipColor, docxMinLargeRatio, "--doclang-alert-tip-border")
-
 	return style
+}
+
+// themeSurface resuelve una superficie con barra (cita o aviso) de un tema
+// externo sobre los valores de professional que ya traen bg, fg y bar. Cada
+// variable se busca en el orden de su lista y cuenta la primera que trae un
+// color válido; "transparent" o cualquier otra cosa no es un color y deja la
+// siguiente.
+//
+//   - Fondo y texto van juntos: el texto se mide contra el fondo que queda,
+//     con el mínimo del cuerpo (4.5:1). Si el tema define los dos y se leen,
+//     se toman los dos; si define solo uno, se toma si se lee con la otra
+//     mitad de professional. Un fondo "" (sin fondo) es el papel blanco.
+//   - Dentro del bloque, los vínculos y el código en línea conservan su
+//     color (keep): un fondo nuevo se toma solo si también ellos se leen
+//     sobre él (4.5:1).
+//   - La barra separa la superficie del papel: se toma si llega a 3:1 sobre
+//     el blanco, el mínimo de un objeto gráfico.
+//
+// Así un tema oscuro, cuyo texto claro no se lee en el papel, conserva los
+// de professional, y también su fondo oscuro de aviso o de cita, donde los
+// vínculos y el código en línea del documento (los de professional, porque
+// los suyos no se leen en el papel) no se leerían.
+func themeSurface(vars map[string]string, bg, fg, bar *string, keep []string, bgNames, fgNames, barNames []string) {
+	first := func(names []string) (string, bool) {
+		for _, name := range names {
+			if c, ok := sanitizeThemeColor(vars[name]); ok {
+				return c, true
+			}
+		}
+		return "", false
+	}
+	paper := func(b string) string {
+		if b == "" {
+			return docxPaperColor
+		}
+		return "#" + b
+	}
+	// Un fondo "transparent" es sin fondo, y manda sobre los nombres que
+	// siguen, como en el CSS.
+	newBg, okBg := first(bgNames)
+	for _, name := range bgNames {
+		if v, ok := vars[name]; ok {
+			if strings.EqualFold(strings.TrimSpace(v), "transparent") {
+				newBg, okBg = "", true
+			}
+			break
+		}
+	}
+	newFg, okFg := first(fgNames)
+	keepReadable := func(b string) bool {
+		for _, k := range keep {
+			if !contrastAtLeast(k, paper(b), docxMinBodyRatio) {
+				return false
+			}
+		}
+		return true
+	}
+	switch {
+	case okBg && okFg:
+		if contrastAtLeast(newFg, paper(newBg), docxMinBodyRatio) && keepReadable(newBg) {
+			*bg, *fg = newBg, newFg
+		}
+	case okBg:
+		if contrastAtLeast(*fg, paper(newBg), docxMinBodyRatio) && keepReadable(newBg) {
+			*bg = newBg
+		}
+	case okFg:
+		if contrastAtLeast(newFg, paper(*bg), docxMinBodyRatio) {
+			*fg = newFg
+		}
+	}
+	if b, ok := first(barNames); ok && contrastAtLeast(b, docxPaperColor, docxMinLargeRatio) {
+		*bar = b
+	}
 }
 
 // resolveDOCXStyle elige el estilo: variables del tema para un tema externo,
@@ -212,21 +316,4 @@ func resolveDOCXStyle(themeName string, opts GeneratorOptions, logger util.Logge
 // usesThemeVariables dice si el DOCX se estiliza desde las variables del tema.
 func usesThemeVariables(opts GeneratorOptions) bool {
 	return opts.ThemeExternal && len(opts.ThemeVariables) > 0
-}
-
-// themeBlockColor es el color del título de un bloque especial: el del estilo
-// para ese tipo (un tipo desconocido se trata como info).
-func (g *DOCXGenerator) themeBlockColor(blockType string) string {
-	switch blockType {
-	case "warning":
-		return g.style.WarningColor
-	case "danger":
-		return g.style.DangerColor
-	case "success":
-		return g.style.SuccessColor
-	case "tip":
-		return g.style.TipColor
-	default:
-		return g.style.InfoColor
-	}
 }
