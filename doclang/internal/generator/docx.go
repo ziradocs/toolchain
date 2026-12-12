@@ -4029,7 +4029,7 @@ func (g *DOCXGenerator) renderQuote(doc domain.Document, elem *ast.QuoteElement)
 	if g.quoteIsEmpty(elem) {
 		return nil
 	}
-	if err := docxSpacer(doc, docxBoxSpaceBefore); err != nil {
+	if err := docxSpacer(doc, docxBoxSpaceBefore, true); err != nil {
 		return err
 	}
 	restore := g.boxInks(g.style.QuoteBg, g.style.QuoteColor)
@@ -4048,7 +4048,7 @@ func (g *DOCXGenerator) renderQuote(doc domain.Document, elem *ast.QuoteElement)
 	if err != nil {
 		return err
 	}
-	return docxSpacer(doc, docxBoxSpaceAfter)
+	return docxSpacer(doc, docxBoxSpaceAfter, false)
 }
 
 // quoteIsEmpty dice si una cita no tiene texto, autor ni fuente.
@@ -4347,7 +4347,7 @@ func (g *DOCXGenerator) renderSpecialBlock(doc domain.Document, elem *ast.Specia
 		ownLine = !g.specialBlockStartsWithProse(elem)
 	}
 
-	if err := docxSpacer(doc, docxBoxSpaceBefore); err != nil {
+	if err := docxSpacer(doc, docxBoxSpaceBefore, true); err != nil {
 		return err
 	}
 	prevLabel := g.pendingLabel
@@ -4370,7 +4370,7 @@ func (g *DOCXGenerator) renderSpecialBlock(doc domain.Document, elem *ast.Specia
 	if err != nil {
 		return err
 	}
-	return docxSpacer(doc, docxBoxSpaceAfter)
+	return docxSpacer(doc, docxBoxSpaceAfter, false)
 }
 
 // renderSpecialBlockBody escribe el contenido de un bloque especial. Con
@@ -4460,10 +4460,19 @@ const (
 
 // docxSpacer es un párrafo vacío de twips de alto, para separar un bloque
 // de lo que lo rodea (una tabla no tiene espacio antes ni después).
-func docxSpacer(doc domain.Document, twips int) error {
+//
+// El de antes del bloque va pegado a él (keepNext): sin eso corta el amarre
+// de un encabezado con el bloque que le sigue, y el encabezado se queda solo
+// al final de la hoja cuando el bloque ya no cabe.
+func docxSpacer(doc domain.Document, twips int, keepNext bool) error {
 	p, err := doc.AddParagraph()
 	if err != nil {
 		return err
+	}
+	if keepNext {
+		if err := p.SetKeepNext(true); err != nil {
+			return fmt.Errorf("invalid keepNext: %w", err)
+		}
 	}
 	if err := p.SetSpacingAfter(0); err != nil {
 		return fmt.Errorf("invalid spacing after: %w", err)
@@ -4475,8 +4484,15 @@ func docxSpacer(doc domain.Document, twips int) error {
 }
 
 // renderCalloutTitle escribe el título de un aviso (o su etiqueta, si el
-// aviso no abre con prosa) en negritas como primer renglón, pegado a lo que
-// sigue.
+// aviso no abre con prosa) en negritas como primer renglón.
+//
+// No lleva keepNext. Es el primer párrafo de la celda del bloque, y ahí
+// Word y LibreOffice no lo leen como "este párrafo va con el siguiente" sino
+// como "esta fila va con lo que sigue": un aviso que no cabía con lo que
+// sigue en lo que restaba de la hoja se iba entero a la siguiente, y uno de
+// varias hojas dejaba media hoja vacía después de su encabezado. En un aviso
+// corto la fila no se parte (cantSplit), así que el título no se separa de
+// su texto.
 func (g *DOCXGenerator) renderCalloutTitle(doc domain.Document, label docxCalloutLabel) error {
 	p, err := doc.AddParagraph()
 	if err != nil {
@@ -4484,9 +4500,6 @@ func (g *DOCXGenerator) renderCalloutTitle(doc domain.Document, label docxCallou
 	}
 	if err := p.SetSpacingAfter(40); err != nil {
 		return fmt.Errorf("invalid spacing after: %w", err)
-	}
-	if err := p.SetKeepNext(true); err != nil {
-		return fmt.Errorf("invalid keepNext: %w", err)
 	}
 	return g.addLabelRun(p, label.text, label.color)
 }

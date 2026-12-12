@@ -110,9 +110,8 @@ func TestDOCXCallouts_BoxPerType(t *testing.T) {
 	}
 }
 
-// Con título, el título va en negritas en su propio renglón, pegado a lo que
-// sigue. Sin título y sin prosa al principio (una lista), la etiqueta va en
-// su propio renglón.
+// Con título, el título va en negritas en su propio renglón. Sin título y
+// sin prosa al principio (una lista), la etiqueta va en su propio renglón.
 func TestDOCXCallouts_TitleOnItsOwnLine(t *testing.T) {
 	src := "# Avisos\n\n::: warning Cuidado con las fechas\nTexto.\n:::\n\n::: tip\n- uno\n- dos\n:::\n"
 	doc, _ := generateDocxFromSource(t, src, GeneratorOptions{Theme: "professional"})
@@ -125,8 +124,54 @@ func TestDOCXCallouts_TitleOnItsOwnLine(t *testing.T) {
 			t.Errorf("box %d: paragraphs %q, want %q", i, got, want)
 		}
 		first := docxParagraphPattern.FindString(boxes[i].xml)
-		if !strings.Contains(first, "<w:keepNext") || !strings.Contains(first, `<w:b w:val="true">`) {
-			t.Errorf("box %d: the title line is not bold and kept with the next: %s", i, first)
+		if !strings.Contains(first, `<w:b w:val="true">`) {
+			t.Errorf("box %d: the title line is not bold: %s", i, first)
+		}
+	}
+}
+
+// Un encabezado no se queda solo antes de un aviso o una cita: el separador
+// de antes del bloque va pegado a él (keepNext) y el de después no. Y el
+// primer párrafo de la celda (el título o la etiqueta del aviso) no lleva
+// keepNext: ahí Word y LibreOffice lo leen como "la fila va con lo que
+// sigue" y mandan el bloque a la hoja siguiente, con el hueco detrás del
+// encabezado.
+func TestDOCXBoxes_HeadingStaysWithBox(t *testing.T) {
+	long := strings.Repeat("palabra ", 1400)
+	cases := []struct{ name, src string }{
+		{"titled callout", "::: warning Cuidado\nTexto.\n:::\n"},
+		{"long titled callout", "::: info Largo\n" + long + "\n:::\n"},
+		{"label on its own line", "::: tip\n- uno\n- dos\n:::\n"},
+		{"label before code", "::: info\n```bash\nmake\n```\n:::\n"},
+		{"untitled prose", "::: danger\nTexto.\n:::\n"},
+		{"quote", "> Una cita.\n"},
+	}
+	for _, c := range cases {
+		doc, _ := generateDocxFromSource(t, "# Bloques\n\n## Antes\n\n"+c.src+"\nDespués.\n", GeneratorOptions{Theme: "professional"})
+		boxes := docxBoxes(doc)
+		if len(boxes) == 0 {
+			t.Fatalf("%s: no box", c.name)
+		}
+		box := boxes[0].xml
+		at := strings.Index(doc, box)
+		paras := docxParagraphPattern.FindAllString(doc[:at], -1)
+		if len(paras) < 2 {
+			t.Fatalf("%s: no paragraphs before the box", c.name)
+		}
+		heading, spacer := paras[len(paras)-2], paras[len(paras)-1]
+		if !strings.Contains(heading, "Antes") {
+			t.Fatalf("%s: the paragraph before the spacer is not the heading: %s", c.name, heading)
+		}
+		if !strings.Contains(spacer, `w:lineRule="exact"`) || !strings.Contains(spacer, "<w:keepNext></w:keepNext>") {
+			t.Errorf("%s: the spacer before the box is not kept with it: %s", c.name, spacer)
+		}
+		after := docxParagraphPattern.FindString(doc[at+len(box):])
+		if !strings.Contains(after, `w:lineRule="exact"`) || strings.Contains(after, "<w:keepNext></w:keepNext>") {
+			t.Errorf("%s: the spacer after the box is kept with the next: %s", c.name, after)
+		}
+		first := docxParagraphPattern.FindString(box)
+		if strings.Contains(first, "<w:keepNext></w:keepNext>") {
+			t.Errorf("%s: the first paragraph of the box has keepNext: %s", c.name, first)
 		}
 	}
 }
