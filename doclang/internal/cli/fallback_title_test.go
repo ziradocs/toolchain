@@ -226,7 +226,9 @@ func TestFallbackTitle_DOCX(t *testing.T) {
 				t.Errorf("dc:title = %q, want %q", got, tc.want)
 			}
 			paragraphs := docxParagraphs(t, data)
-			if strings.HasPrefix(tc.name, "title de puros espacios") && (len(paragraphs) == 0 || paragraphs[0] != "Por: Equipo") {
+			// El primer párrafo es la línea de autor y fecha (aquí solo el
+			// autor), no un título.
+			if strings.HasPrefix(tc.name, "title de puros espacios") && (len(paragraphs) == 0 || paragraphs[0] != "Equipo") {
 				t.Errorf("a title: of only spaces painted a title paragraph: %q", paragraphs)
 			}
 			body := strings.Join(paragraphs, "|")

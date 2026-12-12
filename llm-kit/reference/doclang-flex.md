@@ -65,6 +65,12 @@ include), `title`, `author`, `date`, `theme`, `variables`, `numbering`,
 `header`, `footer`, `layout_defaults`, `lint_policy`. See `frontmatter.md`
 for details.
 
+`title`, `author` and `date` are drawn as a title block at the start of the
+PDF (and of the HTML without the interactive viewer), like the DOCX title
+paragraph. Don't repeat the title as a first `# Heading` expecting two
+lines: when the first heading says the same as `title:` and nothing comes
+before it, it moves up into the title block and appears once.
+
 **Gap to know about:** some example files write `doctype: ...` into
 frontmatter. **That key is not parsed** — YAML silently drops unknown
 keys, so it has zero effect on the build. This is exactly the trap

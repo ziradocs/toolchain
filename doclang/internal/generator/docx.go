@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -41,8 +42,11 @@ type DOCXGenerator struct {
 	chromiumRenderer *chromium.ChromiumRenderer
 	tempDir          string
 	style            DOCXStyle
-	themeBlockColors bool // tema externo: los bloques especiales usan los colores del estilo
 	diagramTheme     renderer.DiagramThemeColors
+	// pendingLabel es la etiqueta de un aviso sin título ("Advertencia"),
+	// que va en negritas al principio de su primer párrafo (ver
+	// renderSpecialBlock); nil cuando no hay ninguna pendiente.
+	pendingLabel *docxCalloutLabel
 	// assetRoot confina las fuentes de imagen locales (elem.Source) a este
 	// directorio. Ver docs/SECURITY_AUDIT_2026-07.md, AL-4.
 	assetRoot string
@@ -223,7 +227,6 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	themeName := resolveDOCXThemeName(astDoc, opts)
 	g.logger.Info("DOCX", "Using theme: %s", themeName)
 	g.style = resolveDOCXStyle(themeName, opts, g.logger)
-	g.themeBlockColors = usesThemeVariables(opts)
 	g.diagramTheme = resolveDiagramThemeColors(opts.ThemeVariables)
 
 	// Inicializar Chromium solo si queda algún elemento que no pueda seguir
@@ -294,13 +297,13 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 		}
 	}
 
-	// Título duplicado: ver planDOCXTitle.
+	// Título duplicado: ver planDocumentTitle.
 	// sectionAnchors es el id de cada encabezado de sección, el mismo que
 	// le da el HTML (renderer.DocumentSectionAnchors, issue #267): el
 	// destino de un link #ancla. Con el código literal de doclang, como el
 	// HTML y el PDF, para que los tres repartan igual.
 	sectionAnchors := renderer.DocumentSectionAnchors(astDoc, true)
-	titlePlan := planDOCXTitle(astDoc, opts.Numbering, sectionAnchors, g.variables)
+	titlePlan := planDocumentTitle(astDoc, opts.Numbering, sectionAnchors, g.variables)
 
 	// Renderizar frontmatter (título del documento)
 	if err := g.renderFrontMatter(doc, astDoc.FrontMatter, titlePlan); err != nil {
@@ -419,26 +422,26 @@ func docxTOCTitle(lang string) string {
 	return docxTOCTitles["es"]
 }
 
-// docxTitlePlan dice cómo sale el título del front matter cuando el primer
-// encabezado de sección dice lo mismo (un .md con "# Proyecto" y title:
-// Proyecto, o el título que se sintetiza del primer H1 cuando no hay front
-// matter). Antes salían los dos: el título centrado y, debajo, el mismo
-// texto como Heading1.
+// documentTitlePlan dice cómo sale el título del front matter cuando el
+// primer encabezado de sección dice lo mismo (un .md con "# Proyecto" y
+// title: Proyecto). Antes salían los dos en el DOCX: el título centrado y,
+// debajo, el mismo texto como Heading1. La misma regla decide el bloque de
+// título del HTML sin viewer y del PDF (documentTitleBlock).
 //
-// Se conserva el Heading1 y se descarta el párrafo centrado, porque el
-// Heading1 es lo único que ven el panel de navegación de Word y el campo
-// TOC (el título centrado es texto con formato directo, sin nivel de
-// esquema), y porque es lo que emiten HTML y Markdown: ahí el título del
-// front matter no se pinta en el cuerpo. La numeración tampoco cambia: si
-// la sección se numera en HTML, aquí también, y el TOC estático
-// (collectHeadings) sigue coincidiendo con lo que se renderiza.
+// Se conserva el encabezado y se descarta el título aparte, porque en el
+// DOCX el Heading1 es lo único que ven el panel de navegación de Word y el
+// campo TOC (el título centrado es texto con formato directo, sin nivel de
+// esquema), y porque en el HTML y el PDF es el destino de su entrada del
+// índice. La numeración tampoco cambia: si la sección se numera, el
+// encabezado elevado conserva su número, y el TOC estático (collectHeadings)
+// sigue coincidiendo con lo que se renderiza.
 //
 //   - hoistedBlock >= 0: no hay contenido antes de ese encabezado, así que
 //     se pinta en el lugar del título (arriba de autor, fecha y TOC) y la
 //     sección se renderiza sin él.
 //   - omitTitle: hay contenido antes, así que el encabezado se queda en su
-//     lugar y solo se omite el título centrado.
-type docxTitlePlan struct {
+//     lugar y solo se omite el título aparte.
+type documentTitlePlan struct {
 	hoistedBlock int
 	headingText  string
 	// headingAnchor es el ancla de ese encabezado (ver renderSection).
@@ -450,13 +453,13 @@ type docxTitlePlan struct {
 // y el encabezado se escribe así, como sale en el HTML: `# {{title}}` con
 // title: Proyecto es el mismo encabezado que `# Proyecto`, y `# Informe
 // {{author}}` con title: "Informe {{author}}" también se eleva.
-func planDOCXTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string, variables map[string]interface{}) docxTitlePlan {
-	plan := docxTitlePlan{hoistedBlock: -1}
+func planDocumentTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string, variables map[string]interface{}) documentTitlePlan {
+	plan := documentTitlePlan{hoistedBlock: -1}
 	if !declaredTitle(astDoc.FrontMatter) {
 		return plan
 	}
 	flat := flatVariables(variables)
-	want := normalizeDOCXTitle(fieldVariables(astDoc.FrontMatter.Title, flat))
+	want := normalizeTitle(fieldVariables(astDoc.FrontMatter.Title, flat))
 	sectionNum := 1
 	contentBefore := false
 	for i := range astDoc.ContentBlocks {
@@ -471,7 +474,7 @@ func planDOCXTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string, var
 		}
 		// Solo cuenta el primer encabezado de sección: un título que se
 		// repite más abajo es otra cosa.
-		if normalizeDOCXTitle(title) != want {
+		if normalizeTitle(title) != want {
 			return plan
 		}
 		if contentBefore {
@@ -490,9 +493,9 @@ func planDOCXTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string, var
 	return plan
 }
 
-// normalizeDOCXTitle compara títulos sin distinguir mayúsculas, espacios
+// normalizeTitle compara títulos sin distinguir mayúsculas, espacios
 // repetidos ni marcas de énfasis Markdown (**, _, `).
-func normalizeDOCXTitle(s string) string {
+func normalizeTitle(s string) string {
 	s = strings.NewReplacer("*", "", "_", "", "`", "").Replace(s)
 	return strings.ToLower(strings.Join(strings.Fields(s), " "))
 }
@@ -512,8 +515,11 @@ func resolveDOCXThemeName(astDoc *ast.AST, opts GeneratorOptions) string {
 	return "professional"
 }
 
-// renderFrontMatter renderiza el título, autor y fecha del documento
-func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatterNode, plan docxTitlePlan) error {
+// renderFrontMatter escribe el bloque de título, como el del HTML y el PDF
+// (documentTitleBlock): el título alineado a la izquierda y debajo una sola
+// línea con el autor y la fecha ("Autor · Fecha") en el color del texto
+// secundario. Cuándo sale el título lo decide planDocumentTitle.
+func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatterNode, plan documentTitlePlan) error {
 	if fm == nil {
 		return nil
 	}
@@ -521,7 +527,9 @@ func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatt
 	// Título principal
 	switch {
 	case plan.hoistedBlock >= 0:
-		if err := g.renderSectionHeading(doc, plan.headingText, plan.headingAnchor); err != nil {
+		// Sigue siendo el Heading1 de su sección (el panel de navegación y
+		// el TOC lo leen), con el tamaño del título.
+		if err := g.renderHeadingParagraph(doc, plan.headingText, plan.headingAnchor, g.style.TitleSize, 0, g.parseTwips(g.style.H1SpaceAfter)/2); err != nil {
 			return err
 		}
 	case plan.omitTitle:
@@ -533,33 +541,27 @@ func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatt
 		if err != nil {
 			return err
 		}
-		if err := p.SetSpacingBefore(g.parseTwips(g.style.H1SpaceBefore)); err != nil {
-			return fmt.Errorf("invalid spacing before: %w", err)
-		}
-		if err := p.SetSpacingAfter(g.parseTwips(g.style.H1SpaceAfter)); err != nil {
+		if err := p.SetSpacingAfter(g.parseTwips(g.style.H1SpaceAfter) / 2); err != nil {
 			return fmt.Errorf("invalid spacing after: %w", err)
 		}
-		if err := p.SetAlignment(domain.AlignmentCenter); err != nil {
-			return fmt.Errorf("invalid alignment: %w", err)
-		}
-
-		r, err := p.AddRun()
-		if err != nil {
+		// Markdown en línea y {{variables}}, como el <p class="doc-title">
+		// del HTML (BlockTitleHTML); los saltos de línea de un valor son un
+		// espacio, como en los encabezados (flatVariables).
+		html := renderer.BlockTitleHTML(fm.Title, flatVariables(g.variables))
+		if err := g.renderHeadingInline(p, html, nil, g.style.TitleSize, g.style.H1Color, g.style.H1Bold); err != nil {
 			return err
-		}
-		_ = r.SetText(fm.Title)
-		if err := r.SetSize(g.parseSize(g.style.H1Size)); err != nil {
-			return fmt.Errorf("invalid font size: %w", err)
-		}
-		_ = r.SetColor(g.parseColor(g.style.H1Color))
-		_ = r.SetFont(domain.Font{Name: g.style.FontFamily})
-		if g.style.H1Bold {
-			_ = r.SetBold(true)
 		}
 	}
 
-	// Autor
-	if fm.Author != "" {
+	// Autor y fecha en una línea, sin {{variables}} ni Markdown, como en el
+	// HTML.
+	var meta []string
+	for _, m := range []string{fm.Author, fm.Date} {
+		if m = strings.TrimSpace(m); m != "" {
+			meta = append(meta, m)
+		}
+	}
+	if len(meta) > 0 {
 		p, err := doc.AddParagraph()
 		if err != nil {
 			return err
@@ -567,44 +569,15 @@ func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatt
 		if err := p.SetSpacingAfter(g.parseTwips(g.style.TextSpaceAfter)); err != nil {
 			return fmt.Errorf("invalid spacing after: %w", err)
 		}
-		if err := p.SetAlignment(domain.AlignmentCenter); err != nil {
-			return fmt.Errorf("invalid alignment: %w", err)
-		}
-
 		r, err := p.AddRun()
 		if err != nil {
 			return err
 		}
-		_ = r.SetText("Por: " + fm.Author)
+		_ = r.SetText(strings.Join(meta, " · "))
 		if err := r.SetSize(g.parseSize(g.style.FontSizeBase)); err != nil {
 			return fmt.Errorf("invalid font size: %w", err)
 		}
-		_ = r.SetColor(g.parseColor(g.style.TextLightColor))
-		_ = r.SetFont(domain.Font{Name: g.style.FontFamily})
-	}
-
-	// Fecha
-	if fm.Date != "" {
-		p, err := doc.AddParagraph()
-		if err != nil {
-			return err
-		}
-		if err := p.SetSpacingAfter(g.parseTwips(g.style.TextSpaceAfter)); err != nil {
-			return fmt.Errorf("invalid spacing after: %w", err)
-		}
-		if err := p.SetAlignment(domain.AlignmentCenter); err != nil {
-			return fmt.Errorf("invalid alignment: %w", err)
-		}
-
-		r, err := p.AddRun()
-		if err != nil {
-			return err
-		}
-		_ = r.SetText(fm.Date)
-		if err := r.SetSize(g.parseSize(g.style.FontSizeBase)); err != nil {
-			return fmt.Errorf("invalid font size: %w", err)
-		}
-		_ = r.SetColor(g.parseColor(g.style.TextLightColor))
+		_ = r.SetColor(g.parseColor(g.titleMetaColor()))
 		_ = r.SetFont(domain.Font{Name: g.style.FontFamily})
 	}
 
@@ -620,6 +593,16 @@ func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatt
 	}
 
 	return nil
+}
+
+// titleMetaColor es el color de la línea de autor y fecha: el texto
+// secundario si se lee como texto de cuerpo sobre el papel (4.5:1) y, si no,
+// el del cuerpo, como --doclang-title-meta-color en el HTML.
+func (g *DOCXGenerator) titleMetaColor() string {
+	if contrastAtLeast(g.style.TextLightColor, docxPaperColor, docxMinBodyRatio) {
+		return g.style.TextLightColor
+	}
+	return g.style.TextColor
 }
 
 // docxParagraphAdder es el subconjunto común de domain.Header/domain.Footer
@@ -1308,6 +1291,13 @@ func sectionHeadingText(title string, num int) string {
 // nativo de Word: es lo que lee el panel de navegación y el campo TOC.
 // anchor es su id en el HTML, el destino de un link #anchor.
 func (g *DOCXGenerator) renderSectionHeading(doc domain.Document, text, anchor string) error {
+	return g.renderHeadingParagraph(doc, text, anchor, g.style.H1Size, g.parseTwips(g.style.H1SpaceBefore), g.parseTwips(g.style.H1SpaceAfter))
+}
+
+// renderHeadingParagraph es renderSectionHeading con el tamaño y el espacio
+// antes y después dados: el encabezado elevado al bloque de título lleva el
+// tamaño del título.
+func (g *DOCXGenerator) renderHeadingParagraph(doc domain.Document, text, anchor, size string, before, after int) error {
 	p, err := doc.AddParagraph()
 	if err != nil {
 		return err
@@ -1315,10 +1305,10 @@ func (g *DOCXGenerator) renderSectionHeading(doc domain.Document, text, anchor s
 	g.recordHeadingAnchor(p, anchor)
 
 	_ = p.SetStyle(domain.StyleIDHeading1)
-	if err := p.SetSpacingBefore(g.parseTwips(g.style.H1SpaceBefore)); err != nil {
+	if err := p.SetSpacingBefore(before); err != nil {
 		return fmt.Errorf("invalid spacing before: %w", err)
 	}
-	if err := p.SetSpacingAfter(g.parseTwips(g.style.H1SpaceAfter)); err != nil {
+	if err := p.SetSpacingAfter(after); err != nil {
 		return fmt.Errorf("invalid spacing after: %w", err)
 	}
 
@@ -1327,7 +1317,7 @@ func (g *DOCXGenerator) renderSectionHeading(doc domain.Document, text, anchor s
 		return err
 	}
 	_ = r.SetText(text)
-	if err := r.SetSize(g.parseSize(g.style.H1Size)); err != nil {
+	if err := r.SetSize(g.parseSize(size)); err != nil {
 		return fmt.Errorf("invalid font size: %w", err)
 	}
 	_ = r.SetColor(g.parseColor(g.style.H1Color))
@@ -2754,6 +2744,17 @@ const codeBlockKeepTogetherMaxLines = 20
 // fondo: el sombreado de párrafo cubre también su espaciado.
 const codeBlockPaddingTwips = 80
 
+// codeBlockSidePadTwips es el aire a los lados, dentro del fondo. El
+// sombreado de un párrafo empieza donde empieza su texto y docxgo no escribe
+// el w:space de un borde, así que el aire es un borde del color del fondo, de
+// ese ancho, a cada lado: Word junta los bordes iguales de líneas seguidas y
+// el bloque se lee como una banda con el texto separado de su orilla. El
+// texto queda a codeBlockSidePadTwips del margen, que es donde empieza la
+// banda. No lleva además el borde fino del HTML: cada lado admite un solo
+// borde, y una caja con arriba y abajo saldría con sus lados fuera del orden
+// del esquema (docxgo escribe top, bottom, left, right).
+const codeBlockSidePadTwips = 160
+
 // renderCodeLines escribe un bloque de código como un párrafo por línea,
 // todos con el fondo CodeBlockBg del tema y sin espacio entre ellos, para
 // que se lean como una sola banda. Sin el fondo, el texto claro del tema
@@ -2770,8 +2771,15 @@ func (g *DOCXGenerator) renderCodeLines(doc domain.Document, content string) err
 			return err
 		}
 
-		if err := p.SetIndent(domain.Indentation{Left: 360}); err != nil {
+		if err := p.SetIndent(domain.Indentation{Left: codeBlockSidePadTwips, Right: codeBlockSidePadTwips}); err != nil {
 			return fmt.Errorf("invalid indent: %w", err)
+		}
+		pad := domain.BorderStyle{Style: domain.BorderSingle, Width: codeBlockSidePadTwips * 8 / 20, Color: bg}
+		if err := p.SetBorderLeft(pad); err != nil {
+			return fmt.Errorf("invalid code block padding: %w", err)
+		}
+		if err := p.SetBorderRight(pad); err != nil {
+			return fmt.Errorf("invalid code block padding: %w", err)
 		}
 		before, after := 0, 0
 		if i == 0 {
@@ -2868,6 +2876,9 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 		_ = headerRow.SetCantSplit(true)
 	}
 
+	// La fila de encabezado va alineada abajo y con una regla más marcada
+	// que el borde debajo, como el <thead> del HTML.
+	headerRule := domain.BorderStyle{Style: domain.BorderSingle, Width: 12, Color: g.parseColor(g.style.TableHeaderRule)}
 	for j, header := range elem.Headers {
 		cell, err := headerRow.Cell(j)
 		if err != nil {
@@ -2875,8 +2886,12 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 		}
 		_ = cell.SetWidth(colWidths[j])
 		_ = cell.SetShading(g.parseColor(g.style.TableHeaderBg))
+		_ = cell.SetVerticalAlignment(domain.VerticalAlignBottom)
+		if g.style.TableHeaderRule != "" {
+			_ = cell.SetBorders(domain.TableBorders{Bottom: headerRule})
+		}
 
-		p, err := g.addTableCellParagraph(cell, elem.ColumnAlign, j)
+		p, err := g.addTableCellParagraph(cell, elem.ColumnAlign, j, colWidths[j])
 		if err != nil {
 			continue
 		}
@@ -2916,12 +2931,16 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 				continue
 			}
 
-			p, err := g.addTableCellParagraph(cell, elem.ColumnAlign, j)
+			p, err := g.addTableCellParagraph(cell, elem.ColumnAlign, j, colWidths[j])
 			if err != nil {
 				continue
 			}
 
-			g.inlineImageMaxWidthIn = float64(colWidths[j]-docxCellPaddingTwips) / 1440
+			pad := docxCellPaddingTwips
+			if colWidths[j] < docxCellPadMinWidth {
+				pad -= 2 * docxCellPadH
+			}
+			g.inlineImageMaxWidthIn = float64(colWidths[j]-pad) / 1440
 			err = g.renderInlineMarkdown(p, row[j])
 			g.inlineImageMaxWidthIn = 0
 			if err != nil {
@@ -2961,16 +2980,34 @@ func (g *DOCXGenerator) renderTableCaption(doc domain.Document, elem *ast.TableE
 	return g.renderFigureCaption(doc, text)
 }
 
+// docxCellPadV y docxCellPadH son el aire de una celda de tabla, además de
+// sus márgenes por omisión (docxgo no escribe márgenes de celda): arriba y
+// abajo como espacio del párrafo, y a los lados como sangría. Con ellos la
+// celda se acerca al relleno del HTML (0.5em por 0.8em).
+//
+// La sangría solo va en una columna de docxCellPadMinWidth o más: en una
+// más angosta (40 columnas miden 216 twips cada una) los márgenes de Word
+// ya se comen el ancho y la sangría lo dejaría negativo, así que ahí la
+// celda queda como antes, sin ella.
+const (
+	docxCellPadV        = 80
+	docxCellPadH        = 60
+	docxCellPadMinWidth = 2*docxBoxCellMargin + 2*docxCellPadH + 720
+)
+
 // addTableCellParagraph abre el párrafo de una celda con la alineación que
-// declara la columna en la tabla Markdown (ColumnAlign) y un poco de aire
-// arriba y abajo.
-func (g *DOCXGenerator) addTableCellParagraph(cell domain.TableCell, columnAlign []string, col int) (domain.Paragraph, error) {
+// declara la columna en la tabla Markdown (ColumnAlign) y el aire de la
+// celda.
+func (g *DOCXGenerator) addTableCellParagraph(cell domain.TableCell, columnAlign []string, col, width int) (domain.Paragraph, error) {
 	p, err := cell.AddParagraph()
 	if err != nil {
 		return nil, err
 	}
-	_ = p.SetSpacingBefore(40)
-	_ = p.SetSpacingAfter(40)
+	_ = p.SetSpacingBefore(docxCellPadV)
+	_ = p.SetSpacingAfter(docxCellPadV)
+	if width >= docxCellPadMinWidth {
+		_ = p.SetIndent(domain.Indentation{Left: docxCellPadH, Right: docxCellPadH})
+	}
 	if col < len(columnAlign) {
 		switch columnAlign[col] {
 		case "center":
@@ -3035,6 +3072,38 @@ func docxTableColumnWidths(elem *ast.TableElement, numCols, available, headerHal
 			}
 		}
 	}
+	// Ninguna palabra de una celda se parte mientras quepa: en la tabla de
+	// 26 renglones de un informe, "Administración" y "Pendiente" salían
+	// "Administració/n" y "Pendient/e". Las columnas que menos necesitan
+	// crecer para no partir su palabra más larga crecen primero, mientras la
+	// suma quepa en la página; las que ya no caben se quedan con el mínimo de
+	// arriba (el encabezado y los ID) y Word parte lo que no quepa.
+	//
+	// Una palabra de más de media página (una URL, un identificador de
+	// código largo) no cuenta: de todos modos se parte en casi cualquier
+	// tabla, y protegerla dejaba sin ancho a las demás (en una tabla
+	// Link|Code el código se llevaba 6643 de 9026 twips y la URL salía en
+	// seis renglones).
+	words := slices.Clone(mins)
+	for _, row := range elem.Rows {
+		for j := 0; j < numCols && j < len(row); j++ {
+			if w := docxWordMinWidth(docxCellWords(row[j]), headerHalfPoints, docxBodyCharEm); w <= available/2 {
+				words[j] = max(words[j], w)
+			}
+		}
+	}
+	order := make([]int, numCols)
+	for j := range order {
+		order[j] = j
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return (words[a] - mins[a]) - (words[b] - mins[b]) })
+	total := sumInts(mins)
+	for _, j := range order {
+		if extra := words[j] - mins[j]; extra > 0 && total+extra <= available {
+			mins[j] = words[j]
+			total += extra
+		}
+	}
 
 	// Reparto proporcional; la columna que queda bajo su mínimo se fija en
 	// él y el resto se vuelve a repartir entre las demás, hasta que ninguna
@@ -3084,6 +3153,26 @@ func docxTableColumnWidths(elem *ast.TableElement, numCols, available, headerHal
 	return widths
 }
 
+// docxCellLinkDest es el destino de un vínculo o una imagen Markdown de una
+// celda: "](destino)". No es texto de la celda, así que no cuenta como
+// palabra.
+var docxCellLinkDest = regexp.MustCompile(`\]\([^)]*\)`)
+
+// docxCellWords es el texto de una celda que se mide para no partir sus
+// palabras: sin destinos de vínculos ni marcas de énfasis o código.
+func docxCellWords(cell string) string {
+	cell = docxCellLinkDest.ReplaceAllString(cell, "]")
+	return strings.NewReplacer("**", "", "`", "", "[", "", "]", "", "!", "").Replace(cell)
+}
+
+func sumInts(xs []int) int {
+	n := 0
+	for _, x := range xs {
+		n += x
+	}
+	return n
+}
+
 // docxIDTokenPattern y docxIsShortToken espejan tableIDToken de
 // core/renderer (no exportada): un ID de dos a cuatro grupos en mayúsculas y
 // dígitos separados por guion ("RF-12", "NFR-SEG-3"), de hasta 12
@@ -3100,16 +3189,25 @@ func docxIsShortToken(cell string) bool {
 // lado holgado para las serif y sans de los temas (una minúscula en negrita
 // ronda 0.55 em; una acentuada mide lo mismo que su base, así que el acento
 // no cambia nada). docxCellPaddingTwips son los márgenes izquierdo y derecho
-// por defecto de una celda (108 twips cada uno) más los bordes.
+// por defecto de una celda (108 twips cada uno), la sangría de su párrafo
+// (docxCellPadH a cada lado) y los bordes.
+//
+// docxBodyCharEm es lo mismo para el texto de una celda, sin negrita.
 const (
 	docxHeaderCharEm     = 0.62
-	docxCellPaddingTwips = 240
+	docxBodyCharEm       = 0.56
+	docxCellPaddingTwips = 240 + 2*docxCellPadH
 )
 
 // docxHeaderMinWidth es el ancho, en twips, que necesita la palabra más
 // larga de un encabezado en negrita a halfPoints para no partirse. Entre
 // palabras sí se puede cortar, así que manda la más larga, no el total.
 func docxHeaderMinWidth(header string, halfPoints int) int {
+	return docxWordMinWidth(header, halfPoints, docxHeaderCharEm)
+}
+
+// docxWordMinWidth es docxHeaderMinWidth con charEm em por carácter.
+func docxWordMinWidth(header string, halfPoints int, charEm float64) int {
 	if halfPoints <= 0 {
 		return 0
 	}
@@ -3122,7 +3220,7 @@ func docxHeaderMinWidth(header string, halfPoints int) int {
 	}
 	// 1 pt = 20 twips; un em mide lo mismo que el cuerpo (halfPoints/2 pt).
 	emTwips := float64(halfPoints) / 2 * 20
-	return int(float64(longest)*docxHeaderCharEm*emTwips+0.5) + docxCellPaddingTwips
+	return int(float64(longest)*charEm*emTwips+0.5) + docxCellPaddingTwips
 }
 
 // renderImagePlaceholder inserta el texto itálico placeholder que reemplaza
@@ -3921,14 +4019,66 @@ func (g *DOCXGenerator) renderMap(doc domain.Document, elem *ast.MapElement) err
 }
 
 func (g *DOCXGenerator) renderQuote(doc domain.Document, elem *ast.QuoteElement) error {
+	// Un bloque con la barra del color de borde de cita, el texto en el
+	// color de cita y en cursiva, y el fondo del tema si lo tiene
+	// (professional no), como el <blockquote> del HTML y el PDF (ver
+	// docx_box.go). Antes era solo una sangría.
+	//
+	// Una cita sin texto ni autor ("> " sola) no se dibuja, como antes: no
+	// queda un bloque vacío con su barra.
+	if g.quoteIsEmpty(elem) {
+		return nil
+	}
+	if err := docxSpacer(doc, docxBoxSpaceBefore); err != nil {
+		return err
+	}
+	restore := g.boxInks(g.style.QuoteBg, g.style.QuoteColor)
+	_, err := g.renderBox(doc, docxBoxStyle{bar: g.style.QuoteBorderColor, bg: g.style.QuoteBg}, func(box domain.Document) error {
+		if err := g.renderQuoteBody(box, elem); err != nil {
+			return err
+		}
+		for _, p := range box.Paragraphs() {
+			for _, r := range p.Runs() {
+				_ = r.SetItalic(true)
+			}
+		}
+		return g.renderQuoteFooter(box, elem)
+	})
+	restore()
+	if err != nil {
+		return err
+	}
+	return docxSpacer(doc, docxBoxSpaceAfter)
+}
+
+// quoteIsEmpty dice si una cita no tiene texto, autor ni fuente.
+func (g *DOCXGenerator) quoteIsEmpty(elem *ast.QuoteElement) bool {
+	if strings.TrimSpace(elem.Author) != "" || strings.TrimSpace(elem.Source) != "" {
+		return false
+	}
+	for _, part := range g.bodyPartsWithVariables(elem.Content) {
+		if part.items != nil {
+			return false
+		}
+		for _, line := range part.lines {
+			if strings.TrimSpace(line) != "" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// renderQuoteBody escribe el contenido de una cita con markdown inline. Una
+// lista dentro de la cita sale como lista nativa y la prosa de alrededor en
+// párrafos; sin listas, el párrafo de siempre. Las listas y los párrafos
+// salen de la fuente sin sustituir; las {{variables}} se sustituyen en cada
+// línea y cada item.
+func (g *DOCXGenerator) renderQuoteBody(doc domain.Document, elem *ast.QuoteElement) error {
 	quotePara := func() (domain.Paragraph, error) {
 		p, err := doc.AddParagraph()
 		if err != nil {
 			return nil, err
-		}
-		// Indentación para quotes
-		if err := p.SetIndent(domain.Indentation{Left: 720}); err != nil {
-			return nil, fmt.Errorf("invalid indent: %w", err)
 		}
 		if err := p.SetSpacingAfter(g.parseTwips(g.style.TextSpaceAfter)); err != nil {
 			return nil, fmt.Errorf("invalid spacing after: %w", err)
@@ -3936,53 +4086,46 @@ func (g *DOCXGenerator) renderQuote(doc domain.Document, elem *ast.QuoteElement)
 		return p, nil
 	}
 
-	// Contenido con markdown inline. Una lista dentro de la cita sale como
-	// lista nativa y la prosa de alrededor en párrafos sangrados; sin listas,
-	// el párrafo de siempre.
-	// Las listas y los párrafos salen de la fuente sin sustituir; las
-	// {{variables}} se sustituyen en cada línea y cada item.
 	parts := g.bodyPartsWithVariables(elem.Content)
 	if len(parts) == 1 && parts[0].items == nil {
 		p, err := quotePara()
 		if err != nil {
 			return err
 		}
-		if err := g.renderInlineMarkdown(p, strings.Join(parts[0].lines, "\n")); err != nil {
+		return g.renderInlineMarkdown(p, strings.Join(parts[0].lines, "\n"))
+	}
+	for _, part := range parts {
+		if part.items != nil {
+			if err := g.renderBodyListItems(doc, part.items, 0); err != nil {
+				return err
+			}
+			continue
+		}
+		text := strings.TrimSpace(strings.Join(part.lines, " "))
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		p, err := quotePara()
+		if err != nil {
 			return err
 		}
-	} else {
-		for _, part := range parts {
-			if part.items != nil {
-				if err := g.renderBodyListItems(doc, part.items, 0); err != nil {
-					return err
-				}
-				continue
-			}
-			text := strings.TrimSpace(strings.Join(part.lines, " "))
-			if strings.TrimSpace(text) == "" {
-				continue
-			}
-			p, err := quotePara()
-			if err != nil {
-				return err
-			}
-			if err := g.renderInlineMarkdown(p, text); err != nil {
-				return err
-			}
+		if err := g.renderInlineMarkdown(p, text); err != nil {
+			return err
 		}
 	}
+	return nil
+}
 
-	// Autor y fuente (AUTHOR:/SOURCE: en strict, "— Autor" en flex): antes
-	// no se escribían. Mismo formato que el <footer> del HTML de core.
+// renderQuoteFooter escribe el autor y la fuente de una cita (AUTHOR:/SOURCE:
+// en strict, "— Autor" en flex): antes no se escribían. Mismo formato que el
+// <footer> del HTML de core, sin cursiva salvo la fuente.
+func (g *DOCXGenerator) renderQuoteFooter(doc domain.Document, elem *ast.QuoteElement) error {
 	if elem.Author == "" && elem.Source == "" {
 		return nil
 	}
 	ap, err := doc.AddParagraph()
 	if err != nil {
 		return err
-	}
-	if err := ap.SetIndent(domain.Indentation{Left: 720}); err != nil {
-		return fmt.Errorf("invalid indent: %w", err)
 	}
 	if err := ap.SetSpacingAfter(g.parseTwips(g.style.TextSpaceAfter)); err != nil {
 		return fmt.Errorf("invalid spacing after: %w", err)
@@ -4187,119 +4330,184 @@ func (g *DOCXGenerator) renderQuizPollContent(p domain.Paragraph, text string, b
 
 // renderSpecialBlock renderiza bloques especiales (info, warning, danger, success, tip)
 func (g *DOCXGenerator) renderSpecialBlock(doc domain.Document, elem *ast.SpecialBlockElement) error {
-	// Configuración de colores y emojis por tipo de bloque
-	blockConfig := map[string]struct {
-		emoji string
-		color domain.Color
-		bg    domain.Color
-	}{
-		"info":    {emoji: "ℹ️", color: domain.Color{R: 31, G: 119, B: 180}, bg: domain.Color{R: 230, G: 244, B: 255}}, // Azul
-		"warning": {emoji: "⚠️", color: domain.Color{R: 255, G: 152, B: 0}, bg: domain.Color{R: 255, G: 243, B: 224}},  // Naranja
-		"danger":  {emoji: "🚨", color: domain.Color{R: 244, G: 67, B: 54}, bg: domain.Color{R: 255, G: 235, B: 238}},   // Rojo
-		"success": {emoji: "✅", color: domain.Color{R: 76, G: 175, B: 80}, bg: domain.Color{R: 232, G: 245, B: 233}},   // Verde
-		"tip":     {emoji: "💡", color: domain.Color{R: 156, G: 39, B: 176}, bg: domain.Color{R: 243, G: 229, B: 245}},  // Púrpura
+	// Un bloque con barra en el color del tipo, el fondo del tipo y el texto
+	// en su tinta (ver docx_box.go), como los avisos del HTML y el PDF. Word
+	// no tiene la marca que el PDF dibuja con CSS y el tipo no puede
+	// depender solo del color, así que el aviso lo nombra: su título en
+	// negritas como primer renglón o, sin título, la etiqueta del tipo
+	// ("Advertencia") en negritas al principio de su primer párrafo. Antes
+	// salía un emoji con el título en un color fijo sobre el papel.
+	colors := g.style.callout(elem.BlockType)
+	label := docxCalloutLabel{text: strings.TrimSpace(elem.Title), color: colors.Label}
+	ownLine := label.text != ""
+	if !ownLine {
+		// Un tipo desconocido no tiene etiqueta: sale con los colores de
+		// info y su texto.
+		label.text = docxCalloutLabels[elem.BlockType]
+		ownLine = !g.specialBlockStartsWithProse(elem)
 	}
 
-	config, ok := blockConfig[elem.BlockType]
-	if !ok {
-		// Tipo desconocido, usar info por defecto
-		config = blockConfig["info"]
-	}
-	// Solo en un tema externo: los embebidos conservan los colores de arriba
-	// (su DOCX no cambia).
-	if g.themeBlockColors {
-		config.color = g.parseColor(g.themeBlockColor(elem.BlockType))
-	}
-
-	// Emoji + Título (si existe)
-	titleText := config.emoji
-	if elem.Title != "" {
-		titleText += " " + elem.Title
-	} else {
-		// Título por defecto basado en el tipo
-		defaultTitles := map[string]string{
-			"info":    "Información",
-			"warning": "Advertencia",
-			"danger":  "Peligro",
-			"success": "Éxito",
-			"tip":     "Consejo",
-		}
-		if defaultTitle, exists := defaultTitles[elem.BlockType]; exists {
-			titleText += " " + defaultTitle
-		}
-	}
-
-	// Párrafo de título
-	titlePara, err := doc.AddParagraph()
-	if err != nil {
+	if err := docxSpacer(doc, docxBoxSpaceBefore); err != nil {
 		return err
 	}
-	if err := titlePara.SetSpacingBefore(240); err != nil {
-		return fmt.Errorf("invalid spacing before: %w", err)
-	}
-	if err := titlePara.SetSpacingAfter(60); err != nil {
-		return fmt.Errorf("invalid spacing after: %w", err)
-	}
-	if err := titlePara.SetIndent(domain.Indentation{Left: 360}); err != nil {
-		return fmt.Errorf("invalid indent: %w", err)
-	}
-
-	titleRun, err := titlePara.AddRun()
-	if err != nil {
-		return err
-	}
-	_ = titleRun.SetText(titleText)
-	if err := titleRun.SetSize(g.parseSize(g.style.FontSizeBase) + 2); err != nil {
-		return fmt.Errorf("invalid font size: %w", err)
-	}
-	_ = titleRun.SetColor(config.color)
-	_ = titleRun.SetFont(domain.Font{Name: g.style.FontFamily})
-	_ = titleRun.SetBold(true)
-
-	// Contenido del bloque. Con Elements (contenido anidado ya parseado: una
-	// lista, una tabla, otro ":::"), Elements es la fuente estructural, como
-	// en el HTML de core: la prosa suelta llega ahí como TextElement y lo
-	// demás se escribe con el mismo dispatcher que una sección. Antes se
-	// escribía Content línea por línea y una sublista perdía su nivel (o una
-	// tabla salía como texto con barras).
-	//
-	// Las listas y los párrafos de la prosa salen de la fuente sin sustituir;
-	// las {{variables}} se sustituyen en cada línea y cada item, como las
-	// arma el HTML (renderLiteralProse).
-	if len(elem.Elements) > 0 {
-		for _, nested := range elem.Elements {
-			if text, ok := nested.(*ast.TextElement); ok && text.Level == 0 {
-				parts := g.bodyPartsWithVariables(text.Content)
-				if text.IsRawHTML {
-					parts = splitBody(docxHTMLVariables(text.Content, g.variables))
-				}
-				if err := g.renderSpecialBlockLines(doc, parts); err != nil {
-					return err
-				}
-				continue
-			}
-			if err := g.renderElement(doc, nested); err != nil {
+	prevLabel := g.pendingLabel
+	restore := g.boxInks(colors.Bg, colors.Ink)
+	_, err := g.renderBox(doc, docxBoxStyle{bar: colors.Bar, bg: colors.Bg}, func(box domain.Document) error {
+		g.pendingLabel = nil
+		switch {
+		case label.text == "":
+		case ownLine:
+			if err := g.renderCalloutTitle(box, label); err != nil {
 				return err
 			}
+		default:
+			g.pendingLabel = &label
 		}
-	} else if err := g.renderSpecialBlockLines(doc, g.bodyPartsWithVariables(elem.Content)); err != nil {
-		return err
-	}
-
-	// Espacio después del bloque
-	spacer, err := doc.AddParagraph()
+		return g.renderSpecialBlockBody(box, elem)
+	})
+	restore()
+	g.pendingLabel = prevLabel
 	if err != nil {
 		return err
 	}
-	if err := spacer.SetSpacingAfter(120); err != nil {
-		return fmt.Errorf("invalid spacing after: %w", err)
-	}
+	return docxSpacer(doc, docxBoxSpaceAfter)
+}
 
+// renderSpecialBlockBody escribe el contenido de un bloque especial. Con
+// Elements (contenido anidado ya parseado: una lista, una tabla, otro
+// ":::"), Elements es la fuente estructural, como en el HTML de core: la
+// prosa suelta llega ahí como TextElement y lo demás se escribe con el mismo
+// dispatcher que una sección. Antes se escribía Content línea por línea y
+// una sublista perdía su nivel (o una tabla salía como texto con barras).
+//
+// Las listas y los párrafos de la prosa salen de la fuente sin sustituir;
+// las {{variables}} se sustituyen en cada línea y cada item, como las arma
+// el HTML (renderLiteralProse).
+func (g *DOCXGenerator) renderSpecialBlockBody(doc domain.Document, elem *ast.SpecialBlockElement) error {
+	if len(elem.Elements) == 0 {
+		return g.renderSpecialBlockLines(doc, g.bodyPartsWithVariables(elem.Content))
+	}
+	for _, nested := range elem.Elements {
+		if text, ok := nested.(*ast.TextElement); ok && text.Level == 0 {
+			if err := g.renderSpecialBlockLines(doc, g.specialBlockTextParts(text)); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := g.renderElement(doc, nested); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
+// specialBlockTextParts son los tramos de un texto suelto de un bloque
+// especial (ver renderSpecialBlockBody).
+func (g *DOCXGenerator) specialBlockTextParts(text *ast.TextElement) []bodyPart {
+	if text.IsRawHTML {
+		return splitBody(docxHTMLVariables(text.Content, g.variables))
+	}
+	return g.bodyPartsWithVariables(text.Content)
+}
+
+// specialBlockStartsWithProse dice si el contenido de un bloque especial
+// abre con un párrafo de prosa (no con una lista, una tabla, código u otro
+// bloque): ahí va la etiqueta de un aviso sin título. Si no, la etiqueta va
+// en su propio renglón.
+func (g *DOCXGenerator) specialBlockStartsWithProse(elem *ast.SpecialBlockElement) bool {
+	var parts []bodyPart
+	if len(elem.Elements) > 0 {
+		text, ok := elem.Elements[0].(*ast.TextElement)
+		if !ok || text.Level != 0 {
+			return false
+		}
+		parts = g.specialBlockTextParts(text)
+	} else {
+		parts = g.bodyPartsWithVariables(elem.Content)
+	}
+	if len(parts) == 0 || parts[0].items != nil {
+		return false
+	}
+	for _, line := range parts[0].lines {
+		if strings.TrimSpace(line) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// docxCalloutLabels es la etiqueta de un aviso sin título, la misma palabra
+// que antes seguía al emoji. Como antes, en español.
+var docxCalloutLabels = map[string]string{
+	"info":    "Información",
+	"warning": "Advertencia",
+	"danger":  "Peligro",
+	"success": "Éxito",
+	"tip":     "Consejo",
+}
+
+// docxCalloutLabel es el título o la etiqueta de un aviso y su color.
+type docxCalloutLabel struct {
+	text, color string
+}
+
+// Aire antes y después de un aviso o una cita, fuera de su fondo (el 1.3em
+// del HTML, contando el espacio del párrafo de al lado).
+const (
+	docxBoxSpaceBefore = 100
+	docxBoxSpaceAfter  = 160
+)
+
+// docxSpacer es un párrafo vacío de twips de alto, para separar un bloque
+// de lo que lo rodea (una tabla no tiene espacio antes ni después).
+func docxSpacer(doc domain.Document, twips int) error {
+	p, err := doc.AddParagraph()
+	if err != nil {
+		return err
+	}
+	if err := p.SetSpacingAfter(0); err != nil {
+		return fmt.Errorf("invalid spacing after: %w", err)
+	}
+	if err := p.SetLineSpacing(domain.LineSpacing{Rule: domain.LineSpacingExact, Value: twips}); err != nil {
+		return fmt.Errorf("invalid line spacing: %w", err)
+	}
+	return nil
+}
+
+// renderCalloutTitle escribe el título de un aviso (o su etiqueta, si el
+// aviso no abre con prosa) en negritas como primer renglón, pegado a lo que
+// sigue.
+func (g *DOCXGenerator) renderCalloutTitle(doc domain.Document, label docxCalloutLabel) error {
+	p, err := doc.AddParagraph()
+	if err != nil {
+		return err
+	}
+	if err := p.SetSpacingAfter(40); err != nil {
+		return fmt.Errorf("invalid spacing after: %w", err)
+	}
+	if err := p.SetKeepNext(true); err != nil {
+		return fmt.Errorf("invalid keepNext: %w", err)
+	}
+	return g.addLabelRun(p, label.text, label.color)
+}
+
+// addLabelRun agrega a p el texto de una etiqueta de aviso, en negritas.
+func (g *DOCXGenerator) addLabelRun(p domain.Paragraph, text, color string) error {
+	r, err := p.AddRun()
+	if err != nil {
+		return err
+	}
+	_ = r.SetText(text)
+	if err := r.SetSize(g.parseSize(g.style.FontSizeBase)); err != nil {
+		return fmt.Errorf("invalid font size: %w", err)
+	}
+	_ = r.SetColor(g.parseColor(color))
+	_ = r.SetFont(domain.Font{Name: g.style.FontFamily})
+	return r.SetBold(true)
+}
+
 // renderSpecialBlockLines escribe la prosa de un bloque especial (sus tramos,
-// splitBody), un párrafo sangrado por línea.
+// splitBody), un párrafo por línea.
 func (g *DOCXGenerator) renderSpecialBlockLines(doc domain.Document, parts []bodyPart) error {
 	// Una lista del bloque sale como lista nativa, no como líneas sueltas.
 	for _, part := range parts {
@@ -4316,9 +4524,10 @@ func (g *DOCXGenerator) renderSpecialBlockLines(doc domain.Document, parts []bod
 	return nil
 }
 
-// renderSpecialBlockProse escribe prosa de un bloque, un párrafo sangrado por
-// línea de la fuente (un salto de línea de un valor queda dentro de su
-// párrafo, como un salto de línea de Word).
+// renderSpecialBlockProse escribe prosa de un bloque, un párrafo por línea
+// de la fuente (un salto de línea de un valor queda dentro de su párrafo,
+// como un salto de línea de Word). El primero lleva la etiqueta pendiente de
+// un aviso sin título (g.pendingLabel).
 func (g *DOCXGenerator) renderSpecialBlockProse(doc domain.Document, lines []string) error {
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
@@ -4330,11 +4539,14 @@ func (g *DOCXGenerator) renderSpecialBlockProse(doc domain.Document, lines []str
 		if err != nil {
 			return err
 		}
-		if err := contentPara.SetIndent(domain.Indentation{Left: 720}); err != nil {
-			return fmt.Errorf("invalid indent: %w", err)
-		}
 		if err := contentPara.SetSpacingAfter(g.parseTwips(g.style.TextSpaceAfter) / 2); err != nil {
 			return fmt.Errorf("invalid spacing after: %w", err)
+		}
+		if label := g.pendingLabel; label != nil {
+			g.pendingLabel = nil
+			if err := g.addLabelRun(contentPara, label.text+": ", label.color); err != nil {
+				return err
+			}
 		}
 
 		// Renderizar con soporte de inline markdown

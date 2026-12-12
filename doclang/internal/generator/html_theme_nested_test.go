@@ -93,19 +93,89 @@ func TestHTMLThemeVariables_TableHeaderLink(t *testing.T) {
 		}
 	}
 	// Si el vínculo del cuerpo se lee sobre el encabezado, no hace falta uno
-	// propio; con el degradado literal (sin --doclang-table-header-bg) no se
-	// mide nada.
+	// propio.
 	vars := nestedDarkVars()
 	vars["--doclang-table-header-bg"] = "#1e293b"
 	vars["--doclang-table-header-color"] = "#f1f5f9"
 	if v, ok := htmlThemeVariables(vars, true)["--doclang-table-header-link-color"]; ok {
 		t.Errorf("el vínculo del cuerpo se lee sobre #1e293b, salió table-header-link-color = %q", v)
 	}
-	delete(vars, "--doclang-table-header-bg")
+	// Con un degradado del tema (no se puede medir) no se deriva nada del
+	// encabezado.
+	vars["--doclang-table-header-bg"] = "linear-gradient(135deg, #1e293b 0%, #334155 100%)"
 	got = htmlThemeVariables(vars, true)
 	for k, v := range got {
 		if strings.HasPrefix(k, "--doclang-table-header-") && vars[k] == "" {
 			t.Errorf("sin fondo medible del encabezado se derivó %s = %q", k, v)
+		}
+	}
+}
+
+// El encabezado literal es gris claro con texto oscuro (antes, un degradado
+// oscuro con texto blanco). Un tema que define solo una mitad del par y
+// contaba con la otra no queda ilegible: se completa la que falta.
+func TestHTMLThemeVariables_TableHeaderHalfPair(t *testing.T) {
+	// Solo el texto, claro: sobre el gris literal no se lee.
+	vars := nestedDarkVars()
+	delete(vars, "--doclang-table-header-bg")
+	vars["--doclang-table-header-color"] = "#f1f5f9"
+	got := htmlThemeVariables(vars, true)
+	if bg := got["--doclang-table-header-bg"]; !reads("#f1f5f9", minTextContrast, bg) {
+		t.Errorf("table-header-bg = %q: el texto del tema #f1f5f9 no se lee ahí", bg)
+	}
+	// Solo el fondo, oscuro y medible: el texto es el blanco de antes.
+	light := map[string]string{"--doclang-page-bg": "#ffffff", "--doclang-text-color": "#111111", "--doclang-table-header-bg": "#1e3a8a"}
+	if c := htmlThemeVariables(light, true)["--doclang-table-header-color"]; c != "#ffffff" {
+		t.Errorf("table-header-color = %q, want #ffffff sobre #1e3a8a", c)
+	}
+	// Solo el fondo, un degradado: tampoco se puede medir el texto literal
+	// oscuro, así que queda el blanco de antes.
+	light["--doclang-table-header-bg"] = "linear-gradient(135deg, #667eea 0%, #764ba2 100%)"
+	if c := htmlThemeVariables(light, true)["--doclang-table-header-color"]; c != "#ffffff" {
+		t.Errorf("table-header-color = %q, want #ffffff sobre un degradado", c)
+	}
+	// Solo el fondo, claro: el texto literal oscuro se lee y no se toca.
+	light["--doclang-table-header-bg"] = "#e0f2fe"
+	if c, ok := htmlThemeVariables(light, true)["--doclang-table-header-color"]; ok {
+		t.Errorf("table-header-color = %q: el literal #111827 se lee sobre #e0f2fe", c)
+	}
+}
+
+// Un tema externo que no define ninguna mitad del encabezado de la tabla lo
+// recibe de su propia paleta (el fondo de la tabla con un poco de su texto, y
+// su texto), claro u oscuro; antes recibía siempre el gris claro literal, una
+// franja clara con texto oscuro dentro de una tabla oscura.
+func TestHTMLThemeVariables_TableHeaderFromPalette(t *testing.T) {
+	cases := []struct {
+		name   string
+		vars   map[string]string
+		bg, fg string
+	}{
+		{"claro", map[string]string{"--doclang-page-bg": "#ffffff", "--doclang-text-color": "#111111"}, "#f1f1f1", "#111111"},
+		{"claro con tabla propia", map[string]string{"--doclang-page-bg": "#fbfaf5", "--doclang-text-color": "#2b2a26", "--doclang-table-bg": "#fbfaf5"}, "#efeee9", "#2b2a26"},
+		// Sin --doclang-table-bg, la tabla oscura es la hoja derivada.
+		{"oscuro", map[string]string{"--doclang-page-bg": "#1f2329", "--doclang-text-color": "#d8dee9"}, "#2a2e35", "#d8dee9"},
+	}
+	for _, c := range cases {
+		got := htmlThemeVariables(c.vars, true)
+		bg, fg := got["--doclang-table-header-bg"], got["--doclang-table-header-color"]
+		if bg != c.bg || fg != c.fg {
+			t.Errorf("%s: encabezado %s / %s, want %s / %s", c.name, bg, fg, c.bg, c.fg)
+		}
+		if !reads(fg, minTextContrast, bg) {
+			t.Errorf("%s: el texto del encabezado %s no se lee sobre %s", c.name, fg, bg)
+		}
+	}
+	// Sin texto del tema, o con una tabla que no se puede medir y sin hoja
+	// medible, queda el par literal.
+	for _, vars := range []map[string]string{
+		{"--doclang-page-bg": "#ffffff"},
+		{"--doclang-text-color": "#111111", "--doclang-table-bg": "linear-gradient(#fff, #eee)", "--doclang-page-surface-bg": "linear-gradient(#fff, #eee)"},
+	} {
+		for k, v := range htmlThemeVariables(vars, true) {
+			if k == "--doclang-table-header-bg" || k == "--doclang-table-header-color" {
+				t.Errorf("%v: se derivó %s = %q", vars, k, v)
+			}
 		}
 	}
 }
@@ -309,11 +379,14 @@ func TestHTMLThemeVariables_TableLinkInsteadOfLoweringBodyLink(t *testing.T) {
 	checkPairs(t, "midgray", midgray, true)
 }
 
-// La tecla pinta su propio fondo (medible) aunque el encabezado tenga el
-// degradado literal, y hereda su texto blanco: blanco sobre #f7f7f7 (1.07:1)
+// La tecla pinta su propio fondo (medible) aunque el encabezado tenga un
+// degradado del tema, y hereda su texto blanco: blanco sobre #f7f7f7 (1.07:1)
 // cuenta para decidir el color de la tecla.
 func TestHTMLThemeVariables_KbdInsideUnmeasurableHeader(t *testing.T) {
-	light := map[string]string{"--doclang-page-bg": "#ffffff", "--doclang-text-color": "#0f172a"}
+	light := map[string]string{
+		"--doclang-page-bg": "#ffffff", "--doclang-text-color": "#0f172a",
+		"--doclang-table-header-bg": "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
+	}
 	if c := htmlThemeVariables(light, true)["--doclang-kbd-color"]; c != "#0f172a" {
 		t.Errorf("kbd-color = %q, want el texto del cuerpo #0f172a", c)
 	}
@@ -355,5 +428,93 @@ func TestHTMLThemeVariables_TableHeaderLinkBlackOrWhite(t *testing.T) {
 	}
 	if c := htmlThemeVariables(vars, true)["--doclang-table-header-link-color"]; !reads(c, minTextContrast, "#6272a4") {
 		t.Errorf("table-header-link-color = %q no se lee sobre #6272a4", c)
+	}
+}
+
+// El índice estático va sin relleno; un tema externo cuyo índice tiene un
+// fondo que se distingue de la página lo recibe (sin él, el texto tocaba el
+// borde de la caja). Con el fondo igual a la página, transparente o sin
+// medir, no; tampoco si el tema fija el relleno.
+func TestHTMLThemeVariables_TOCPaddingWhenBackgroundShows(t *testing.T) {
+	cases := []struct {
+		vars map[string]string
+		want string
+	}{
+		{map[string]string{"--doclang-page-bg": "#fbfaf5", "--doclang-text-color": "#2b2a26", "--doclang-toc-bg": "#f3f1e8"}, tocPaddingBoxed},
+		{map[string]string{"--doclang-page-bg": "#1f2329", "--doclang-text-color": "#d8dee9", "--doclang-toc-bg": "#2b303b"}, tocPaddingBoxed},
+		// Sin --doclang-toc-bg se pinta el literal #f8f9fa, que se distingue
+		// de una página blanca.
+		{map[string]string{"--doclang-page-bg": "#ffffff", "--doclang-text-color": "#111111"}, tocPaddingBoxed},
+		{map[string]string{"--doclang-page-bg": "#fbfaf5", "--doclang-text-color": "#2b2a26", "--doclang-toc-bg": "#fbfaf5"}, ""},
+		{map[string]string{"--doclang-page-bg": "#ffffff", "--doclang-text-color": "#111111", "--doclang-toc-bg": "transparent"}, ""},
+		{map[string]string{"--doclang-page-bg": "#ffffff", "--doclang-text-color": "#111111", "--doclang-toc-bg": "#eeeeee", "--doclang-toc-padding": "1em"}, ""},
+	}
+	for _, c := range cases {
+		// Sin derivación queda lo que el tema define (o nada).
+		want := c.want
+		if want == "" {
+			want = c.vars["--doclang-toc-padding"]
+		}
+		if got := htmlThemeVariables(c.vars, true)["--doclang-toc-padding"]; got != want {
+			t.Errorf("%v: toc-padding = %q, want %q", c.vars, got, want)
+		}
+	}
+}
+
+// La marca de un aviso es un gráfico: 3:1 sobre su fondo. Con el borde del
+// professional de antes (#ed8936 sobre #fffaf0, 2.45:1) la marca de
+// warning toma el texto del aviso; las que llegan no se tocan.
+func TestHTMLThemeVariables_AlertMarkReadsAsGraphic(t *testing.T) {
+	got := htmlThemeVariables(legacyProfessionalVars(), true)
+	if m := got["--doclang-callout-warning-mark"]; m == "" || !reads(m, minLargeContrast, got["--doclang-callout-warning-bg"]) {
+		t.Errorf("callout-warning-mark = %q sobre %q, want un color a 3:1 o más", m, got["--doclang-callout-warning-bg"])
+	}
+	for _, kind := range []string{"info", "warning", "danger", "success", "tip"} {
+		bg := got["--doclang-callout-"+kind+"-bg"]
+		if bg == "" {
+			bg = cssFallbacks["callout-"+kind+"-bg"]
+		}
+		mark := got["--doclang-callout-"+kind+"-mark"]
+		if mark == "" {
+			mark = got["--doclang-callout-"+kind+"-border"]
+		}
+		if mark == "" {
+			mark = alertMarkLiterals[kind]
+		}
+		if !reads(mark, minLargeContrast, bg) {
+			t.Errorf("%s: la marca %s no llega a 3:1 sobre %s", kind, mark, bg)
+		}
+		if _, set := got["--doclang-callout-"+kind+"-mark"]; set && reads(got["--doclang-callout-"+kind+"-border"], minLargeContrast, bg) {
+			t.Errorf("%s: se derivó la marca aunque el borde ya llega a 3:1", kind)
+		}
+	}
+	// Un tema que fija la marca gana.
+	vars := legacyProfessionalVars()
+	vars["--doclang-callout-warning-mark"] = "#ed8936"
+	if got := htmlThemeVariables(vars, true)["--doclang-callout-warning-mark"]; got != "#ed8936" {
+		t.Errorf("callout-warning-mark del tema = %q, want #ed8936", got)
+	}
+}
+
+// La línea de autor y fecha del bloque de título es texto: 4.5:1 sobre la
+// página. Con el gris del professional de antes (#718096 sobre blanco,
+// 4.02:1) toma el texto del tema; con uno que se lee, no se toca.
+func TestHTMLThemeVariables_TitleMetaReadable(t *testing.T) {
+	got := htmlThemeVariables(legacyProfessionalVars(), true)
+	if c := got["--doclang-title-meta-color"]; c != "#2c3e50" {
+		t.Errorf("title-meta-color = %q, want el texto del tema #2c3e50", c)
+	}
+	// Sin --doclang-text-light se pinta el literal, que tampoco llega.
+	if c := htmlThemeVariables(map[string]string{"--doclang-page-bg": "#ffffff", "--doclang-text-color": "#111111"}, true)["--doclang-title-meta-color"]; c != "#111111" {
+		t.Errorf("sin text-light: title-meta-color = %q, want #111111", c)
+	}
+	// En page-view el bloque va sobre el lienzo: se mide contra él también.
+	pv := map[string]string{"--doclang-page-bg": "#d0d0d0", "--doclang-page-surface-bg": "#ffffff", "--doclang-text-color": "#111111", "--doclang-text-light": "#666666"}
+	if c := htmlThemeVariables(pv, true)["--doclang-title-meta-color"]; c != "#111111" {
+		t.Errorf("lienzo gris: title-meta-color = %q, want #111111 (#666666 da 3.72:1 sobre #d0d0d0 y 5.74:1 sobre la hoja)", c)
+	}
+	ok := map[string]string{"--doclang-page-bg": "#ffffff", "--doclang-text-color": "#111111", "--doclang-text-light": "#4b5563"}
+	if c, set := htmlThemeVariables(ok, true)["--doclang-title-meta-color"]; set {
+		t.Errorf("text-light legible: se derivó title-meta-color = %q", c)
 	}
 }

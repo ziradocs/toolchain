@@ -48,7 +48,7 @@ func buildDOCXXML(t *testing.T, doc *ast.AST, opts GeneratorOptions) string {
 
 // TestDOCXGenerator_TitleMatchingFirstHeading_RendersOnce: el título del
 // front matter y el primer H1 iguales salen una sola vez, como Heading1, y
-// arriba del autor (en el lugar del título).
+// arriba de la línea de autor y fecha (en el lugar del título).
 func TestDOCXGenerator_TitleMatchingFirstHeading_RendersOnce(t *testing.T) {
 	xml := buildDOCXXML(t, astSingleSection("Mi  Proyecto", "mi proyecto"), GeneratorOptions{TOC: true})
 
@@ -60,7 +60,7 @@ func TestDOCXGenerator_TitleMatchingFirstHeading_RendersOnce(t *testing.T) {
 		t.Errorf("want exactly one Heading1, got %d", n)
 	}
 	heading := strings.Index(xml, `<w:pStyle w:val="Heading1">`)
-	author := strings.Index(xml, "Por: Ana")
+	author := strings.Index(xml, "<w:t>Ana</w:t>")
 	toc := strings.Index(xml, "TOC ")
 	if heading < 0 || author < 0 || toc < 0 || (heading >= author || author >= toc) {
 		t.Errorf("want Heading1 < author < TOC, got %d, %d, %d", heading, author, toc)
