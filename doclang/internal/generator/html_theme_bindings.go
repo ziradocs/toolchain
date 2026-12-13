@@ -728,8 +728,9 @@ func blackOrWhite(bg string) string {
 // el nuevo. Con solo el fondo, el texto es el blanco de antes si se lee (o
 // si el fondo no se puede medir, como un degradado), y si no, el texto del
 // cuerpo o el negro o el blanco. Con solo el texto, el fondo es el primero
-// de la tabla, la hoja o el color de vínculo del tema donde ese texto se
-// lea.
+// de la tabla, la hoja, el color de vínculo o el texto del cuerpo del tema
+// donde ese texto se lea, y si en ninguno se lee, el negro o el blanco (uno
+// de los dos da siempre al menos 4.5:1).
 func (d *themeDeriver) tableHeaderPair(text, tableBg, sheet string) {
 	bg, hasBg := d.get("table-header-bg")
 	fg, hasFg := d.get("table-header-color")
@@ -752,11 +753,14 @@ func (d *themeDeriver) tableHeaderPair(text, tableBg, sheet string) {
 			return
 		}
 		link, _ := d.get("link-color")
-		for _, c := range []string{tableBg, sheet, link} {
+		for _, c := range []string{tableBg, sheet, link, text} {
 			if c != "" && reads(fg, minTextContrast, c) {
 				d.set("table-header-bg", c)
 				return
 			}
+		}
+		if _, measurable := a11y.ContrastRatio(fg, "#000000"); measurable {
+			d.set("table-header-bg", blackOrWhite(fg))
 		}
 	}
 }

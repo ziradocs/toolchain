@@ -197,6 +197,92 @@ func TestDOCXCallouts_MixedContentStaysInOneBox(t *testing.T) {
 	}
 }
 
+// Treinta avisos uno dentro de otro se generan: el ancho de un bloque tiene
+// un piso, y ninguna tabla ni celda queda con ancho cero o negativo (docxgo
+// rechazaba la celda a los 23 niveles).
+func TestDOCXBoxes_DeepNestingKeepsPositiveWidths(t *testing.T) {
+	const levels = 30
+	var src strings.Builder
+	src.WriteString("# Anidados\n\n")
+	for i := 0; i < levels; i++ {
+		src.WriteString("::: info\nNivel " + strconv.Itoa(i) + "\n\n")
+	}
+	src.WriteString(strings.Repeat(":::\n\n", levels))
+	doc, _ := generateDocxFromSource(t, src.String(), GeneratorOptions{Theme: "professional"})
+	if n := strings.Count(doc, "<w:tbl>"); n != levels {
+		t.Fatalf("want %d nested boxes, got %d", levels, n)
+	}
+	if !strings.Contains(doc, ">Nivel "+strconv.Itoa(levels-1)+"<") {
+		t.Errorf("the innermost callout lost its text")
+	}
+	widths := regexp.MustCompile(`<w:(?:tblW|tcW) [^>]*w:w="(-?\d+)"`).FindAllStringSubmatch(doc, -1)
+	if len(widths) < 2*levels {
+		t.Fatalf("want a width per table and per cell, got %d", len(widths))
+	}
+	for _, m := range widths {
+		if w, _ := strconv.Atoi(m[1]); w < docxBoxMinWidth {
+			t.Errorf("box width %d twips, want at least %d", w, docxBoxMinWidth)
+		}
+	}
+}
+
+// docxBoxRows da, por cada fila de la tabla de afuera de un bloque, el texto
+// de sus párrafos en orden ("" el vacío) y "[tabla]" donde va una tabla
+// anidada.
+func docxBoxRows(box string) [][]string {
+	flat := "<w:tbl>" + regexp.MustCompile(`(?s)<w:tbl>.*?</w:tbl>`).ReplaceAllString(strings.TrimPrefix(box, "<w:tbl>"), "[tabla]")
+	var rows [][]string
+	for _, r := range regexp.MustCompile(`(?s)<w:tr>.*?</w:tr>`).FindAllString(flat, -1) {
+		var parts []string
+		for _, m := range regexp.MustCompile(`(?s)\[tabla\]|<w:p>.*?</w:p>`).FindAllString(r, -1) {
+			if m == "[tabla]" {
+				parts = append(parts, m)
+				continue
+			}
+			var text strings.Builder
+			for _, x := range regexp.MustCompile(`<w:t[^>]*>([^<]*)</w:t>`).FindAllStringSubmatch(m, -1) {
+				text.WriteString(x[1])
+			}
+			parts = append(parts, text.String())
+		}
+		rows = append(rows, parts)
+	}
+	return rows
+}
+
+// El aire que dejan los renderers después de una tabla, un bloque de código
+// o una lista no se queda en el bloque: ni una fila de puro párrafo vacío
+// después de una tabla anidada, ni un párrafo vacío al final de una fila.
+func TestDOCXBoxes_NoLeftoverAir(t *testing.T) {
+	const table = "| A | B |\n|---|---|\n| 1 | 2 |\n"
+	cases := []struct {
+		name, body string
+		want       [][]string
+	}{
+		{"tabla al final", "Texto.\n\n" + table, [][]string{{"Información: Texto."}, {"", "[tabla]", ""}}},
+		{"tabla y texto", "Texto.\n\n" + table + "\nFin.\n", [][]string{{"Información: Texto."}, {"", "[tabla]", ""}, {"", "Fin."}}},
+		{"código al final", "Texto.\n\n```bash\nmake\n```\n", [][]string{{"Información: Texto.", "make"}}},
+		{"lista al final", "Texto.\n\n- a\n- b\n", [][]string{{"Información: Texto.", "a", "b"}}},
+	}
+	for _, c := range cases {
+		doc, _ := generateDocxFromSource(t, "# Avisos\n\n::: info\n"+c.body+":::\n\nDespués.\n", GeneratorOptions{Theme: "professional"})
+		boxes := docxBoxes(doc)
+		if len(boxes) != 1 {
+			t.Fatalf("%s: want 1 box, got %d", c.name, len(boxes))
+		}
+		got := docxBoxRows(boxes[0].xml)
+		if len(got) != len(c.want) {
+			t.Errorf("%s: rows %q, want %q", c.name, got, c.want)
+			continue
+		}
+		for i := range got {
+			if strings.Join(got[i], "|") != strings.Join(c.want[i], "|") {
+				t.Errorf("%s: row %d is %q, want %q", c.name, i, got[i], c.want[i])
+			}
+		}
+	}
+}
+
 // Una celda de un bloque termina en un párrafo, también la que lleva una
 // tabla anidada (Word la rechaza si termina en una tabla).
 func TestDOCXBoxes_CellsEndWithParagraph(t *testing.T) {

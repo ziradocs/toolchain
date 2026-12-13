@@ -141,6 +141,47 @@ func TestHTMLThemeVariables_TableHeaderHalfPair(t *testing.T) {
 	}
 }
 
+// Un tema que define solo el texto del encabezado nunca queda ilegible: el
+// fondo que resulta (el derivado o, si no se deriva ninguno, el gris literal)
+// deja leer ese texto a 4.5:1, sea cual sea la paleta. Con un vínculo que no
+// lo deja leer (#3498db con blanco da 3.2:1) el fondo es el texto del cuerpo,
+// y sin ningún color del tema que sirva, el negro o el blanco.
+func TestHTMLThemeVariables_TableHeaderTextOnlyAlwaysReads(t *testing.T) {
+	palettes := map[string]map[string]string{
+		"clara":             {"--doclang-page-bg": "#ffffff", "--doclang-text-color": "#2c3e50", "--doclang-link-color": "#3498db"},
+		"clara sin texto":   {"--doclang-page-bg": "#ffffff", "--doclang-link-color": "#3498db"},
+		"clara, texto gris": {"--doclang-page-bg": "#fafafa", "--doclang-text-color": "#6b7280", "--doclang-link-color": "#60a5fa"},
+		"oscura":            {"--doclang-page-bg": "#0f172a", "--doclang-text-color": "#e2e8f0", "--doclang-link-color": "#93c5fd"},
+		"sin nada":          {},
+	}
+	fgs := []string{"#ffffff", "#f1f5f9", "#cbd5e1", "#9ca3af", "#777777", "#6b7280", "#374151", "#111827", "#000000"}
+	for name, palette := range palettes {
+		for _, fg := range fgs {
+			vars := map[string]string{"--doclang-table-header-color": fg}
+			for k, v := range palette {
+				vars[k] = v
+			}
+			got := htmlThemeVariables(vars, true)
+			if c := got["--doclang-table-header-color"]; c != fg {
+				t.Errorf("%s, texto %s: table-header-color = %q, el del tema no se toca", name, fg, c)
+			}
+			bg := got["--doclang-table-header-bg"]
+			if bg == "" {
+				bg = tableHeaderBgLiteral
+			}
+			if !reads(fg, minTextContrast, bg) {
+				t.Errorf("%s: el texto %s no se lee sobre el fondo del encabezado %s", name, fg, bg)
+			}
+		}
+	}
+	// El caso que lo destapó: blanco, hoja blanca y un vínculo que no deja
+	// leerlo. El fondo sale del tema (su texto), no un negro ajeno.
+	vars := map[string]string{"--doclang-page-bg": "#ffffff", "--doclang-text-color": "#2c3e50", "--doclang-link-color": "#3498db", "--doclang-table-header-color": "#ffffff"}
+	if bg := htmlThemeVariables(vars, true)["--doclang-table-header-bg"]; bg != "#2c3e50" {
+		t.Errorf("table-header-bg = %q, want el texto del tema #2c3e50", bg)
+	}
+}
+
 // Un tema externo que no define ninguna mitad del encabezado de la tabla lo
 // recibe de su propia paleta (el fondo de la tabla con un poco de su texto, y
 // su texto), claro u oscuro; antes recibía siempre el gris claro literal, una

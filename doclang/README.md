@@ -414,7 +414,8 @@ fixed colors. A variable the theme defines itself always wins.
     the old other half gets the missing one: with only a background, the text is the old white when it
     reads there or when the background cannot be measured, and otherwise the theme's text color or
     black or white; with only a text color that does not read on the gray, the background is the
-    first of the table, the page or the theme's link color where it reads.
+    first of the table, the page, the theme's link color or its text color where it reads, and
+    black or white when none of them does.
   - **The table of contents** gets `--doclang-toc-padding: 1.2em 1.5em` when its background
     (`--doclang-toc-bg`, or the literal `#f8f9fa`) is a color other than the page's, so its text
     does not touch the edge of its box.

@@ -43,6 +43,11 @@ const (
 	// docxBoxCellMargin es el margen izquierdo y derecho por omisión de una
 	// celda de Word.
 	docxBoxCellMargin = 108
+	// docxBoxMinWidth es el ancho mínimo de un bloque, en twips (media
+	// pulgada). Cada nivel de anidado le quita a lo de adentro los márgenes
+	// y el relleno de la celda; sin este piso, a los veintitantos niveles el
+	// ancho llega a cero y docxgo rechaza la celda.
+	docxBoxMinWidth = 720
 	// Un bloque corto no se parte entre hojas (cantSplit en su fila): hasta
 	// docxBoxKeepParagraphs párrafos y docxBoxKeepRunes caracteres en
 	// total, sin tablas, código ni imágenes adentro. Con 500 caracteres a
@@ -159,7 +164,7 @@ func (b *docxBoxDoc) Tables() []domain.Table {
 // el bloque para que el llamador retoque sus párrafos (la cursiva de la
 // cita).
 func (g *DOCXGenerator) renderBox(doc domain.Document, style docxBoxStyle, body func(box domain.Document) error) (*docxBoxDoc, error) {
-	width := int(g.contentWidthIn * 1440)
+	width := max(int(g.contentWidthIn*1440), docxBoxMinWidth)
 	table, err := doc.AddTable(1, 1)
 	if err != nil {
 		return nil, err
@@ -177,7 +182,7 @@ func (g *DOCXGenerator) renderBox(doc domain.Document, style docxBoxStyle, body 
 	// Lo de adentro (una tabla, una imagen) mide lo que queda entre los
 	// márgenes de la celda y el relleno.
 	prevWidth := g.contentWidthIn
-	g.contentWidthIn -= float64(2*(docxBoxCellMargin+docxBoxPadH)) / 1440
+	g.contentWidthIn = max(g.contentWidthIn-float64(2*(docxBoxCellMargin+docxBoxPadH))/1440, float64(docxBoxMinWidth)/1440)
 	targets := len(g.anchorTargets)
 	err = body(box)
 	g.contentWidthIn = prevWidth
