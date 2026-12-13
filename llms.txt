@@ -36,6 +36,7 @@ should be updated to point there instead — do not assume a
 - [DocLang flex syntax](https://github.com/ziradocs/toolchain/blob/main/llm-kit/reference/doclang-flex.md): the inferred, Markdown-shaped dialect and DocLang's default.
 - [DocLang strict syntax](https://github.com/ziradocs/toolchain/blob/main/llm-kit/reference/doclang-strict.md): the declared `SECTION`-based dialect, never normalized — the auditable form.
 - [DocLang frontmatter](https://github.com/ziradocs/toolchain/blob/main/docs/doclang/DOCLANG_FRONTMATTER.md)
+- [DocLang themes and layout](https://github.com/ziradocs/toolchain/blob/main/doclang/README.md#themes): the `--doclang-*` theme variables, the shared HTML/PDF layout, PDF page margins (`--doclang-print-page-margin`, overridden side by side by `page.margins`) and the title block drawn from `title`, `author` and `date`.
 
 ## Examples
 

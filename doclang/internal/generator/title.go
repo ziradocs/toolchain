@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/renderer"
 )
 
 // DocumentTitle resuelve el título de un documento para los metadatos de
@@ -89,6 +90,49 @@ func titleHeadingText(doc *ast.AST, heading string) string {
 		return heading
 	}
 	return fieldVariables(heading, flatVariables(doc.FrontMatter.BuildVariables()))
+}
+
+// documentTitleBlock es el bloque de título del HTML sin viewer y del PDF:
+// lo mismo que el DOCX pinta antes del índice (renderFrontMatter), con la
+// misma regla para no repetir el título cuando el primer encabezado dice lo
+// mismo (planDocumentTitle):
+//
+//   - el encabezado se eleva al lugar del título, con su ancla y su número,
+//     si no hay contenido antes de él;
+//   - si hay contenido antes, el título no se pinta y el encabezado se queda
+//     en su lugar;
+//   - si no, el `title:` declarado, leído como en el cuerpo (Markdown en
+//     línea y {{variables}}).
+//
+// Debajo van el autor y la fecha, los mismos campos que el DOCX. Devuelve
+// nil, sin bloque, si opts no lo pide (ver GeneratorOptions.TitleBlock),
+// si no hay front matter o si no queda nada que dibujar.
+//
+// Un título que no viene del front matter (el del primer `#` o el del nombre
+// del archivo, ver DocumentTitle) nunca se pinta: ya está en el cuerpo, o
+// no es del documento. Tampoco el de --title sobre una fuente sin front
+// matter: el pipeline no pide el bloque ahí (withTitle no prende nada más
+// que el título).
+func documentTitleBlock(doc *ast.AST, opts GeneratorOptions) *renderer.DocumentTitleBlock {
+	if !opts.TitleBlock || doc == nil || doc.FrontMatter == nil {
+		return nil
+	}
+	fm := doc.FrontMatter
+	sectionAnchors := renderer.DocumentSectionAnchors(doc, true)
+	plan := planDocumentTitle(doc, opts.Numbering, sectionAnchors, fm.BuildVariables())
+	block := &renderer.DocumentTitleBlock{Meta: []string{fm.Author, fm.Date}}
+	switch {
+	case plan.hoistedBlock >= 0:
+		block.HoistFirstSection = true
+	case plan.omitTitle:
+		// El mismo texto sale más abajo como encabezado de su sección.
+	case declaredTitle(fm):
+		block.Title = fm.Title
+	}
+	if !block.HoistFirstSection && block.Title == "" && strings.TrimSpace(fm.Author) == "" && strings.TrimSpace(fm.Date) == "" {
+		return nil
+	}
+	return block
 }
 
 // outputTitle es el título que usan el HTML, el PDF y el DOCX para sus

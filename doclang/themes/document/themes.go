@@ -22,47 +22,47 @@ func GetProfessionalTheme() Theme {
 			"--doclang-font-code":      "'Consolas', 'Monaco', 'Courier New', monospace",
 			"--doclang-font-heading":   "'Segoe UI', sans-serif",
 			"--doclang-font-size-base": "12pt",
-			"--doclang-line-height":    "1.7",
+			"--doclang-line-height":    "1.55",
 
 			// Headings - Modern corporate blue
-			"--doclang-h1-color":        "#1a202c",
-			"--doclang-h1-size":         "2.5em",
+			"--doclang-h1-color":        "#111827",
+			"--doclang-h1-size":         "1.9em",
 			"--doclang-h1-weight":       "700",
-			"--doclang-h1-border":       "3px solid",
-			"--doclang-h1-border-color": "#3498db",
-			"--doclang-h2-color":        "#2d3748",
-			"--doclang-h2-size":         "2em",
-			"--doclang-h3-color":        "#4a5568",
-			"--doclang-h3-size":         "1.5em",
-			"--doclang-h4-color":        "#718096",
-			"--doclang-h4-size":         "1.2em",
+			"--doclang-h1-border":       "1px solid",
+			"--doclang-h1-border-color": "#c9d0d9",
+			"--doclang-h2-color":        "#111827",
+			"--doclang-h2-size":         "1.42em",
+			"--doclang-h3-color":        "#1f2937",
+			"--doclang-h3-size":         "1.16em",
+			"--doclang-h4-color":        "#374151",
+			"--doclang-h4-size":         "1em",
 
 			// Text
-			"--doclang-text-color":       "#2c3e50",
-			"--doclang-text-light":       "#718096",
-			"--doclang-text-muted":       "#a0aec0",
-			"--doclang-link-color":       "#3498db",
-			"--doclang-link-hover-color": "#2980b9",
+			"--doclang-text-color":       "#1f2937",
+			"--doclang-text-light":       "#4b5563",
+			"--doclang-text-muted":       "#6b7280",
+			"--doclang-link-color":       "#1e4fa3",
+			"--doclang-link-hover-color": "#173d7f",
 
 			// Code
-			"--doclang-code-bg":           "#1e1e1e",
-			"--doclang-code-color":        "#d4d4d4",
-			"--doclang-code-inline-bg":    "#f6f8fa",
-			"--doclang-code-inline-color": "#e83e8c",
-			"--doclang-code-border":       "#e1e4e8",
+			"--doclang-code-bg":           "#f5f7f9",
+			"--doclang-code-color":        "#1f2937",
+			"--doclang-code-inline-bg":    "#eef1f4",
+			"--doclang-code-inline-color": "#1f2937",
+			"--doclang-code-border":       "#d9dee5",
 			"--doclang-code-font":         "'Consolas', 'Monaco', monospace",
 
 			// Tables
-			"--doclang-table-header-bg":    "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-			"--doclang-table-header-color": "#ffffff",
-			"--doclang-table-border":       "#e2e8f0",
-			"--doclang-table-hover-bg":     "#edf2f7",
-			"--doclang-table-stripe-bg":    "#f8fafc",
+			"--doclang-table-header-bg":    "#f1f3f6",
+			"--doclang-table-header-color": "#111827",
+			"--doclang-table-border":       "#d9dee5",
+			"--doclang-table-hover-bg":     "#f7f8fa",
+			"--doclang-table-stripe-bg":    "#ffffff",
 
 			// Blockquotes
-			"--doclang-quote-bg":     "#f8fafc",
-			"--doclang-quote-border": "#3498db",
-			"--doclang-quote-color":  "#4a5568",
+			"--doclang-quote-bg":     "#ffffff",
+			"--doclang-quote-border": "#9aa3af",
+			"--doclang-quote-color":  "#4b5563",
 
 			// Alerts
 			"--doclang-alert-info-bg":        "#ebf8ff",
@@ -76,21 +76,21 @@ func GetProfessionalTheme() Theme {
 			"--doclang-alert-danger-border":  "#e53e3e",
 
 			// TOC - Modern blue accents
-			"--doclang-toc-bg":               "#f8f9fa",
-			"--doclang-toc-border":           "#3498db",
-			"--doclang-toc-color":            "#2c3e50",
-			"--doclang-toc-title-color":      "#1a202c",
-			"--doclang-toc-link-color":       "#2c3e50",
-			"--doclang-toc-link-hover":       "#3498db",
-			"--doclang-toc-accent":           "#3498db",
-			"--doclang-toc-subsection-color": "#4a5568",
-			"--doclang-toc-border-nested":    "#cbd5e0",
+			"--doclang-toc-bg":               "#ffffff",
+			"--doclang-toc-border":           "#d9dee5",
+			"--doclang-toc-color":            "#1f2937",
+			"--doclang-toc-title-color":      "#111827",
+			"--doclang-toc-link-color":       "#1f2937",
+			"--doclang-toc-link-hover":       "#1e4fa3",
+			"--doclang-toc-accent":           "#1e4fa3",
+			"--doclang-toc-subsection-color": "#4b5563",
+			"--doclang-toc-border-nested":    "#d9dee5",
 
 			// Shadows & Effects
-			"--doclang-shadow-sm":     "0 1px 3px rgba(0,0,0,0.1)",
-			"--doclang-shadow-md":     "0 2px 4px rgba(0,0,0,0.1)",
-			"--doclang-shadow-lg":     "0 4px 6px rgba(0,0,0,0.1)",
-			"--doclang-border-radius": "6px",
+			"--doclang-shadow-sm":     "none",
+			"--doclang-shadow-md":     "none",
+			"--doclang-shadow-lg":     "none",
+			"--doclang-border-radius": "4px",
 
 			// Page View (no aplicables para este tema por defecto)
 			"--doclang-page-shadow":       "none",
@@ -99,6 +99,58 @@ func GetProfessionalTheme() Theme {
 			"--doclang-header-footer-bg":  "#fafafa",
 			"--doclang-header-height":     "0",
 			"--doclang-footer-height":     "0",
+
+			// Superficies y estructura (leídas por el CSS del documento)
+			"--doclang-text-align":             "left",
+			"--doclang-body-link-color":        "#1e4fa3",
+			"--doclang-code-inline-border":     "transparent",
+			"--doclang-code-block-border":      "#d9dee5",
+			"--doclang-table-header-rule":      "#9aa3af",
+			"--doclang-blockquote-bg":          "transparent",
+			"--doclang-blockquote-border":      "#9aa3af",
+			"--doclang-blockquote-color":       "#4b5563",
+			"--doclang-callout-info-bg":        "#f1f6fd",
+			"--doclang-callout-info-border":    "#1e4fa3",
+			"--doclang-callout-info-color":     "#1b3a6b",
+			"--doclang-callout-success-bg":     "#f1f8f3",
+			"--doclang-callout-success-border": "#2f7d4f",
+			"--doclang-callout-success-color":  "#1f4d33",
+			"--doclang-callout-warning-bg":     "#fdf7ec",
+			"--doclang-callout-warning-border": "#b7791f",
+			"--doclang-callout-warning-color":  "#6b4410",
+			"--doclang-callout-danger-bg":      "#fdf3f2",
+			"--doclang-callout-danger-border":  "#c0392b",
+			"--doclang-callout-danger-color":   "#7a1f16",
+			"--doclang-callout-tip-bg":         "#f6f4fb",
+			"--doclang-callout-tip-border":     "#6b4fb3",
+			"--doclang-callout-tip-color":      "#3f2f73",
+
+			// Vínculos en la cita, los avisos y la tabla: el azul del cuerpo
+			// (sin ellas, la cita y los avisos usaban el del navegador).
+			// 6.99:1 o más sobre cada uno de esos fondos.
+			"--doclang-blockquote-link-color":      "#1e4fa3",
+			"--doclang-callout-info-link-color":    "#1e4fa3",
+			"--doclang-callout-warning-link-color": "#1e4fa3",
+			"--doclang-callout-danger-link-color":  "#1e4fa3",
+			"--doclang-callout-success-link-color": "#1e4fa3",
+			"--doclang-callout-tip-link-color":     "#1e4fa3",
+			"--doclang-table-link-color":           "#1e4fa3",
+			"--doclang-table-stripe-link-color":    "#1e4fa3",
+			"--doclang-table-header-link-color":    "#1e4fa3",
+
+			// El rojo de [x]{.danger} (#dc2626) da 4.34:1 a 4.48:1 sobre el
+			// encabezado de la tabla y los avisos de este tema; este, del
+			// mismo tono, 5.16:1 o más.
+			"--doclang-table-header-ink-danger":    "#c81e1e",
+			"--doclang-callout-info-ink-danger":    "#c81e1e",
+			"--doclang-callout-success-ink-danger": "#c81e1e",
+			"--doclang-callout-danger-ink-danger":  "#c81e1e",
+			"--doclang-callout-tip-ink-danger":     "#c81e1e",
+
+			"--doclang-checklist-checked": "#1e4fa3",
+			"--doclang-print-padding":     "0",
+			"--doclang-print-page-margin": "20mm 22mm 20mm 22mm",
+			"--doclang-print-font-size":   "10.5pt",
 		},
 	}
 }
@@ -123,6 +175,7 @@ func GetAcademicTheme() Theme {
 			"--doclang-font-code":      "'Courier New', 'Courier', monospace",
 			"--doclang-font-size-base": "11pt",
 			"--doclang-line-height":    "1.8", // Más espaciado para lectura
+			"--doclang-text-align":     "justify",
 
 			// Headings - Classic black con numeración romana
 			"--doclang-h1-color":        "#000000",
@@ -177,6 +230,7 @@ func GetAcademicTheme() Theme {
 
 			// TOC - Academic formal style
 			"--doclang-toc-bg":               "#f5f5f5",
+			"--doclang-toc-padding":          "1.2em 1.5em", // con fondo propio, el texto no toca su borde
 			"--doclang-toc-border":           "#000000",
 			"--doclang-toc-color":            "#333333",
 			"--doclang-toc-title-color":      "#000000",
@@ -277,6 +331,7 @@ func GetTechnicalTheme() Theme {
 
 			// TOC - Technical monospace style
 			"--doclang-toc-bg":               "#f0f0f0",
+			"--doclang-toc-padding":          "1.2em 1.5em", // con fondo propio, el texto no toca su borde
 			"--doclang-toc-border":           "#000000",
 			"--doclang-toc-color":            "#000000",
 			"--doclang-toc-title-color":      "#000000",
@@ -388,6 +443,7 @@ func GetPageViewTheme() Theme {
 
 			// TOC - Office style
 			"--doclang-toc-bg":               "#fafafa",
+			"--doclang-toc-padding":          "1.2em 1.5em", // con fondo propio, el texto no toca su borde
 			"--doclang-toc-border":           "#4472c4",
 			"--doclang-toc-color":            "#000000",
 			"--doclang-toc-title-color":      "#1f4788",

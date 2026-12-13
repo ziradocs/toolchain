@@ -4,6 +4,10 @@
 package generator
 
 import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 
 	"go.ziradocs.com/core/v2/ast"
@@ -15,7 +19,7 @@ import (
 func TestResolvePDFOptions_Nil(t *testing.T) {
 	logger := newTestLogger()
 
-	got := resolvePDFOptions(nil, logger)
+	got := resolvePDFOptions(nil, nil, logger)
 	want := chromium.DefaultPDFOptions()
 
 	if got != want {
@@ -32,7 +36,7 @@ func TestResolvePDFOptions_Nil(t *testing.T) {
 func TestResolvePDFOptions_Size(t *testing.T) {
 	logger := newTestLogger()
 
-	got := resolvePDFOptions(&ast.PageConfig{Size: "Letter"}, logger)
+	got := resolvePDFOptions(&ast.PageConfig{Size: "Letter"}, nil, logger)
 
 	if got.PaperWidth != 8.5 || got.PaperHeight != 11 {
 		t.Errorf("PaperWidth/PaperHeight = %v/%v, want 8.5/11 for Letter", got.PaperWidth, got.PaperHeight)
@@ -53,7 +57,7 @@ func TestResolvePDFOptions_Size(t *testing.T) {
 func TestResolvePDFOptions_UnknownSizeWarnsAndKeepsDefault(t *testing.T) {
 	logger := newTestLogger()
 
-	got := resolvePDFOptions(&ast.PageConfig{Size: "Carta"}, logger)
+	got := resolvePDFOptions(&ast.PageConfig{Size: "Carta"}, nil, logger)
 	def := chromium.DefaultPDFOptions()
 
 	if got.PaperWidth != def.PaperWidth || got.PaperHeight != def.PaperHeight {
@@ -71,7 +75,7 @@ func TestResolvePDFOptions_MarginsAllSides(t *testing.T) {
 
 	got := resolvePDFOptions(&ast.PageConfig{
 		Margins: &ast.PageMargins{Top: "1in", Right: "2in", Bottom: "3in", Left: "4in"},
-	}, logger)
+	}, nil, logger)
 
 	if got.MarginTop != 1 || got.MarginRight != 2 || got.MarginBottom != 3 || got.MarginLeft != 4 {
 		t.Errorf("margins = %+v, want top=1 right=2 bottom=3 left=4", got)
@@ -93,7 +97,7 @@ func TestResolvePDFOptions_MarginsPartialSideKeepsDefaultForOthers(t *testing.T)
 
 	got := resolvePDFOptions(&ast.PageConfig{
 		Margins: &ast.PageMargins{Top: "1in"},
-	}, logger)
+	}, nil, logger)
 
 	if got.MarginTop != 1 {
 		t.Errorf("MarginTop = %v, want 1 (declared)", got.MarginTop)
@@ -111,7 +115,7 @@ func TestResolvePDFOptions_UnrecognizedMarginUnitWarnsAndKeepsDefault(t *testing
 
 	got := resolvePDFOptions(&ast.PageConfig{
 		Margins: &ast.PageMargins{Top: "5furlongs"},
-	}, logger)
+	}, nil, logger)
 
 	if got.MarginTop != def.MarginTop {
 		t.Errorf("MarginTop = %v, want the 0.4in default for an unrecognized unit", got.MarginTop)
@@ -129,10 +133,159 @@ func TestResolvePDFOptions_UnrecognizedMarginUnitWarnsAndKeepsDefault(t *testing
 func TestResolvePDFOptions_PreservesScaleField(t *testing.T) {
 	logger := newTestLogger()
 
-	got := resolvePDFOptions(&ast.PageConfig{Size: "A4", Margins: &ast.PageMargins{Top: "1in"}}, logger)
+	got := resolvePDFOptions(&ast.PageConfig{Size: "A4", Margins: &ast.PageMargins{Top: "1in"}}, nil, logger)
 	def := chromium.DefaultPDFOptions()
 
 	if got.Scale != def.Scale {
 		t.Errorf("Scale = %v, want the untouched default %v", got.Scale, def.Scale)
+	}
+}
+
+// Los márgenes del tema (--doclang-print-page-margin) siguen el atajo margin
+// de CSS: de una a cuatro longitudes.
+func TestResolvePDFOptions_ThemeMarginShorthand(t *testing.T) {
+	const mm = 1 / 25.4
+	cases := []struct {
+		raw  string
+		want [4]float64 // arriba, derecha, abajo, izquierda
+	}{
+		{"20mm", [4]float64{20 * mm, 20 * mm, 20 * mm, 20 * mm}},
+		{"20mm 24mm", [4]float64{20 * mm, 24 * mm, 20 * mm, 24 * mm}},
+		{"1in 0.5in 2in", [4]float64{1, 0.5, 2, 0.5}},
+		{"20mm 22mm 18mm 24mm", [4]float64{20 * mm, 22 * mm, 18 * mm, 24 * mm}},
+		{"0 1in", [4]float64{0, 1, 0, 1}},
+	}
+	for _, c := range cases {
+		logger := newTestLogger()
+		got := resolvePDFOptions(nil, map[string]string{"--doclang-print-page-margin": c.raw}, logger)
+		sides := [4]float64{got.MarginTop, got.MarginRight, got.MarginBottom, got.MarginLeft}
+		for i := range sides {
+			if !near(sides[i], c.want[i]) {
+				t.Errorf("%q: márgenes %v, want %v", c.raw, sides, c.want)
+				break
+			}
+		}
+		if len(logger.warns) != 0 {
+			t.Errorf("%q: avisos inesperados %v", c.raw, logger.warns)
+		}
+	}
+}
+
+// Un valor que no se entiende se avisa una vez y quedan los márgenes por
+// defecto, los cuatro.
+func TestResolvePDFOptions_InvalidThemeMarginWarnsAndKeepsDefault(t *testing.T) {
+	def := chromium.DefaultPDFOptions()
+	for _, raw := range []string{"", "auto", "20mm 5furlongs", "1in 1in 1in 1in 1in", "-5mm", "20"} {
+		logger := newTestLogger()
+		got := resolvePDFOptions(nil, map[string]string{"--doclang-print-page-margin": raw}, logger)
+		if got != def {
+			t.Errorf("%q: %+v, want los márgenes por defecto", raw, got)
+		}
+		if len(logger.warns) != 1 {
+			t.Errorf("%q: want un aviso, hubo %v", raw, logger.warns)
+		}
+	}
+}
+
+// Un cero vale sin unidad (0, 0.0) y con ella (0mm, 0in), como en CSS.
+func TestResolvePDFOptions_ThemeMarginZeroForms(t *testing.T) {
+	for _, raw := range []string{"0", "0.0", "0mm", "0 0.0 0mm 0in"} {
+		logger := newTestLogger()
+		got := resolvePDFOptions(nil, map[string]string{"--doclang-print-page-margin": raw}, logger)
+		if got.MarginTop != 0 || got.MarginRight != 0 || got.MarginBottom != 0 || got.MarginLeft != 0 || len(logger.warns) != 0 {
+			t.Errorf("%q: %+v, avisos %v; want márgenes en cero sin aviso", raw, got, logger.warns)
+		}
+	}
+}
+
+// Un margen del tema que deja el papel resuelto sin área de contenido
+// (izquierda más derecha, o arriba más abajo, igual o mayor que el papel) se
+// avisa y se ignora. El papel es el del front matter si lo declara. Al
+// front matter no se le aplica esta regla.
+func TestResolvePDFOptions_ThemeMarginWithoutContentArea(t *testing.T) {
+	def := chromium.DefaultPDFOptions()
+	cases := []struct {
+		raw  string
+		page *ast.PageConfig
+	}{
+		{"0.5in 4.25in", nil},                           // 8.5in de ancho: A4 mide 8.27in
+		{"150mm 10mm", nil},                             // 300mm de alto: A4 mide 297mm
+		{"1in 4.25in", &ast.PageConfig{Size: "Letter"}}, // 8.5in, justo el ancho de Letter
+	}
+	for _, c := range cases {
+		logger := newTestLogger()
+		got := resolvePDFOptions(c.page, map[string]string{"--doclang-print-page-margin": c.raw}, logger)
+		want := def
+		if c.page != nil {
+			want.PaperWidth, want.PaperHeight = got.PaperWidth, got.PaperHeight
+		}
+		if got != want || len(logger.warns) != 1 {
+			t.Errorf("%q: %+v, avisos %v; want los márgenes por defecto y un aviso", c.raw, got, logger.warns)
+		}
+	}
+	// Casi todo el papel, pero con área: se aplica.
+	got := resolvePDFOptions(nil, map[string]string{"--doclang-print-page-margin": "1in 4in"}, newTestLogger())
+	if !near(got.MarginLeft, 4) || !near(got.MarginRight, 4) {
+		t.Errorf("1in 4in: izquierda %v, derecha %v; want 4 y 4", got.MarginLeft, got.MarginRight)
+	}
+	// page.margins del front matter no pasa por esta regla.
+	got = resolvePDFOptions(&ast.PageConfig{Margins: &ast.PageMargins{Left: "5in", Right: "5in"}}, nil, newTestLogger())
+	if !near(got.MarginLeft, 5) || !near(got.MarginRight, 5) {
+		t.Errorf("front matter 5in y 5in: %v y %v, no debe cambiar", got.MarginLeft, got.MarginRight)
+	}
+}
+
+// page.margins del front matter gana sobre el tema, lado por lado: el lado
+// que el front matter no declara conserva el del tema.
+func TestResolvePDFOptions_FrontMatterMarginsWinOverTheme(t *testing.T) {
+	theme := map[string]string{"--doclang-print-page-margin": "1in 2in"}
+	got := resolvePDFOptions(&ast.PageConfig{Margins: &ast.PageMargins{Top: "0.5in", Left: "0.25in"}}, theme, newTestLogger())
+	if !near(got.MarginTop, 0.5) || !near(got.MarginLeft, 0.25) {
+		t.Errorf("front matter: arriba %v, izquierda %v; want 0.5 y 0.25", got.MarginTop, got.MarginLeft)
+	}
+	if !near(got.MarginBottom, 1) || !near(got.MarginRight, 2) {
+		t.Errorf("tema: abajo %v, derecha %v; want 1 y 2", got.MarginBottom, got.MarginRight)
+	}
+}
+
+var pdfPageRe = regexp.MustCompile(`/Type\s*/Page[^s]`)
+
+// Un tema externo con la variable la aplica al PDF de verdad (Chromium): con
+// márgenes de 3in el mismo texto ocupa más páginas que con los de siempre.
+// El front matter, con page.margins, vuelve a los de siempre.
+func TestPDF_ThemePageMarginApplied(t *testing.T) {
+	if testing.Short() {
+		t.Skip("needs Chromium")
+	}
+	body := strings.Repeat("Un párrafo de relleno para llenar varias páginas del documento.\n\n", 120)
+	pages := func(src string, vars map[string]string) int {
+		t.Helper()
+		out := filepath.Join(t.TempDir(), "out.pdf")
+		opts := GeneratorOptions{Format: "pdf", ThemeVariables: vars, ThemeExternal: vars != nil}
+		doc := parseDocLang(t, src)
+		if doc.FrontMatter != nil {
+			opts.Page = doc.FrontMatter.Page
+		}
+		if err := New(newTestLogger()).Generate(doc, out, opts); err != nil {
+			if strings.Contains(err.Error(), "hromium") {
+				t.Skipf("no Chromium: %v", err)
+			}
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(pdfPageRe.FindAll(data, -1))
+	}
+	src := "# Relleno\n\n" + body
+	wide := map[string]string{"--doclang-print-page-margin": "3in"}
+	plain, themed := pages(src, nil), pages(src, wide)
+	if plain == 0 || themed <= plain {
+		t.Errorf("páginas con los márgenes de siempre %d, con 3in del tema %d: want más con el tema", plain, themed)
+	}
+	fm := "---\ntitle: Relleno\npage:\n  margins: 0.4in\n---\n\n" + src
+	if got := pages(fm, wide); got != plain {
+		t.Errorf("page.margins del front matter no ganó sobre el tema: %d páginas, want %d", got, plain)
 	}
 }

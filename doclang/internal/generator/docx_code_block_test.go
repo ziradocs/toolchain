@@ -46,8 +46,10 @@ func TestDOCXGenerator_CodeGroup_HasThemeBackground(t *testing.T) {
 	}
 	doc.ContentBlocks[0].Elements = append(doc.ContentBlocks[0].Elements, group)
 
+	// El fondo es el del tema (professional), no un color fijo.
+	bg := GetStyleForTheme("professional", newTestLogger()).CodeBlockBg
 	xml := buildDOCXXML(t, doc, GeneratorOptions{})
-	if n := strings.Count(xml, `w:fill="1E1E1E"`); n != 3 {
+	if n := strings.Count(xml, `w:fill="`+bg+`"`); n != 3 {
 		t.Errorf("want 3 shaded lines in the code group, got %d", n)
 	}
 }

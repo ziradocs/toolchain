@@ -4,6 +4,8 @@
 package generator
 
 import (
+	"fmt"
+
 	"go.ziradocs.com/core/v2/util"
 )
 
@@ -15,6 +17,10 @@ type DOCXStyle struct {
 	FontSizeBase   string
 	FontSizeCode   string
 	CodeFontFamily string
+
+	// Título del front matter (medios puntos). Va arriba de la línea de
+	// autor y fecha, como el bloque de título del HTML y el PDF.
+	TitleSize string
 
 	// Headings
 	H1Size        string
@@ -51,22 +57,83 @@ type DOCXStyle struct {
 	// Table
 	TableHeaderColor   string
 	TableHeaderBg      string
+	TableHeaderRule    string // regla bajo la fila de encabezado, más marcada que el borde
 	TableBorderColor   string
 	TableStripeEnabled bool
 	TableStripeBg      string // Fondo de las filas pares cuando TableStripeEnabled
 
-	// Special Blocks
-	InfoColor    string
-	WarningColor string
-	DangerColor  string
-	SuccessColor string
-	TipColor     string
+	// Cita: barra izquierda, texto y fondo ("" es sin fondo).
+	QuoteBorderColor string
+	QuoteColor       string
+	QuoteBg          string
+
+	// Avisos (bloques especiales), uno por tipo. Un tipo desconocido usa
+	// el de info.
+	CalloutInfo    DOCXCallout
+	CalloutWarning DOCXCallout
+	CalloutDanger  DOCXCallout
+	CalloutSuccess DOCXCallout
+	CalloutTip     DOCXCallout
+}
+
+// DOCXCallout son los colores de un tipo de aviso: la barra izquierda, el
+// fondo, el texto del cuerpo ("" es el TextColor del tema) y el de su título
+// o etiqueta.
+type DOCXCallout struct {
+	Bar   string
+	Bg    string
+	Ink   string
+	Label string
+}
+
+// legacyCallouts son los colores que los avisos del DOCX tenían fijos para
+// todos los temas (el color del título y un fondo que no se pintaba).
+// academic, technical y page-view los conservan en la barra: solo cambia la
+// estructura del aviso (barra, fondo y etiqueta en negritas, sin emoji). La
+// etiqueta va sobre el fondo del aviso, donde el color de la barra no se lee
+// (FF9800 da 1.97:1 sobre FFF3E0), así que toma el mismo tono oscurecido
+// (legacyCallout).
+var legacyCallouts = struct{ info, warning, danger, success, tip DOCXCallout }{
+	info:    legacyCallout("1F77B4", "E6F4FF"),
+	warning: legacyCallout("FF9800", "FFF3E0"),
+	danger:  legacyCallout("F44336", "FFEBEE"),
+	success: legacyCallout("4CAF50", "E8F5E9"),
+	tip:     legacyCallout("9C27B0", "F3E5F5"),
+}
+
+// legacyCallout es un aviso con barra bar sobre el fondo bg y la etiqueta en
+// el tono de la barra, oscurecido hasta leerse sobre bg.
+func legacyCallout(bar, bg string) DOCXCallout {
+	return DOCXCallout{Bar: bar, Bg: bg, Label: docxReadableShade(bar, bg)}
+}
+
+// docxReadableShade es color oscurecido con su mismo tono (los tres canales
+// por el mismo factor, de 1% en 1%) hasta llegar a 4.5:1 sobre bg, el mínimo
+// del cuerpo; color tal cual si ya llega. Así 1F77B4 queda 1E73AF, FF9800
+// A16000, F44336 C8372C y 4CAF50 367C39 sobre sus fondos.
+func docxReadableShade(color, bg string) string {
+	var r, g, b int
+	if _, err := fmt.Sscanf(color, "%02x%02x%02x", &r, &g, &b); err != nil {
+		return color
+	}
+	for step := 100; step >= 0; step-- {
+		f := float64(step) / 100
+		c := fmt.Sprintf("%02X%02X%02X", int(float64(r)*f+0.5), int(float64(g)*f+0.5), int(float64(b)*f+0.5))
+		if contrastAtLeast(c, "#"+bg, docxMinBodyRatio) {
+			return c
+		}
+	}
+	return "000000"
 }
 
 // GetStyleForTheme retorna los estilos DOCX basados en el tema HTML
 func GetStyleForTheme(themeName string, logger util.Logger) DOCXStyle {
 	switch themeName {
 	case "professional":
+		// Los mismos valores que el tema professional de
+		// themes/document/themes.go (grises neutros con acento azul). Los
+		// tamaños siguen la escala del PDF (título 2.5em, h1 1.9em, h2
+		// 1.42em, h3 1.16em) sobre el cuerpo de 11 pt.
 		return DOCXStyle{
 			// Typography - Segoe UI modern
 			FontFamily:     "Segoe UI",
@@ -75,53 +142,57 @@ func GetStyleForTheme(themeName string, logger util.Logger) DOCXStyle {
 			FontSizeCode:   "20", // 10pt for code
 			CodeFontFamily: "Consolas",
 
-			// Headings - Modern blue theme
-			H1Size:        "56", // 28pt
-			H1Color:       "1A202C",
+			TitleSize: "52", // 26pt
+
+			H1Size:        "40", // 20pt
+			H1Color:       "111827",
 			H1Bold:        true,
-			H1SpaceBefore: "480", // 24pt (24 * 20 twips)
-			H1SpaceAfter:  "240", // 12pt (12 * 20 twips)
-			H2Size:        "48",  // 24pt
-			H2Color:       "2D3748",
+			H1SpaceBefore: "440", // 22pt
+			H1SpaceAfter:  "160", // 8pt
+			H2Size:        "30",  // 15pt
+			H2Color:       "111827",
 			H2Bold:        true,
-			H2SpaceBefore: "240", // 12pt
-			H2SpaceAfter:  "120", // 6pt
-			H3Size:        "40",  // 20pt
-			H3Color:       "4A5568",
+			H2SpaceBefore: "320", // 16pt
+			H2SpaceAfter:  "100", // 5pt
+			H3Size:        "25",  // 12.5pt
+			H3Color:       "1F2937",
 			H3Bold:        true,
-			H3SpaceBefore: "240", // 12pt
-			H3SpaceAfter:  "120", // 6pt
-			H4Size:        "36",  // 18pt
-			H4Color:       "718096",
+			H3SpaceBefore: "260", // 13pt
+			H3SpaceAfter:  "80",  // 4pt
+			H4Size:        "22",  // 11pt
+			H4Color:       "374151",
 			H4Bold:        true,
-			H4SpaceBefore: "120", // 6pt
-			H4SpaceAfter:  "120", // 6pt
+			H4SpaceBefore: "200", // 10pt
+			H4SpaceAfter:  "60",  // 3pt
 
 			// Text
-			TextColor:       "2C3E50",
-			TextLightColor:  "718096",
-			LinkColor:       "3498DB", // Professional blue
-			TextSpaceAfter:  "120",    // 6pt después de párrafos
-			ListIndent:      "720",    // 0.5" indentación para listas
-			CodeInlineColor: "E83E8C",
-			CodeBlockColor:  "D4D4D4",
-			CodeBlockBg:     "1E1E1E",
+			TextColor:       "1F2937",
+			TextLightColor:  "4B5563",
+			LinkColor:       "1E4FA3",
+			TextSpaceAfter:  "120", // 6pt después de párrafos
+			ListIndent:      "720", // 0.5" indentación para listas
+			CodeInlineColor: "1F2937",
+			CodeBlockColor:  "1F2937",
+			CodeBlockBg:     "F5F7F9",
 
-			// Table - Gradient purple (use single color)
-			TableHeaderColor: "FFFFFF",
-			// 5A67D8 en vez del 667EEA del gradiente: con texto blanco en
-			// negrita de 11 pt, 667EEA daba 3.7:1 y no llegaba a WCAG AA.
-			TableHeaderBg:      "5A67D8",
-			TableBorderColor:   "CBD5E0",
-			TableStripeEnabled: true,
-			TableStripeBg:      "F7FAFC",
+			// Tabla: encabezado plano, sin filas alternas.
+			TableHeaderColor:   "111827",
+			TableHeaderBg:      "F1F3F6",
+			TableHeaderRule:    "9AA3AF",
+			TableBorderColor:   "D9DEE5",
+			TableStripeEnabled: false,
+			TableStripeBg:      "FFFFFF",
 
-			// Special Blocks - Modern colors
-			InfoColor:    "2C5282", // Blue
-			WarningColor: "ED8936", // Orange
-			DangerColor:  "E53E3E", // Red
-			SuccessColor: "38A169", // Green
-			TipColor:     "805AD5", // Purple
+			// Cita con barra y sin fondo.
+			QuoteBorderColor: "9AA3AF",
+			QuoteColor:       "4B5563",
+
+			// Avisos: --doclang-callout-<tipo>-{border,bg,color}.
+			CalloutInfo:    DOCXCallout{Bar: "1E4FA3", Bg: "F1F6FD", Ink: "1B3A6B", Label: "1B3A6B"},
+			CalloutWarning: DOCXCallout{Bar: "B7791F", Bg: "FDF7EC", Ink: "6B4410", Label: "6B4410"},
+			CalloutDanger:  DOCXCallout{Bar: "C0392B", Bg: "FDF3F2", Ink: "7A1F16", Label: "7A1F16"},
+			CalloutSuccess: DOCXCallout{Bar: "2F7D4F", Bg: "F1F8F3", Ink: "1F4D33", Label: "1F4D33"},
+			CalloutTip:     DOCXCallout{Bar: "6B4FB3", Bg: "F6F4FB", Ink: "3F2F73", Label: "3F2F73"},
 		}
 
 	case "academic":
@@ -132,6 +203,8 @@ func GetStyleForTheme(themeName string, logger util.Logger) DOCXStyle {
 			FontSizeBase:   "22", // 11pt for content
 			FontSizeCode:   "20", // 10pt for code
 			CodeFontFamily: "Courier New",
+
+			TitleSize: "44", // el tamaño de H1, como antes
 
 			// Headings - Classic black
 			H1Size:        "44", // 22pt
@@ -168,16 +241,21 @@ func GetStyleForTheme(themeName string, logger util.Logger) DOCXStyle {
 			// Table - Classic black
 			TableHeaderColor:   "FFFFFF",
 			TableHeaderBg:      "333333",
+			TableHeaderRule:    "CCCCCC",
 			TableBorderColor:   "CCCCCC",
 			TableStripeEnabled: true,
 			TableStripeBg:      "F5F5F5",
 
-			// Special Blocks - Subtle colors
-			InfoColor:    "004080",
-			WarningColor: "EF6C00",
-			DangerColor:  "C62828",
-			SuccessColor: "2E7D32",
-			TipColor:     "666666",
+			// Cita: la barra del --doclang-quote-border del tema; el texto,
+			// el de siempre.
+			QuoteBorderColor: "666666",
+			QuoteColor:       "333333",
+
+			CalloutInfo:    legacyCallouts.info,
+			CalloutWarning: legacyCallouts.warning,
+			CalloutDanger:  legacyCallouts.danger,
+			CalloutSuccess: legacyCallouts.success,
+			CalloutTip:     legacyCallouts.tip,
 		}
 
 	case "technical":
@@ -188,6 +266,8 @@ func GetStyleForTheme(themeName string, logger util.Logger) DOCXStyle {
 			FontSizeBase:   "22", // 11pt for content
 			FontSizeCode:   "22", // 11pt for code (same)
 			CodeFontFamily: "Courier New",
+
+			TitleSize: "36", // el tamaño de H1, como antes
 
 			// Headings - Minimal
 			H1Size:        "36", // 18pt
@@ -224,16 +304,19 @@ func GetStyleForTheme(themeName string, logger util.Logger) DOCXStyle {
 			// Table - Terminal style
 			TableHeaderColor:   "00FF00", // Green terminal
 			TableHeaderBg:      "000000",
+			TableHeaderRule:    "333333",
 			TableBorderColor:   "333333",
 			TableStripeEnabled: true,
 			TableStripeBg:      "F0F0F0",
 
-			// Special Blocks - Simple
-			InfoColor:    "666666",
-			WarningColor: "FF8800",
-			DangerColor:  "CC0000",
-			SuccessColor: "00AA00",
-			TipColor:     "000000",
+			QuoteBorderColor: "666666",
+			QuoteColor:       "1A1A1A",
+
+			CalloutInfo:    legacyCallouts.info,
+			CalloutWarning: legacyCallouts.warning,
+			CalloutDanger:  legacyCallouts.danger,
+			CalloutSuccess: legacyCallouts.success,
+			CalloutTip:     legacyCallouts.tip,
 		}
 
 	case "page-view":
@@ -244,6 +327,8 @@ func GetStyleForTheme(themeName string, logger util.Logger) DOCXStyle {
 			FontSizeBase:   "22", // 11pt for content
 			FontSizeCode:   "20", // 10pt for code
 			CodeFontFamily: "Consolas",
+
+			TitleSize: "44", // el tamaño de H1, como antes
 
 			// Headings - Word blue
 			H1Size:        "44",     // 22pt
@@ -280,20 +365,40 @@ func GetStyleForTheme(themeName string, logger util.Logger) DOCXStyle {
 			// Table - Office blue
 			TableHeaderColor:   "FFFFFF",
 			TableHeaderBg:      "2F5597", // Office blue, un tono más oscuro (4472C4 queda en 4.4:1 con blanco)
+			TableHeaderRule:    "8EAADB",
 			TableBorderColor:   "8EAADB",
 			TableStripeEnabled: true,
 			TableStripeBg:      "D9E2F3",
 
-			// Special Blocks - Office colors
-			InfoColor:    "31708F",
-			WarningColor: "8A6D3B",
-			DangerColor:  "A94442",
-			SuccessColor: "3C763D",
-			TipColor:     "31708F",
+			QuoteBorderColor: "0563C1",
+			QuoteColor:       "000000",
+
+			CalloutInfo:    legacyCallouts.info,
+			CalloutWarning: legacyCallouts.warning,
+			CalloutDanger:  legacyCallouts.danger,
+			CalloutSuccess: legacyCallouts.success,
+			CalloutTip:     legacyCallouts.tip,
 		}
 
 	default:
 		logger.Warn("DOCX_STYLES", "Unknown theme '%s', using professional", themeName)
 		return GetStyleForTheme("professional", logger)
+	}
+}
+
+// callout son los colores del aviso de tipo kind (un tipo desconocido usa
+// los de info).
+func (s DOCXStyle) callout(kind string) DOCXCallout {
+	switch kind {
+	case "warning":
+		return s.CalloutWarning
+	case "danger":
+		return s.CalloutDanger
+	case "success":
+		return s.CalloutSuccess
+	case "tip":
+		return s.CalloutTip
+	default:
+		return s.CalloutInfo
 	}
 }

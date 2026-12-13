@@ -4,6 +4,7 @@
 package generator
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -38,9 +39,23 @@ func TestDOCXGenerator_Table_Styled(t *testing.T) {
 		if !strings.Contains(xml, "<w:tblBorders>") || !strings.Contains(xml, `w:color="`+s.TableBorderColor+`"`) {
 			t.Errorf("%s: table borders missing", theme)
 		}
-		// Filas de datos 0,1,2: solo la del medio va con banda.
-		if n := strings.Count(xml, `w:fill="`+s.TableStripeBg+`"`); n != 3 {
-			t.Errorf("%s: want one banded row (3 cells), got %d cells", theme, n)
+		// Filas de datos 0,1,2: solo la del medio va con banda, en los temas
+		// que alternan filas. professional ya no alterna: ninguna fila lleva
+		// fondo.
+		want := 3
+		if !s.TableStripeEnabled {
+			want = 0
+		}
+		if n := strings.Count(xml, `w:fill="`+s.TableStripeBg+`"`); n != want {
+			t.Errorf("%s: want %d banded cells, got %d", theme, want, n)
+		}
+		// La fila de encabezado va alineada abajo, con la regla debajo.
+		rule := regexp.MustCompile(`<w:tcBorders>\s*<w:bottom w:val="single" w:sz="12" w:color="` + s.TableHeaderRule + `"></w:bottom>\s*</w:tcBorders>`)
+		if n := len(rule.FindAllString(xml, -1)); n != 3 {
+			t.Errorf("%s: want the header rule on 3 header cells, got %d", theme, n)
+		}
+		if n := strings.Count(xml, `<w:vAlign w:val="bottom">`); n != 3 {
+			t.Errorf("%s: want 3 header cells aligned to the bottom, got %d", theme, n)
 		}
 	}
 

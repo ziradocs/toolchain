@@ -154,7 +154,7 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 		showFooter = footerCfg.Enabled
 	}
 
-	renderOpts := pdfDocumentOptions(opts, title)
+	renderOpts := pdfDocumentOptions(doc, opts, title)
 
 	// Con header/footer, Chromium imprime su texto en el margen, que un tema
 	// externo puede pintar (--doclang-print-margin-bg): el texto toma un
@@ -216,7 +216,7 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 	}
 
 	// 3. Convertir HTML a PDF
-	pdfOpts := resolvePDFOptions(opts.Page, p.logger)
+	pdfOpts := resolvePDFOptions(opts.Page, opts.ThemeVariables, p.logger)
 
 	pdfOpts.DisplayHeaderFooter = showHeader || showFooter
 	if pdfOpts.DisplayHeaderFooter {
@@ -393,8 +393,9 @@ const (
 
 // pdfDocumentOptions arma las opciones del HTML que se imprime a PDF. Está
 // aparte para poder probar sin Chromium que el PDF recibe las variables del
-// tema con las superficies derivadas (htmlThemeVariables).
-func pdfDocumentOptions(opts GeneratorOptions, title string) renderer.DocumentHTMLOptions {
+// tema con las superficies derivadas (htmlThemeVariables) y el bloque de
+// título (documentTitleBlock).
+func pdfDocumentOptions(doc *ast.AST, opts GeneratorOptions, title string) renderer.DocumentHTMLOptions {
 	const offlineMode = pdfOfflineMode
 	const offlinePlantUMLFormat = pdfOfflinePlantUMLFormat
 	return renderer.DocumentHTMLOptions{
@@ -406,7 +407,8 @@ func pdfDocumentOptions(opts GeneratorOptions, title string) renderer.DocumentHT
 		Theme:              opts.Theme,
 		ThemeVariables:     htmlThemeVariables(opts.ThemeVariables, opts.ThemeExternal),
 		DiagramThemeColors: resolveDiagramThemeColors(opts.ThemeVariables),
-		InteractiveViewer:  false,          // No viewer en PDF
+		InteractiveViewer:  false, // No viewer en PDF
+		TitleBlock:         documentTitleBlock(doc, opts),
 		Watermark:          opts.Watermark, // watermark: front matter (issue #179)
 		EmbedAssets:        true,
 		PlantUMLMode:       offlineMode,

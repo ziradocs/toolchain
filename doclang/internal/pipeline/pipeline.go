@@ -542,6 +542,12 @@ func Generate(log util.Logger, p *Prepared, inputFile string, opts GenerateOptio
 		return err
 	}
 
+	// El bloque de título del HTML sin viewer y del PDF (título, autor y
+	// fecha) sale cuando la fuente trae front matter, como el TOC y la
+	// numeración; se decide antes de withTitle por la misma razón: --title
+	// sobre una fuente sin front matter cambia el título y nada más.
+	titleBlock := doc.FrontMatter != nil
+
 	// El título de --title entra recién acá, con el TOC y la numeración ya
 	// resueltos sobre la fuente tal cual (ver withTitle).
 	doc = withTitle(doc, title)
@@ -567,6 +573,7 @@ func Generate(log util.Logger, p *Prepared, inputFile string, opts GenerateOptio
 		TOC:               tocEnabled,
 		TOCDepth:          tocDepth,
 		Numbering:         numberingEnabled,
+		TitleBlock:        titleBlock,
 		Title:             generator.DocumentTitle(doc, inputFile), // title:, primer `#` o nombre del archivo (issue #553)
 		PageBreaks:        opts.PageBreaks,
 		Page:              pageConfig,         // page: front matter (size/margins), PDF only — see resolvePDFOptions

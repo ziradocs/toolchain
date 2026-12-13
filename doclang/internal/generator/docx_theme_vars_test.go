@@ -21,22 +21,23 @@ import (
 var embeddedDOCXThemes = []string{"professional", "academic", "technical", "page-view"}
 
 // Huellas (sha256 de fmt.Sprintf("%#v", DOCXStyle)) de los 4 temas embebidos,
-// calculadas con el código de origin/main antes de este cambio.
+// calculadas con el rediseño del DOCX (avisos y citas en bloque, regla bajo
+// el encabezado de tabla, paleta de professional).
 var embeddedStyleFingerprints = map[string]string{
-	"professional": "dbd839a45393454744a0a69aa0e01885a260b409fb9b989fec0547550d1ef0b0",
-	"academic":     "15cc2f3097b68707567d930bbafc4dac6f64b6e5989910e3a592f9f0fbd1a11c",
-	"technical":    "3f237fefd476de5afe19e507ab2ec6706ea463099553b304df6af694af029615",
-	"page-view":    "011b3bd5bb5d62b317be3dac90ad440429120faad65f055bbff5dcc2569c1a26",
+	"professional": "42e5db7a4325aece2cbd5a73be04dbf4e2ec7fe2c4bf7aa37be1b5de5dc40696",
+	"academic":     "06a8010c722bb1f5fcca7fc4ff0f962f6005bc5d7164cb276dd0efc1cc48279c",
+	"technical":    "5a1162e0705a098c74626fc3f729e872ce8067c8d85b86a1d6c818504a2c980e",
+	"page-view":    "fa49faf180193b20eedb2e0762f5a7ea84b664fe91f5827a959d1e812923ebcb",
 }
 
 func styleFingerprint(s DOCXStyle) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%#v", s))))
 }
 
-// Los 4 temas embebidos deben producir el mismo DOCX que en origin/main: el
-// estilo coincide con la huella fija y el document.xml con el golden generado
-// en origin/main (testdata/docx_theme_<tema>.xml), con o sin las variables del
-// tema en las opciones (el pipeline las pasa siempre).
+// Los 4 temas embebidos no cambian sin querer: el estilo coincide con la
+// huella fija y el document.xml con el golden (testdata/docx_theme_<tema>.xml,
+// regenerado con el rediseño del DOCX tras revisar su diff), con o sin las
+// variables del tema en las opciones (el pipeline las pasa siempre).
 func TestDOCXEmbeddedThemes_Unchanged(t *testing.T) {
 	for _, name := range embeddedDOCXThemes {
 		theme := document.GetTheme(name)
@@ -52,7 +53,7 @@ func TestDOCXEmbeddedThemes_Unchanged(t *testing.T) {
 		}
 		for label, o := range map[string]GeneratorOptions{"theme only": {Theme: name}, "with variables": opts} {
 			if got := buildDOCXXML(t, docxThemeSample(), o); got != string(golden) {
-				t.Errorf("%s (%s): document.xml differs from the origin/main golden", name, label)
+				t.Errorf("%s (%s): document.xml differs from the golden", name, label)
 			}
 		}
 	}
@@ -105,11 +106,16 @@ func TestDOCXExternalTheme_UsesThemeVariables(t *testing.T) {
 		"TableHeaderColor": {s.TableHeaderColor, "FEFEFE"},
 		"TableBorderColor": {s.TableBorderColor, "ABCDEF"},
 		"TableStripeBg":    {s.TableStripeBg, "F1E9F7"},
-		"InfoColor":        {s.InfoColor, "123ABC"},
-		"WarningColor":     {s.WarningColor, "B45309"},
-		"DangerColor":      {s.DangerColor, "D00D00"},
-		"SuccessColor":     {s.SuccessColor, "0B8B0B"},
-		"TipColor":         {s.TipColor, "6A5ACD"},
+		// Sin --doclang-table-header-rule, la regla es el borde del tema.
+		"TableHeaderRule": {s.TableHeaderRule, "ABCDEF"},
+		// --doclang-alert-info-color es el texto del aviso (y su etiqueta);
+		// el borde de los demás, su barra.
+		"CalloutInfo.Ink":    {s.CalloutInfo.Ink, "123ABC"},
+		"CalloutInfo.Label":  {s.CalloutInfo.Label, "123ABC"},
+		"CalloutWarning.Bar": {s.CalloutWarning.Bar, "B45309"},
+		"CalloutDanger.Bar":  {s.CalloutDanger.Bar, "D00D00"},
+		"CalloutSuccess.Bar": {s.CalloutSuccess.Bar, "0B8B0B"},
+		"CalloutTip.Bar":     {s.CalloutTip.Bar, "6A5ACD"},
 	}
 	for field, c := range checks {
 		if c[0] != c[1] {
@@ -121,8 +127,13 @@ func TestDOCXExternalTheme_UsesThemeVariables(t *testing.T) {
 	if s.H1Size != pro.H1Size || s.H1SpaceBefore != pro.H1SpaceBefore || !s.H1Bold ||
 		s.FontSizeBase != pro.FontSizeBase || s.FontSizeCode != pro.FontSizeCode ||
 		s.TextSpaceAfter != pro.TextSpaceAfter || s.ListIndent != pro.ListIndent ||
-		s.TableStripeEnabled != pro.TableStripeEnabled {
+		s.TitleSize != pro.TitleSize {
 		t.Errorf("sizes/spacing/bold should come from professional: %+v", s)
+	}
+	// professional no alterna filas; el tema define su fila alterna y la
+	// conserva.
+	if pro.TableStripeEnabled || !s.TableStripeEnabled {
+		t.Errorf("stripe enabled: professional %v, theme %v; want false, true", pro.TableStripeEnabled, s.TableStripeEnabled)
 	}
 	if got := styleFromThemeVariables(map[string]string{}, newTestLogger()); got != pro {
 		t.Errorf("a theme with no variables should equal professional")
@@ -156,24 +167,35 @@ func TestDOCXExternalTheme_XMLContainsThemeValues(t *testing.T) {
 }
 
 // Los bloques especiales de un tema externo usan las variables de alerta, en
-// el document.xml real; los de un embebido conservan sus colores.
+// el document.xml real: el texto de info en sus runs y el borde de los demás
+// en su barra (el borde izquierdo de la tabla del aviso, como el borde del
+// aviso en el HTML; antes era el color del título). Los de un embebido
+// conservan los suyos.
 func TestDOCXExternalTheme_SpecialBlocksUseAlertVariables(t *testing.T) {
 	xml := buildDOCXXML(t, docxThemeSample(), externalOpts(externalThemeVars()))
-	for _, c := range []string{"123ABC", "B45309", "D00D00", "0B8B0B", "6A5ACD"} {
-		if !strings.Contains(xml, `w:val="`+c+`"`) {
-			t.Errorf("special block color %s missing from document.xml", c)
+	if !strings.Contains(xml, `w:val="123ABC"`) {
+		t.Errorf("info text color 123ABC missing from document.xml")
+	}
+	for _, c := range []string{"B45309", "D00D00", "0B8B0B", "6A5ACD"} {
+		if !strings.Contains(xml, `<w:left w:val="single" w:sz="18" w:color="`+c+`">`) {
+			t.Errorf("special block bar %s missing from document.xml", c)
 		}
 	}
-	// Los colores cableados de blockConfig ya no salen en un tema externo.
+	// Los colores fijos de antes ya no salen en un tema externo.
 	for _, c := range []string{"1F77B4", "FF9800", "F44336", "4CAF50", "9C27B0"} {
-		if strings.Contains(xml, `w:val="`+c+`"`) {
+		if strings.Contains(xml, c) {
 			t.Errorf("hardcoded block color %s still used by an external theme", c)
 		}
 	}
-	// Un embebido sigue con blockConfig (FF9800 es el warning).
-	emb := buildDOCXXML(t, docxThemeSample(), GeneratorOptions{Theme: "professional"})
-	if !strings.Contains(emb, `w:val="FF9800"`) || strings.Contains(emb, "B45309") {
-		t.Errorf("embedded theme special blocks changed")
+	// academic sigue con los colores de siempre en la barra (FF9800 es el
+	// warning) y professional con los suyos.
+	emb := buildDOCXXML(t, docxThemeSample(), GeneratorOptions{Theme: "academic"})
+	if !strings.Contains(emb, `w:color="FF9800"`) || strings.Contains(emb, "B45309") {
+		t.Errorf("academic special blocks changed")
+	}
+	pro := buildDOCXXML(t, docxThemeSample(), GeneratorOptions{Theme: "professional"})
+	if !strings.Contains(pro, `w:color="B7791F"`) || strings.Contains(pro, "FF9800") {
+		t.Errorf("professional special blocks do not use its palette")
 	}
 }
 
@@ -240,9 +262,9 @@ func TestDOCXExternalTheme_DarkAlertColorsDropped(t *testing.T) {
 			t.Errorf("light color %s reached the document", bad)
 		}
 	}
-	for _, c := range []string{pro.InfoColor, pro.WarningColor, pro.DangerColor, pro.SuccessColor, pro.TipColor} {
-		if !strings.Contains(xml, `w:val="`+c+`"`) {
-			t.Errorf("professional block color %s missing", c)
+	for _, c := range []DOCXCallout{pro.CalloutInfo, pro.CalloutWarning, pro.CalloutDanger, pro.CalloutSuccess, pro.CalloutTip} {
+		if !strings.Contains(xml, `w:val="`+c.Label+`"`) || !strings.Contains(xml, `w:color="`+c.Bar+`"`) {
+			t.Errorf("professional block colors %+v missing", c)
 		}
 	}
 }
@@ -405,6 +427,23 @@ func TestDOCXExternalTheme_HostileValuesFallBackToProfessional(t *testing.T) {
 		"--doclang-alert-danger-border":  "",
 		"--doclang-alert-success-border": "var(--x)",
 		"--doclang-alert-tip-border":     "red; }",
+		// Los nombres de superficie que el DOCX lee desde el rediseño.
+		"--doclang-alert-info-bg":         "var(--x)",
+		"--doclang-alert-warning-color":   "rgb(1,2,3)",
+		"--doclang-alert-tip-bg":          "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
+		"--doclang-callout-info-bg":       "url(x)",
+		"--doclang-callout-info-color":    `#000"><w:b/>`,
+		"--doclang-callout-warning-color": `#000" w:val="x`,
+		"--doclang-callout-danger-border": "red; }",
+		"--doclang-callout-success-bg":    "#ggg",
+		"--doclang-callout-tip-border":    "var(--x)",
+		"--doclang-blockquote-bg":         "#ggg",
+		"--doclang-blockquote-color":      "url(x)",
+		"--doclang-blockquote-border":     `#000"><w:b/>`,
+		"--doclang-quote-bg":              "red; }",
+		"--doclang-quote-color":           "var(--x)",
+		"--doclang-quote-border":          "rgb(1,2,3)",
+		"--doclang-table-header-rule":     `#000" w:val="x`,
 	}
 	if s := styleFromThemeVariables(hostile, newTestLogger()); s != pro {
 		t.Fatalf("hostile values must fall back to professional.\n got: %+v\nwant: %+v", s, pro)

@@ -285,7 +285,7 @@ func TestMarkdownRepeatedSectionDeclaresAnchorOnlyWhenTargeted(t *testing.T) {
 	}
 }
 
-// Título elevado en DOCX (planDOCXTitle): con `title: 概要` y un `# 概要` que
+// Título elevado en DOCX (planDocumentTitle): con `title: 概要` y un `# 概要` que
 // dice lo mismo, el primer encabezado sale en el lugar del título y lleva el
 // marcador del id de esa sección (seccion), no el que deriva el título solo
 // (vacío). [x](#seccion) va a ese marcador, _Toc0, y no a otro.

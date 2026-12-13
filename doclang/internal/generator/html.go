@@ -133,6 +133,14 @@ func (h *HTMLGenerator) Generate(doc *ast.AST, outputFile string, opts Generator
 		WebPQuality: opts.WebPQuality, // 🆕 Calidad WebP (1-100)
 	}
 
+	// Bloque de título (documentTitleBlock): solo en la página sin viewer,
+	// la misma que se imprime a PDF. El viewer interactivo (que doclang
+	// build usa cuando hay índice) no cambia: su barra lateral es el índice
+	// y el cuerpo empieza en la primera sección, como antes.
+	if !opts.InteractiveViewer {
+		renderOpts.TitleBlock = documentTitleBlock(doc, opts)
+	}
+
 	// ctx controla el rendering offline de mermaid/chart/map/plantuml (issue
 	// #92); se arma explícitamente acá (issue #134/G1b) en vez de que
 	// GenerateDocumentHTML lo construya internamente a partir de

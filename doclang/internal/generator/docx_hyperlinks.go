@@ -50,6 +50,10 @@ type docxAnchorTarget struct {
 	para    domain.Paragraph
 	anchor  string
 	labeled bool
+	// nested es un encabezado dentro de un aviso o una cita (docx_box.go):
+	// está en una celda, donde docxgo no pone marcadores, así que
+	// resolveAnchorLinks le da el suyo.
+	nested bool
 }
 
 // docxURLScheme reconoce un destino con esquema (RFC 3986). Un destino
@@ -137,9 +141,6 @@ func (g *DOCXGenerator) withLabelAnchor(doc domain.Document, label string, numbe
 // sin marcador no lleva a ningún lado. Un objeto etiquetado recibe su
 // marcador solo si un link llega a él.
 func (g *DOCXGenerator) resolveAnchorLinks(doc domain.Document) {
-	if len(g.anchorLinks) == 0 {
-		return
-	}
 	tocName := map[domain.Paragraph]string{}
 	headings := 0
 	for _, p := range doc.Paragraphs() {
@@ -149,6 +150,29 @@ func (g *DOCXGenerator) resolveAnchorLinks(doc domain.Document) {
 		}
 		tocName[p] = fmt.Sprintf("_Toc%d", headings)
 		headings++
+	}
+	// Un encabezado dentro de un aviso o una cita está en una celda: docxgo
+	// solo marca los párrafos del cuerpo, así que aquí recibe su _Toc, con
+	// los números que siguen a los del cuerpo, aunque ningún vínculo llegue
+	// a él (como los del cuerpo).
+	for _, t := range g.anchorTargets {
+		if !t.nested || t.labeled {
+			continue
+		}
+		if _, done := tocName[t.para]; done {
+			continue
+		}
+		bookmarkable, ok := t.para.(interface{ SetBookmark(id, name string) })
+		if !ok {
+			continue
+		}
+		name := fmt.Sprintf("_Toc%d", headings)
+		bookmarkable.SetBookmark(fmt.Sprintf("%d", headings), name)
+		tocName[t.para] = name
+		headings++
+	}
+	if len(g.anchorLinks) == 0 {
+		return
 	}
 	first := map[string]docxAnchorTarget{}
 	firstHeading := map[string]docxAnchorTarget{}

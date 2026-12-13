@@ -126,8 +126,30 @@ var StandardVariables = append([]string{
 	"--doclang-header-height",
 	"--doclang-footer-height",
 
-	// Superficies del HTML/PDF (opcionales). Ningún tema embebido las define;
-	// para un tema externo, doclang deriva las que falten de las de arriba
+	// Estructura del HTML/PDF (opcionales). Sin ellas se pinta el diseño
+	// común: texto alineado a la izquierda (antes, justificado), índice sin
+	// relleno y sin salto de hoja después (antes, siempre en hoja propia), y
+	// las demás caen en otra variable del tema. Para un tema externo,
+	// doclang deriva solo --doclang-toc-padding, cuando el índice tiene un
+	// fondo que se distingue de la página.
+	"--doclang-text-align",
+	"--doclang-title-size",
+	"--doclang-toc-padding",
+	"--doclang-toc-rule",
+	"--doclang-toc-break-after",
+	"--doclang-checklist-border",
+	"--doclang-checklist-checked",
+	"--doclang-code-inline-border",
+	"--doclang-code-block-border",
+	"--doclang-table-header-rule",
+	"--doclang-print-padding",
+	"--doclang-print-font-size",
+	"--doclang-print-page-margin",
+
+	// Superficies del HTML/PDF (opcionales). De los temas embebidos solo
+	// professional define algunas (los vínculos, la cita, los avisos y
+	// tintas); para un tema externo, doclang deriva las
+	// que falten de las de arriba
 	// (internal/generator/html_theme_bindings.go). El README de doclang
 	// documenta el fallback y el origen de cada una.
 	"--doclang-body-link-color",
@@ -175,6 +197,12 @@ var StandardVariables = append([]string{
 	"--doclang-table-header-link-color",
 	"--doclang-table-link-color",
 	"--doclang-table-stripe-link-color",
+	"--doclang-callout-info-mark",
+	"--doclang-callout-warning-mark",
+	"--doclang-callout-danger-mark",
+	"--doclang-callout-success-mark",
+	"--doclang-callout-tip-mark",
+	"--doclang-title-meta-color",
 }, inks.Variables()...)
 
 // RequiredVariables lista las variables CSS que son OBLIGATORIAS en todo tema
