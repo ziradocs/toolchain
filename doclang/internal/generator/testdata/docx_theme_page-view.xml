@@ -493,6 +493,7 @@
         <w:tblBorders>
           <w:left w:val="single" w:sz="18" w:color="1F77B4"></w:left>
         </w:tblBorders>
+        <w:tblLayout w:type="fixed"></w:tblLayout>
         <w:tblLook w:val="04A0"></w:tblLook>
       </w:tblPr>
       <w:tblGrid>
@@ -544,6 +545,7 @@
         <w:tblBorders>
           <w:left w:val="single" w:sz="18" w:color="FF9800"></w:left>
         </w:tblBorders>
+        <w:tblLayout w:type="fixed"></w:tblLayout>
         <w:tblLook w:val="04A0"></w:tblLook>
       </w:tblPr>
       <w:tblGrid>
@@ -595,6 +597,7 @@
         <w:tblBorders>
           <w:left w:val="single" w:sz="18" w:color="F44336"></w:left>
         </w:tblBorders>
+        <w:tblLayout w:type="fixed"></w:tblLayout>
         <w:tblLook w:val="04A0"></w:tblLook>
       </w:tblPr>
       <w:tblGrid>
@@ -646,6 +649,7 @@
         <w:tblBorders>
           <w:left w:val="single" w:sz="18" w:color="4CAF50"></w:left>
         </w:tblBorders>
+        <w:tblLayout w:type="fixed"></w:tblLayout>
         <w:tblLook w:val="04A0"></w:tblLook>
       </w:tblPr>
       <w:tblGrid>
@@ -697,6 +701,7 @@
         <w:tblBorders>
           <w:left w:val="single" w:sz="18" w:color="9C27B0"></w:left>
         </w:tblBorders>
+        <w:tblLayout w:type="fixed"></w:tblLayout>
         <w:tblLook w:val="04A0"></w:tblLook>
       </w:tblPr>
       <w:tblGrid>

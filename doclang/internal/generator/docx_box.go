@@ -24,6 +24,10 @@ import (
 //
 // El costo: Word y un lector de pantalla ven una tabla de una celda.
 //
+// La tabla de un bloque va con ancho fijo (w:tblLayout fixed): el texto que
+// no se puede partir (una URL, un identificador) se parte en la celda en vez
+// de ensanchar la caja más allá de la hoja.
+//
 // El contenido se escribe con los mismos renderers que una sección, sobre
 // docxBoxDoc, un domain.Document que manda los párrafos a la celda. Una
 // celda de docxgo escribe primero todos sus párrafos y después sus tablas,
@@ -271,6 +275,14 @@ func (g *DOCXGenerator) renderBox(doc domain.Document, style docxBoxStyle, body 
 		Left: domain.BorderStyle{Style: domain.BorderSingle, Width: docxBoxBarSz, Color: g.parseColor(style.bar)},
 	}); err != nil {
 		return fmt.Errorf("invalid box border: %w", err)
+	}
+	// Ancho fijo siempre: con autoajuste, una URL o un identificador largo
+	// adentro ensanchaba la caja y Word la recortaba en el borde de la
+	// hoja, y una tabla de ancho fijo dentro de la caja tampoco se contenía
+	// si la caja de afuera no lo era. Donde el contenido ya cabía, la caja
+	// sale igual.
+	if err := table.SetLayout(domain.TableLayoutFixed); err != nil {
+		return fmt.Errorf("invalid box layout: %w", err)
 	}
 	box := &docxBoxDoc{Document: doc, g: g, table: table, style: style, ink: g.style.TextColor, width: width, rowParas: map[int][]domain.Paragraph{}}
 
