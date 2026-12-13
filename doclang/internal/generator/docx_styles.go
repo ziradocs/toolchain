@@ -21,6 +21,9 @@ type DOCXStyle struct {
 	// Título del front matter (medios puntos). Va arriba de la línea de
 	// autor y fecha, como el bloque de título del HTML y el PDF.
 	TitleSize string
+	// TitleBold es el peso del título: aparte de H1Bold, como en el HTML
+	// (--doclang-title-weight y --doclang-h1-weight).
+	TitleBold bool
 
 	// Headings
 	H1Size        string
@@ -58,6 +61,7 @@ type DOCXStyle struct {
 	TableHeaderColor   string
 	TableHeaderBg      string
 	TableHeaderRule    string // regla bajo la fila de encabezado, más marcada que el borde
+	TableBottomRule    string // regla que cierra la tabla bajo su última fila ("" es el borde)
 	TableBorderColor   string
 	TableStripeEnabled bool
 	TableStripeBg      string // Fondo de las filas pares cuando TableStripeEnabled
@@ -143,6 +147,7 @@ func GetStyleForTheme(themeName string, logger util.Logger) DOCXStyle {
 			CodeFontFamily: "Consolas",
 
 			TitleSize: "52", // 26pt
+			TitleBold: true,
 
 			H1Size:        "40", // 20pt
 			H1Color:       "111827",
@@ -205,6 +210,7 @@ func GetStyleForTheme(themeName string, logger util.Logger) DOCXStyle {
 			CodeFontFamily: "Courier New",
 
 			TitleSize: "44", // el tamaño de H1, como antes
+			TitleBold: true,
 
 			// Headings - Classic black
 			H1Size:        "44", // 22pt
@@ -268,6 +274,7 @@ func GetStyleForTheme(themeName string, logger util.Logger) DOCXStyle {
 			CodeFontFamily: "Courier New",
 
 			TitleSize: "36", // el tamaño de H1, como antes
+			TitleBold: true,
 
 			// Headings - Minimal
 			H1Size:        "36", // 18pt
@@ -329,6 +336,7 @@ func GetStyleForTheme(themeName string, logger util.Logger) DOCXStyle {
 			CodeFontFamily: "Consolas",
 
 			TitleSize: "44", // el tamaño de H1, como antes
+			TitleBold: true,
 
 			// Headings - Word blue
 			H1Size:        "44",     // 22pt

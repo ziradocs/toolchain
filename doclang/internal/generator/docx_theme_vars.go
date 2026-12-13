@@ -4,10 +4,13 @@
 package generator
 
 import (
+	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"go.ziradocs.com/core/v2/a11y"
+	"go.ziradocs.com/core/v2/renderer"
 	"go.ziradocs.com/core/v2/util"
 )
 
@@ -16,12 +19,14 @@ import (
 // Los temas embebidos (professional, academic, technical, page-view) tienen un
 // DOCXStyle cableado en docx_styles.go. Un tema externo (JSON cargado por
 // themes/document/loader.go) solo trae variables CSS --doclang-*; aquí se
-// traducen a un DOCXStyle partiendo de professional. Tamaños, espaciados y
-// negritas no se derivan del tema: salen de professional.
+// traducen a un DOCXStyle partiendo de professional. Tamaños y espaciados no
+// se derivan del tema: salen de professional. Las negritas del título y de
+// h1 a h4 salen de los pesos del tema (docxBoldFromWeight).
 //
 // Los valores terminan interpolados en XML de Word, así que nada pasa sin
-// sanearse: los colores solo se aceptan como #rgb o #rrggbb, y las fuentes
-// como una familia de letras, dígitos, espacio y guion.
+// sanearse: los colores solo se aceptan como #rgb o #rrggbb, las fuentes
+// como una familia de letras, dígitos, espacio y guion, y un peso solo
+// decide si hay negrita o no.
 
 var (
 	themeHexColorRe  = regexp.MustCompile(`^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$`)
@@ -74,6 +79,105 @@ func sanitizeThemeFont(value string) (string, bool) {
 		return family, true
 	}
 	return "", false
+}
+
+// docxBoldFromWeight traduce el valor de una variable de peso del tema
+// (--doclang-title-weight, --doclang-h1-weight a --doclang-h4-weight) a la
+// negrita de Word, que no tiene pesos intermedios: de 600 (seminegrita) en
+// adelante es negrita, y abajo de 600 no. Sigue lo que el CSS del documento
+// hace con el mismo valor en font-weight: var(--doclang-hN-weight, <respaldo>):
+//
+//   - Un "!important" al final es la marca de importancia de la declaración,
+//     no parte del valor: "900 !important" pesa 900.
+//   - En estos casos el var() del CSS toma su respaldo, o el valor sale de una
+//     cuenta o de otra variable que aquí no se resuelve, y ok es false: queda
+//     la negrita de professional. Un valor que el saneador rechaza (no se
+//     escribe en el CSS); un "!" que no es el "!important" del final, que
+//     invalida la declaración de la variable; una palabra clave de CSS
+//     (initial, inherit, unset, revert, revert-layer), que deja la variable
+//     sin valor; y cualquier función (var(), calc(), min(), ...).
+//   - Un número de 1 a 1000, normal (400), bold (700), y bolder y lighter
+//     contra el 400 del cuerpo (700 y 100).
+//   - Cualquier otro valor (vacío, con unidades, fuera de 1 a 1000) hace
+//     inválida la declaración en el CSS y el encabezado toma el peso del
+//     cuerpo, 400, así que aquí no es negrita.
+func docxBoldFromWeight(name, value string) (bold, ok bool) {
+	safe, accepted := renderer.SanitizeCSSCustomProperty(name, value)
+	if !accepted {
+		return false, false
+	}
+	v := strings.ToLower(strings.TrimSpace(safe))
+	if i := strings.LastIndexByte(v, '!'); i >= 0 && strings.TrimSpace(v[i+1:]) == "important" {
+		v = strings.TrimSpace(v[:i])
+	}
+	switch {
+	case cssWideKeyword[v], strings.ContainsAny(v, "(!"):
+		return false, false
+	case v == "bold" || v == "bolder":
+		return true, true
+	case v == "normal" || v == "lighter":
+		return false, true
+	}
+	n, err := strconv.ParseFloat(v, 64)
+	if err != nil || !(n >= 1 && n <= 1000) { // también descarta NaN
+		return false, true
+	}
+	return n >= 600, true
+}
+
+// cssWideKeyword son las palabras clave que CSS acepta en cualquier
+// propiedad. En una variable la dejan sin valor, y el var() toma su respaldo.
+var cssWideKeyword = map[string]bool{
+	"initial": true, "inherit": true, "unset": true, "revert": true, "revert-layer": true,
+}
+
+// docxThemeRuleColor es el color de una regla del tema en el DOCX: el valor
+// pasa por el mismo saneador que en el CSS, por la misma lista de funciones
+// de color (docxColorCall) y luego por a11y.ParseColor, que entiende hex,
+// nombres y esas funciones. Un color con transparencia, currentcolor o un
+// var() no dan regla: Word no tiene alfa ni de dónde resolverlos.
+func docxThemeRuleColor(name, value string) (string, bool) {
+	safe, ok := renderer.SanitizeCSSCustomProperty(name, value)
+	if !ok {
+		return "", false
+	}
+	safe = strings.TrimSpace(safe)
+	if strings.Contains(safe, "(") && !docxColorCall(safe) {
+		return "", false
+	}
+	r, g, b, ok := a11y.ParseColor(safe)
+	if !ok {
+		return "", false
+	}
+	return fmt.Sprintf("%02X%02X%02X", r, g, b), true
+}
+
+// docxColorCall es la misma revisión que hace el CSS del documento en core
+// (documentColorFunctions y cssColorArgs): una sola llamada a una función de
+// color de CSS, con comas solo en rgb(), rgba(), hsl() y hsla(), y sin comas
+// con tres componentes antes del "/" del alfa. a11y.ParseColor lee además
+// hsv() o "rgb(255 0 0 1)", que el navegador descarta.
+func docxColorCall(v string) bool {
+	v = strings.ToLower(v)
+	open := strings.IndexByte(v, '(')
+	if open <= 0 || strings.IndexByte(v, ')') != len(v)-1 {
+		return false
+	}
+	name, args := v[:open], v[open+1:len(v)-1]
+	switch name {
+	case "rgb", "rgba", "hsl", "hsla":
+		if strings.Contains(args, ",") {
+			return true
+		}
+	case "hwb", "lab", "lch", "oklab", "oklch":
+		if strings.Contains(args, ",") {
+			return false
+		}
+	default:
+		return false
+	}
+	components, _, _ := strings.Cut(args, "/")
+	return len(strings.Fields(components)) == 3
 }
 
 // splitCSSFamilies parte un stack CSS en sus familias, respetando las comillas.
@@ -198,6 +302,31 @@ func styleFromThemeVariables(vars map[string]string, logger util.Logger) DOCXSty
 		style.TableHeaderRule = style.TableBorderColor
 	}
 	color(&style.TableHeaderRule, "--doclang-table-header-rule")
+	// La regla que cierra la tabla: solo si el tema le da un color, como el
+	// CSS (con las diferencias de docxThemeRuleColor).
+	if v, ok := vars["--doclang-table-bottom-rule"]; ok {
+		if c, ok := docxThemeRuleColor("--doclang-table-bottom-rule", v); ok {
+			style.TableBottomRule = c
+		}
+	}
+
+	// Pesos del título y de h1 a h4 (docxBoldFromWeight).
+	for _, w := range []struct {
+		dst  *bool
+		name string
+	}{
+		{&style.TitleBold, "--doclang-title-weight"},
+		{&style.H1Bold, "--doclang-h1-weight"},
+		{&style.H2Bold, "--doclang-h2-weight"},
+		{&style.H3Bold, "--doclang-h3-weight"},
+		{&style.H4Bold, "--doclang-h4-weight"},
+	} {
+		if v, ok := vars[w.name]; ok {
+			if bold, ok := docxBoldFromWeight(w.name, v); ok {
+				*w.dst = bold
+			}
+		}
+	}
 
 	// Cita: barra y texto, con o sin fondo. --doclang-blockquote-* es lo que
 	// lee el CSS del documento; --doclang-quote-* lo que definen los temas

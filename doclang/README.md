@@ -286,10 +286,14 @@ variables tune it; each one falls back to another theme variable or to the value
 |----------|--------------|----------|
 | `--doclang-text-align` | alignment of paragraphs | `left` |
 | `--doclang-title-size` | size of the title in the title block | `2.5em` |
+| `--doclang-title-weight` | weight of the title in the title block (not `--doclang-h1-weight`) | `700` |
+| `--doclang-h1-weight` | weight of h1 | `700` |
+| `--doclang-h2-weight`, `--doclang-h3-weight`, `--doclang-h4-weight` | weight of h2, h3 and h4 | `600` |
 | `--doclang-toc-padding` | padding of the table of contents (set it when `--doclang-toc-bg` is not the page color; doclang sets it for an external theme whose index background shows) | `0 0 1.2em 0` |
 | `--doclang-toc-rule` | rule under the table of contents | `--doclang-toc-border`, `--doclang-table-border`, `#e2e8f0` |
 | `--doclang-toc-break-after` | page break after the table of contents in PDF (`page` gives it its own page) | `auto` |
 | `--doclang-table-header-rule` | rule under the table header | `--doclang-table-border`, `#e2e8f0` |
+| `--doclang-table-bottom-rule` | color of a 1.5px rule that closes the table under its last row (once, at the end of a table that runs over several pages) | none: no rule |
 | `--doclang-code-inline-border`, `--doclang-code-block-border` | border of inline code and of code blocks | `--doclang-code-border`, `#e1e4e8`; `#333` |
 | `--doclang-checklist-border`, `--doclang-checklist-checked` | border of an empty checkbox, fill of a checked one | `--doclang-text-light`, `#8a94a3`; `--doclang-link-color`, `#3498db` |
 | `--doclang-print-padding`, `--doclang-print-font-size` | padding of the body and base font size in PDF | `15mm`, `11pt` |
@@ -305,6 +309,30 @@ In PDF, a list item without a nested list, a special block and a table row do no
 pages; a list item with a nested list, a blockquote and a paragraph do, keeping at least three
 lines on each side. A list of four items or more does not leave its first or its last item alone on
 a page. A special block taller than the page starts on a new page and is split there.
+
+The weight variables are read with their fallback (`var(--doclang-h2-weight, 600)`), like any other
+variable, so a program that calls core's renderer can also set them from its own CSS (the
+`CustomCSS` option). A weight is any CSS `font-weight`; a weight the font
+does not have is drawn the way the browser draws it (a heavier one synthesized from a lighter face).
+An empty or invalid weight (`""`, `600px`) makes the declaration invalid, and the heading takes the
+weight of the body (400), the same as `--doclang-h1-weight` already did. A CSS-wide keyword
+(`initial`, `inherit`, `unset`, `revert`, `revert-layer`) leaves the variable without a value, and
+the heading takes the fallback.
+
+`--doclang-table-bottom-rule` only takes effect in a theme that sets it to a color: a hex color, a
+color name (also `transparent` and `currentColor`), `rgb()`, `rgba()`, `hsl()`, `hsla()`, `hwb()`,
+`lab()`, `lch()`, `oklab()` or `oklch()` (commas only in `rgb()`, `rgba()`, `hsl()` and `hsla()`;
+otherwise three components and an optional `/ alpha`), or `var(--name)`, with or without a fallback,
+where the fallback must be a color too. Anything else draws no rule: an empty value, something more
+than a color (`4px red`, `red inset`, `var(--x, 4px red)`), a function CSS does not have (`hsv()`)
+or a form the browser drops (`rgb(0 0 0 0)`). What `--name` holds when the page is drawn cannot be
+checked: with `--name: 4px red` the table gets a 4px frame, so a theme that points the rule at
+another variable is responsible for giving it a color. The CSS rule that reads it is written only
+then, after the main style sheet and before the caller's own CSS (core's `CustomCSS`); the viewer's
+dark mode gives it its own color, as it does the header rule. With
+`--doclang-table-border: transparent` and both table rules set, a table has a rule under its header
+and one at its end and no grid. With the grid visible, the rule is drawn under the grid's last line
+in HTML and PDF, and replaces it in DOCX.
 
 The table header colors are `--doclang-table-header-bg` and `--doclang-table-header-color`
 (`#f3f5f8` and `#111827` when an embedded theme sets neither; an external theme gets them from its
@@ -531,17 +559,35 @@ DOCX reads these:
 |------|-----------|
 | Body font | `--doclang-font-main` |
 | Code font | `--doclang-code-font`, else `--doclang-font-code` |
-| Headings h1 to h4 | `--doclang-h1-color` to `--doclang-h4-color` |
+| Headings h1 to h4 | `--doclang-h1-color` to `--doclang-h4-color`; bold from `--doclang-h1-weight` to `--doclang-h4-weight` |
+| Title | bold from `--doclang-title-weight` (its color is `--doclang-h1-color`) |
 | Text, light text, links | `--doclang-text-color`, `--doclang-text-light`, `--doclang-link-color` |
 | Code block | `--doclang-code-bg`, `--doclang-code-color` |
 | Inline code | `--doclang-code-inline-color` |
-| Table | `--doclang-table-header-bg`, `--doclang-table-header-color`, `--doclang-table-border`, `--doclang-table-stripe-bg`, `--doclang-table-header-rule` (else the border) |
+| Table | `--doclang-table-header-bg`, `--doclang-table-header-color`, `--doclang-table-border`, `--doclang-table-stripe-bg`, `--doclang-table-header-rule` (else the border), `--doclang-table-bottom-rule` (the table's bottom border, as thick as the header rule; else the border; see below for the colors it takes) |
 | Blockquote | `--doclang-blockquote-bg`, `-color`, `-border`, else `--doclang-quote-bg`, `-color`, `-border` |
 | Special blocks | `--doclang-callout-<kind>-bg`, `-color`, `-border`, else `--doclang-alert-<kind>-bg`, `-color`, `-border` (`info`, `warning`, `danger`, `success`, `tip`) |
 
 Rules, because these values end up in Word's XML:
 
 - **Colors** must be `#rgb` or `#rrggbb`; anything else (`rgb()`, `var()`, names, gradients) is ignored.
+- **Weights**: Word has only bold or not, and follows what the CSS does with the same value.
+  `600` or more, `bold` and `bolder` are bold; less, `normal` and `lighter` are not; an empty or
+  invalid value (`""`, `600px`) is not bold either, as the heading takes the body's 400 in CSS. A
+  trailing `!important` is not part of the value (`900 !important` is bold). Where the CSS takes
+  the fallback or works the value out (a value the CSS check rejects, any other `!`, a CSS-wide
+  keyword such as `inherit` or `revert`, `var()`, `calc()` or any other function), DOCX keeps the
+  bold of `professional`. Headings 5 and 6 use the style of h4 and follow its weight. A level
+  without bold also loses the bold of Word's built-in heading style (Heading 1 to Heading 4), and
+  the runs of a heading carry their bold explicitly (except the alternative text of an image that
+  could not be inserted in a heading, which takes the style's); so with `--doclang-title-weight`
+  under 600, the Heading 1 style has no bold even though the h1 headings keep theirs (the title
+  and h1 share Heading 1).
+- **Table bottom rule**: `--doclang-table-bottom-rule` goes through the same check as in CSS and
+  then must be an opaque color: hex, a name, or one of the same color functions in the same forms
+  (`hsv()` or `rgb(255 0 0 1)` give no rule in either format). A
+  color with transparency (`transparent`, `rgba(..., 0.5)`), `currentColor` or a `var()` draws a
+  rule in HTML and PDF but none in DOCX, which has no alpha and nothing to resolve them against.
 - **Fonts**: the first usable family of the CSS stack. Generic families (`sans-serif`, `system-ui`,
   `ui-sans-serif`, `ui-serif`, `ui-monospace`, `ui-rounded`, `-apple-system`, ...) and emoji or symbol
   families (`Apple Color Emoji`, `Segoe UI Emoji`, `Segoe UI Symbol`, `Noto Color Emoji`, `Emoji`) are

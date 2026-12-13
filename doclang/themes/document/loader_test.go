@@ -67,3 +67,36 @@ func TestLoadTheme_EmbeddedThemeAlwaysAllowed(t *testing.T) {
 		t.Fatal("expected a non-empty theme name")
 	}
 }
+
+// El vocabulario lista las variables de peso de título y la regla de cierre
+// de tabla.
+func TestStandardVariables_ListWeightsAndBottomRule(t *testing.T) {
+	std := map[string]bool{}
+	for _, v := range StandardVariables {
+		std[v] = true
+	}
+	for _, name := range []string{
+		"--doclang-title-weight", "--doclang-h1-weight", "--doclang-h2-weight",
+		"--doclang-h3-weight", "--doclang-h4-weight", "--doclang-table-bottom-rule",
+	} {
+		if !std[name] {
+			t.Errorf("StandardVariables no lista %s", name)
+		}
+	}
+}
+
+// Los temas de fábrica no definen las variables nuevas: dibujan con los
+// respaldos de siempre (700 y 600) y sin regla de cierre de tabla.
+func TestBuiltinThemes_DoNotDefineNewWeightsOrBottomRule(t *testing.T) {
+	for _, name := range []string{"professional", "academic", "technical", "page-view"} {
+		vars := GetTheme(name).Variables
+		for _, v := range []string{
+			"--doclang-title-weight", "--doclang-h2-weight", "--doclang-h3-weight",
+			"--doclang-h4-weight", "--doclang-table-bottom-rule",
+		} {
+			if _, ok := vars[v]; ok {
+				t.Errorf("%s define %s", name, v)
+			}
+		}
+	}
+}

@@ -259,6 +259,7 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	// Crear documento con docxgo v2
 	doc := docx.NewDocument()
 	g.contentWidthIn, g.contentHeightIn = docxContentBoxInches(doc)
+	g.applyHeadingStyleWeights(doc)
 
 	// Configurar metadata. El dc:title sigue la misma regla que el <title>
 	// del HTML y el /Title del PDF (ver DocumentTitle).
@@ -528,8 +529,8 @@ func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatt
 	switch {
 	case plan.hoistedBlock >= 0:
 		// Sigue siendo el Heading1 de su sección (el panel de navegación y
-		// el TOC lo leen), con el tamaño del título.
-		if err := g.renderHeadingParagraph(doc, plan.headingText, plan.headingAnchor, g.style.TitleSize, 0, g.parseTwips(g.style.H1SpaceAfter)/2); err != nil {
+		// el TOC lo leen), con el tamaño y el peso del título.
+		if err := g.renderHeadingParagraph(doc, plan.headingText, plan.headingAnchor, g.style.TitleSize, g.style.TitleBold, 0, g.parseTwips(g.style.H1SpaceAfter)/2); err != nil {
 			return err
 		}
 	case plan.omitTitle:
@@ -548,7 +549,7 @@ func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatt
 		// del HTML (BlockTitleHTML); los saltos de línea de un valor son un
 		// espacio, como en los encabezados (flatVariables).
 		html := renderer.BlockTitleHTML(fm.Title, flatVariables(g.variables))
-		if err := g.renderHeadingInline(p, html, nil, g.style.TitleSize, g.style.H1Color, g.style.H1Bold); err != nil {
+		if err := g.renderHeadingInline(p, html, nil, g.style.TitleSize, g.style.H1Color, g.style.TitleBold); err != nil {
 			return err
 		}
 	}
@@ -1287,17 +1288,49 @@ func sectionHeadingText(title string, num int) string {
 	return title
 }
 
+// applyHeadingStyleWeights quita la negrita de los estilos Heading1 a
+// Heading4 de docxgo cuando el tema pide un nivel sin negrita. Esos estilos
+// nacen en negrita y run.SetBold(false) no escribe nada en el run, así que
+// el run heredaba la negrita del estilo. Sin negrita en el estilo, cada run
+// del encabezado la trae explícita (SetBold(true)) o no la tiene. Heading1
+// lo comparten h1 y el título elevado al bloque de título; Heading4, h4 y
+// los niveles 5 y 6. Con todos los niveles en negrita (los temas de
+// fábrica) los estilos no se tocan.
+func (g *DOCXGenerator) applyHeadingStyleWeights(doc domain.Document) {
+	for _, h := range []struct {
+		id   string
+		bold bool
+	}{
+		{domain.StyleIDHeading1, g.style.H1Bold && g.style.TitleBold},
+		{domain.StyleIDHeading2, g.style.H2Bold},
+		{domain.StyleIDHeading3, g.style.H3Bold},
+		{domain.StyleIDHeading4, g.style.H4Bold},
+	} {
+		if h.bold {
+			continue
+		}
+		st, err := doc.StyleManager().GetStyle(h.id)
+		if err != nil {
+			g.logger.Warn("DOCX: style %s not found: %v", h.id, err)
+			continue
+		}
+		if ps, ok := st.(domain.ParagraphStyle); ok {
+			_ = ps.SetBold(false)
+		}
+	}
+}
+
 // renderSectionHeading escribe el encabezado de una sección como Heading1
 // nativo de Word: es lo que lee el panel de navegación y el campo TOC.
 // anchor es su id en el HTML, el destino de un link #anchor.
 func (g *DOCXGenerator) renderSectionHeading(doc domain.Document, text, anchor string) error {
-	return g.renderHeadingParagraph(doc, text, anchor, g.style.H1Size, g.parseTwips(g.style.H1SpaceBefore), g.parseTwips(g.style.H1SpaceAfter))
+	return g.renderHeadingParagraph(doc, text, anchor, g.style.H1Size, g.style.H1Bold, g.parseTwips(g.style.H1SpaceBefore), g.parseTwips(g.style.H1SpaceAfter))
 }
 
-// renderHeadingParagraph es renderSectionHeading con el tamaño y el espacio
-// antes y después dados: el encabezado elevado al bloque de título lleva el
-// tamaño del título.
-func (g *DOCXGenerator) renderHeadingParagraph(doc domain.Document, text, anchor, size string, before, after int) error {
+// renderHeadingParagraph es renderSectionHeading con el tamaño, la negrita y
+// el espacio antes y después dados: el encabezado elevado al bloque de título
+// lleva el tamaño y el peso del título.
+func (g *DOCXGenerator) renderHeadingParagraph(doc domain.Document, text, anchor, size string, bold bool, before, after int) error {
 	p, err := doc.AddParagraph()
 	if err != nil {
 		return err
@@ -1322,7 +1355,7 @@ func (g *DOCXGenerator) renderHeadingParagraph(doc domain.Document, text, anchor
 	}
 	_ = r.SetColor(g.parseColor(g.style.H1Color))
 	_ = r.SetFont(domain.Font{Name: g.style.FontFamily})
-	_ = r.SetBold(g.style.H1Bold)
+	_ = r.SetBold(bold)
 
 	// TODO: Agregar bookmark para TOC
 	return nil
@@ -2859,8 +2892,14 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 		return fmt.Errorf("invalid table width: %w", err)
 	}
 	border := domain.BorderStyle{Style: domain.BorderSingle, Width: 4, Color: g.parseColor(g.style.TableBorderColor)}
+	// La regla que cierra la tabla (--doclang-table-bottom-rule) es su borde
+	// de abajo, del grueso de la regla del encabezado.
+	bottom := border
+	if g.style.TableBottomRule != "" {
+		bottom = domain.BorderStyle{Style: domain.BorderSingle, Width: 12, Color: g.parseColor(g.style.TableBottomRule)}
+	}
 	if err := table.SetBorders(domain.TableLevelBorders{
-		Top: border, Left: border, Bottom: border, Right: border, InsideH: border, InsideV: border,
+		Top: border, Left: border, Bottom: bottom, Right: border, InsideH: border, InsideV: border,
 	}); err != nil {
 		return fmt.Errorf("invalid table borders: %w", err)
 	}
