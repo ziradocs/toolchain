@@ -3,7 +3,7 @@ module go.ziradocs.com/doclang/v2
 go 1.26.11
 
 require (
-	github.com/mmonterroca/docxgo/v2 v2.15.0
+	github.com/mmonterroca/docxgo/v2 v2.18.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/spf13/cobra v1.10.2
 	github.com/yuin/goldmark v1.8.7
