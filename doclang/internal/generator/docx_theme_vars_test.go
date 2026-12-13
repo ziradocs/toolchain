@@ -22,12 +22,14 @@ var embeddedDOCXThemes = []string{"professional", "academic", "technical", "page
 
 // Huellas (sha256 de fmt.Sprintf("%#v", DOCXStyle)) de los 4 temas embebidos,
 // calculadas con el rediseño del DOCX (avisos y citas en bloque, regla bajo
-// el encabezado de tabla, paleta de professional).
+// el encabezado de tabla, paleta de professional) y recalculadas al agregar
+// TitleBold (true en los cuatro) y TableBottomRule ("" en los cuatro): el
+// golden del document.xml no cambió.
 var embeddedStyleFingerprints = map[string]string{
-	"professional": "42e5db7a4325aece2cbd5a73be04dbf4e2ec7fe2c4bf7aa37be1b5de5dc40696",
-	"academic":     "06a8010c722bb1f5fcca7fc4ff0f962f6005bc5d7164cb276dd0efc1cc48279c",
-	"technical":    "5a1162e0705a098c74626fc3f729e872ce8067c8d85b86a1d6c818504a2c980e",
-	"page-view":    "fa49faf180193b20eedb2e0762f5a7ea84b664fe91f5827a959d1e812923ebcb",
+	"professional": "f0572bbd1635b116b0e1ec062414163a1fa1d7b4fe22190d3365483472df459e",
+	"academic":     "3aae7b0888abc09c55a83c7eddb5fcff9e60d6aa07018b1bcf27e7b24a03d92b",
+	"technical":    "7456a9bb31fc9bd8de07a9d398e9707e89cdf01ccb524bfe14587fdfc9ecb851",
+	"page-view":    "074c38c65b41ba7bc8e839aac0c50a9e9cfd7a56a6f343fb10d0b3599516fc49",
 }
 
 func styleFingerprint(s DOCXStyle) string {

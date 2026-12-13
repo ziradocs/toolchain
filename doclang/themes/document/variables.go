@@ -49,6 +49,11 @@ var StandardVariables = append([]string{
 	"--doclang-h3-size",
 	"--doclang-h4-color",
 	"--doclang-h4-size",
+	// Pesos de h2 a h4 (600 sin la variable, el respaldo del var() en la
+	// hoja principal). En DOCX, 600 o más es negrita.
+	"--doclang-h2-weight",
+	"--doclang-h3-weight",
+	"--doclang-h4-weight",
 
 	// Text Colors
 	"--doclang-text-color",
@@ -134,6 +139,7 @@ var StandardVariables = append([]string{
 	// fondo que se distingue de la página.
 	"--doclang-text-align",
 	"--doclang-title-size",
+	"--doclang-title-weight",
 	"--doclang-toc-padding",
 	"--doclang-toc-rule",
 	"--doclang-toc-break-after",
@@ -142,6 +148,9 @@ var StandardVariables = append([]string{
 	"--doclang-code-inline-border",
 	"--doclang-code-block-border",
 	"--doclang-table-header-rule",
+	// Color de la regla que cierra la tabla. Sin la variable no hay regla:
+	// el CSS escribe la regla que la lee solo cuando el tema da un color.
+	"--doclang-table-bottom-rule",
 	"--doclang-print-padding",
 	"--doclang-print-font-size",
 	"--doclang-print-page-margin",
