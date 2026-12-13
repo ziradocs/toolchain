@@ -1243,8 +1243,10 @@ func (g *DOCXGenerator) renderTOC(doc domain.Document, entries []TOCEntry, lang 
 	tocField := docx.NewTOCField(tocSwitches)
 
 	// Resultado provisional del campo: las entradas, una por línea y con
-	// sangría por nivel, hasta que Word reconstruya el campo (sigue sucio,
-	// así que Word ofrece actualizarlo al abrir; F9 también). Antes las
+	// sangría por nivel, hasta que Word reconstruya el campo (por defecto
+	// sigue sucio, así que Word ofrece actualizarlo al abrir; con
+	// TOCSkipUpdateOnOpen no se marca y Word abre sin preguntar; en ambos
+	// casos F9 o "Actualizar campo" lo reconstruyen). Antes las
 	// entradas iban en párrafos sueltos DESPUÉS del campo, así que al
 	// actualizarlo en Word quedaban duplicadas debajo del TOC real.
 	lines := make([]string, len(entries))
@@ -1254,8 +1256,10 @@ func (g *DOCXGenerator) renderTOC(doc domain.Document, entries []TOCEntry, lang 
 	if f, ok := tocField.(interface{ SetResult(string) }); ok {
 		f.SetResult(strings.Join(lines, "\n"))
 	}
-	if f, ok := tocField.(interface{ MarkDirty() }); ok {
-		f.MarkDirty()
+	if !g.opts.TOCSkipUpdateOnOpen {
+		if f, ok := tocField.(interface{ MarkDirty() }); ok {
+			f.MarkDirty()
+		}
 	}
 	if err := tocRun.SetSize(g.parseSize(g.style.FontSizeBase)); err != nil {
 		return fmt.Errorf("invalid font size: %w", err)

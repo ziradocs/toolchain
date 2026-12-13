@@ -33,6 +33,7 @@ func NewBuildCommand(customRules []linter.Rule, rulePacks []linter.RulePack, ext
 		toc               bool
 		numbering         bool
 		pageBreaks        bool
+		tocUpdateOnOpen   bool
 		title             string // --title: el título del documento, diga lo que diga la fuente
 		logLevel          string
 		renderMode        string   // Global: "browser", "offline-assets", "offline-inline" (applies to all: PlantUML, Mermaid, Charts, Maps)
@@ -217,29 +218,30 @@ Examples:
 				return err
 			}
 			if err := pipeline.Generate(log, prepared, inputFile, pipeline.GenerateOptions{
-				Format:            format,
-				OutputFile:        outputFile,
-				TOC:               tocOpt,
-				Numbering:         numberingOpt,
-				PageBreaks:        pageBreaks,
-				Title:             title,
-				RenderMode:        renderMode,
-				ImageFormat:       imageFormat,
-				WebPQuality:       webpQuality,
-				PlantUMLServer:    plantumlServer,
-				PlantUMLFormat:    plantumlFormat,
-				DiagramBackend:    diagramBackend,
-				KrokiServer:       krokiServer,
-				ChromiumPath:      chromiumPath,
-				InstallChromium:   installChromium,
-				AssetRoot:         roots.AssetRoot,
-				SourceDir:         roots.SourceDir,
-				AllowRemoteImages: allowRemoteImages,
-				FailOnUnavailable: failOnUnavailable,
-				NoNetwork:         noNetwork,
-				TileServer:        tileServer,
-				TileUserAgent:     tileUserAgent,
-				TileAttribution:   tileAttribution,
+				Format:              format,
+				OutputFile:          outputFile,
+				TOC:                 tocOpt,
+				Numbering:           numberingOpt,
+				PageBreaks:          pageBreaks,
+				TOCSkipUpdateOnOpen: !tocUpdateOnOpen,
+				Title:               title,
+				RenderMode:          renderMode,
+				ImageFormat:         imageFormat,
+				WebPQuality:         webpQuality,
+				PlantUMLServer:      plantumlServer,
+				PlantUMLFormat:      plantumlFormat,
+				DiagramBackend:      diagramBackend,
+				KrokiServer:         krokiServer,
+				ChromiumPath:        chromiumPath,
+				InstallChromium:     installChromium,
+				AssetRoot:           roots.AssetRoot,
+				SourceDir:           roots.SourceDir,
+				AllowRemoteImages:   allowRemoteImages,
+				FailOnUnavailable:   failOnUnavailable,
+				NoNetwork:           noNetwork,
+				TileServer:          tileServer,
+				TileUserAgent:       tileUserAgent,
+				TileAttribution:     tileAttribution,
 			}); err != nil {
 				return err
 			}
@@ -256,6 +258,7 @@ Examples:
 	cmd.Flags().BoolVar(&toc, "toc", false, "Generate table of contents")
 	cmd.Flags().BoolVar(&numbering, "numbering", false, "Enable section numbering")
 	cmd.Flags().BoolVar(&pageBreaks, "page-breaks", false, "Insert page breaks between sections")
+	cmd.Flags().BoolVar(&tocUpdateOnOpen, "toc-update-on-open", true, "DOCX only: mark the table of contents field as pending update. With true (default) Word offers to update the document's fields when it opens the file, which fills in the page numbers. With false Word opens without asking and the table of contents shows the headings without page numbers until it is updated by hand (right click, Update Field). Has no effect on html, pdf or markdown")
 	cmd.Flags().StringVar(&title, "title", "", fmt.Sprintf("Document title, whatever the source declares. It goes where a front matter title: goes: the <title> and page-view header in HTML, the title and running header in PDF, the title property and title paragraph in DOCX, and {{title}} in the body, the header and the footer, read the same way as a front matter title:. Turns nothing else on (no TOC or numbering for a file without front matter) and leaves the parsed document as is. One line: line breaks and control characters become spaces, bidi controls are removed. Empty, invisible-only or over %d characters is an error. Not valid with --format markdown. Heading ids are assigned with the source's title and not reassigned: a section whose title contains {{title}} takes the id of the flag's value, so another heading whose id matched the source's title gets a suffix (with title: Notas, ## Notas becomes #notas-2, and a link to #notas no longer reaches it), and a later section whose id matches the flag's value loses it (with --title Otra, a later # Otra becomes #otra-2, and a link to #otra reaches the {{title}} section) (see the README)", pipeline.MaxTitleRunes))
 	cmd.Flags().StringVar(&logLevel, "log-level", "info", "Log level (debug, info, warn, error)")
 

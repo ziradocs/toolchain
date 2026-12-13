@@ -35,3 +35,27 @@ func TestDOCXGenerator_TOC_SingleLocalizedTitle(t *testing.T) {
 		}
 	}
 }
+
+// TestDOCXGenerator_TOC_SkipUpdateOnOpen: con TOCSkipUpdateOnOpen el campo
+// TOC se escribe sin w:dirty (Word abre sin preguntar), pero sigue siendo un
+// campo con su instrucción y su resultado con los títulos; por defecto sigue
+// marcado.
+func TestDOCXGenerator_TOC_SkipUpdateOnOpen(t *testing.T) {
+	dirty := buildDOCXXML(t, astWithTwoSections(), GeneratorOptions{TOC: true})
+	if !strings.Contains(dirty, `w:dirty="true"`) {
+		t.Fatalf("default: TOC field must be dirty")
+	}
+
+	xml := buildDOCXXML(t, astWithTwoSections(), GeneratorOptions{TOC: true, TOCSkipUpdateOnOpen: true})
+	if strings.Contains(xml, "w:dirty") {
+		t.Errorf("TOCSkipUpdateOnOpen: found w:dirty in document.xml")
+	}
+	begin := strings.Index(xml, `w:fldCharType="begin"`)
+	instr := strings.Index(xml, "TOC \\o")
+	sep := strings.Index(xml, `w:fldCharType="separate"`)
+	entry := strings.Index(xml, "<w:t>Introduction</w:t>")
+	end := strings.Index(xml, `w:fldCharType="end"`)
+	if begin < 0 || instr < begin || sep < instr || entry < sep || end < entry {
+		t.Errorf("TOC field incomplete (begin %d, instr %d, sep %d, entry %d, end %d)", begin, instr, sep, entry, end)
+	}
+}
