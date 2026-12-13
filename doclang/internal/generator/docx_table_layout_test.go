@@ -6,9 +6,12 @@ package generator
 import (
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"go.ziradocs.com/core/v2/ast"
 )
 
 // Ancho fijo condicional en las tablas y ancho fijo siempre en las cajas
@@ -268,6 +271,14 @@ func TestDOCXTableLayout_TablasDocument(t *testing.T) {
 			t.Errorf("%s: want fixed layout", name)
 		}
 	}
+	// Las columnas de las tres palabras largas no se parten de a tres
+	// letras: cada una deja al menos seis minúsculas por renglón (unos 0.55
+	// em a 12 pt, 132 twips, cada una, más el relleno de la celda).
+	for _, j := range []int{0, 2, 4} {
+		if j < len(tables[0].grid) && tables[0].grid[j] < docxCellPaddingTwips+6*132 {
+			t.Errorf("12 columns: column %d is %d twips, under six letters per line (%v)", j, tables[0].grid[j], tables[0].grid)
+		}
+	}
 	if tables[2].fixed {
 		t.Errorf("Vacía/Otra went fixed")
 	}
@@ -502,5 +513,142 @@ func TestDOCXTableLayout_ManyColumnsKeepAFloor(t *testing.T) {
 		if w < docxTestTextWidth/40-1 {
 			t.Errorf("column %d is %d twips, below an even share", j, w)
 		}
+	}
+}
+
+// docxMarkdownTable arma la tabla Markdown de headers y rows.
+func docxMarkdownTable(headers []string, rows [][]string) string {
+	var b strings.Builder
+	b.WriteString("| " + strings.Join(headers, " | ") + " |\n|")
+	for range headers {
+		b.WriteString("---|")
+	}
+	b.WriteString("\n")
+	for _, row := range rows {
+		b.WriteString("| " + strings.Join(row, " | ") + " |\n")
+	}
+	return b.String()
+}
+
+// Doce columnas con el mismo contenido reciben el mismo ancho. Con el bucle
+// voraz de antes salían unas a 940 twips y otras a 459, de una o dos cifras
+// por renglón. Aquí los needs no caben (doce "1,250" no entran en una hoja
+// sin partirse), así que el ancho sale del nivel de agua, que reparte el
+// residuo de a un twip.
+func TestDOCXFixedColumns_SameContentSameWidth(t *testing.T) {
+	headers := []string{"Concepto", "Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"}
+	row := []string{"Ventas"}
+	for range 12 {
+		row = append(row, "1,250")
+	}
+	doc, _ := generateDocxFromSource(t, "# Ventas\n\n"+docxMarkdownTable(headers, [][]string{row}), GeneratorOptions{Theme: "professional"})
+	tables := docxDataTables(doc)
+	if len(tables) != 1 || !tables[0].fixed {
+		t.Fatalf("want one fixed table")
+	}
+	docxCheckFixedSums(t, "months", tables[0], docxTestTextWidth)
+	months := tables[0].grid[1:]
+	if lo, hi := slices.Min(months), slices.Max(months); hi-lo > 1 {
+		t.Errorf("month columns range from %d to %d twips, want equal widths: %v", lo, hi, tables[0].grid)
+	}
+}
+
+// docxFixedFairnessCases son tablas que pasan a fijo con el tema technical
+// (Courier New, que se mide exacta): la tabla ancha de superficies y una de
+// ocho columnas con encabezados de dos palabras y cifras. Con el bucle voraz,
+// "Responsabilidad" quedaba en 929 twips (cinco letras por renglón) mientras
+// otra columna recibía 2991, y tres columnas de cifras de la segunda quedaban
+// en 605 mientras otras dos recibían 1676.
+var docxFixedFairnessCases = []struct {
+	name    string
+	headers []string
+	rows    [][]string
+}{
+	{
+		name:    "superficies",
+		headers: []string{"Responsabilidad", "Administración", "Internacionalización", "Estatus"},
+		rows: [][]string{
+			{"Contabilidad", "Departamento de Administración y Finanzas", "Pendiente de internacionalización", "Pendiente"},
+			{"Infraestructura", "Subdirección de Telecomunicaciones", "Configuración regional", "Autorizado"},
+		},
+	},
+	{
+		name:    "token usage",
+		headers: []string{"Model name", "Input tokens", "Output tokens", "Cached tokens", "Total tokens", "Request count", "Error count", "Cost estimate"},
+		rows: [][]string{
+			{"alpha-large", "1,284,330", "402,118", "96,500", "1,782,948", "12,480", "37", "1,204.55"},
+			{"beta-medium", "845,020", "210,775", "40,210", "1,096,005", "9,215", "12", "482.10"},
+			{"gamma-small", "96,410", "31,880", "0", "128,290", "2,004", "3", "18.75"},
+		},
+	},
+}
+
+// Ninguna columna se queda bajo su need mientras otra sea más ancha que
+// ella (con 1 twip de tolerancia por el residuo): una columna que se parte
+// es de las más anchas de la tabla. Esto implica que ninguna se queda corta
+// mientras otra tenga más que su need y más que ella, y además detecta lo que
+// esa condición deja pasar: con el bucle voraz, en la tabla de superficies
+// "Administración" e "Internacionalización" recibían justo su need (2991 y
+// 3284 twips) y "Responsabilidad" se quedaba en 929.
+func TestDOCXFixedColumns_NobodyShortWhileOthersHaveRoom(t *testing.T) {
+	g := &DOCXGenerator{style: GetStyleForTheme("technical", newTestLogger())}
+	meter := g.docxTableMeter()
+	for _, tc := range docxFixedFairnessCases {
+		doc, _ := generateDocxFromSource(t, "# Tabla\n\n"+docxMarkdownTable(tc.headers, tc.rows), GeneratorOptions{Theme: "technical"})
+		tables := docxDataTables(doc)
+		if len(tables) != 1 || !tables[0].fixed {
+			t.Fatalf("%s: want one fixed table", tc.name)
+		}
+		docxCheckFixedSums(t, tc.name, tables[0], docxTestTextWidth)
+		elem := &ast.TableElement{Headers: tc.headers, Rows: tc.rows}
+		needs := meter.fixedColumnNeeds(elem, len(tc.headers), docxTestTextWidth)
+		grid := tables[0].grid
+		for i := range grid {
+			if grid[i] >= needs[i] {
+				continue
+			}
+			for j := range grid {
+				if grid[j] > grid[i]+1 {
+					t.Errorf("%s: column %d has %d twips, under its need %d, while column %d is wider, %d (needs %v, grid %v)",
+						tc.name, i, grid[i], needs[i], j, grid[j], needs, grid)
+				}
+			}
+		}
+	}
+}
+
+// El nivel de agua: los needs que caben se respetan tal cual; si no caben,
+// las columnas que piden menos que el nivel reciben lo suyo y las demás el
+// nivel, con el residuo de a un twip, y la suma es exactamente available.
+func TestDOCXWaterLevel(t *testing.T) {
+	for _, tc := range []struct {
+		needs     []int
+		available int
+		want      []int
+	}{
+		{[]int{500, 900, 700}, 3000, []int{500, 900, 700}},
+		{[]int{500, 3000, 3000, 800}, 5000, []int{500, 1850, 1850, 800}},
+		{[]int{500, 3000, 3001, 800}, 5001, []int{500, 1851, 1850, 800}},
+		{[]int{2000, 2000, 2000}, 3001, []int{1001, 1000, 1000}},
+	} {
+		got := docxWaterLevel(tc.needs, tc.available)
+		if !slicesEqual(got, tc.want) {
+			t.Errorf("docxWaterLevel(%v, %d) = %v, want %v", tc.needs, tc.available, got, tc.want)
+		}
+	}
+}
+
+// Las marcas combinantes, los caracteres de formato (ZWJ) y los selectores de
+// variación no avanzan: una "é" escrita como "e" más el acento combinante
+// mide lo que "é".
+func TestDOCXGlyphEm_ZeroWidthMarks(t *testing.T) {
+	for _, r := range []rune{'\u0301', '\u20dd', '\u200d', '\u200b', '\ufe0f'} {
+		if got := docxGlyphEm(r, false); got != 0 {
+			t.Errorf("docxGlyphEm(%U) = %v, want 0", r, got)
+		}
+	}
+	m := docxTextMeter{bodyEm: 240, codeEm: 240}
+	if a, b := m.pieces(docxCellRunes("caf\u00e9")), m.pieces(docxCellRunes("cafe\u0301")); !floatsEqual(a, b) {
+		t.Errorf("precomposed é measures %v, e with a combining accent %v", a, b)
 	}
 }

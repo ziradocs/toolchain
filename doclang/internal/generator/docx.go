@@ -2885,7 +2885,7 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 	// página.
 	//
 	// Una tabla se queda en autoajuste, con esos anchos como preferencia,
-	// salvo que se saldría de la hoja con seguridad (ver
+	// salvo que rebasaría el ancho del área de texto con seguridad (ver
 	// docx_table_layout.go): entonces va con ancho fijo y un reparto que
 	// protege primero las palabras que sí caben.
 	//

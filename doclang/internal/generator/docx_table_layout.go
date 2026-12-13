@@ -21,7 +21,8 @@ import (
 // Con autoajuste (el valor por omisión de Word) los anchos que escribe
 // docxTableColumnWidths son una preferencia: una palabra que no se puede
 // partir ensancha su columna, y si las palabras más largas de todas las
-// columnas juntas no caben, la tabla se sale por la derecha de la hoja. Con
+// columnas juntas no caben, la tabla rebasa el ancho del área de texto: se
+// mete en el margen derecho y, si es más ancha, se sale de la hoja. Con
 // ancho fijo (w:tblLayout fixed) los anchos escritos son la verdad y Word
 // parte lo que no cabe, así que el reparto tiene que medir bien o parte
 // palabras que con autoajuste salían enteras ("Telecomunicacion/es").
@@ -30,9 +31,11 @@ import (
 // que ni la cota inferior quepa (docxTextMeter.tableOverflows): la palabra
 // irrompible más larga de cada columna, medida del lado angosto (ver
 // docxFitLowerBound) y con el relleno de la celda, sumada en todas las
-// columnas. Si eso ya no cabe en el ancho que la tabla tiene de verdad, se
-// saldría con seguridad y pasa a ancho fijo con el reparto de
-// docxTextMeter.fixedColumnWidths. Una tabla dudosa se queda como estaba.
+// columnas. Si eso rebasa el ancho que la tabla tiene de verdad (el del
+// área de texto, o el de la caja si va dentro de un aviso o una cita), la
+// tabla lo rebasaría con seguridad, aunque fuera solo hacia el margen, y
+// pasa a ancho fijo con el reparto de docxTextMeter.fixedColumnWidths. Una
+// tabla dudosa se queda como estaba.
 
 // docxGlyphAdvance es el avance de cada carácter ASCII imprimible (de U+0020
 // a U+007E), en centésimas de em, normal y en negrita.
@@ -194,10 +197,15 @@ func (m docxTextMeter) proportionalFactor() float64 {
 }
 
 // docxGlyphEm es el avance de r en em según docxGlyphAdvance. Una letra
-// acentuada mide lo que su base (en Segoe UI, "á" y "a" miden lo mismo); un
-// carácter de escritura ancha (chino, japonés, coreano) mide un em; lo que no
-// está en la tabla mide como una letra ancha.
+// acentuada mide lo que su base (en Segoe UI, "á" y "a" miden lo mismo); una
+// marca combinante, un carácter de formato (ZWJ, espacio de ancho cero) o un
+// selector de variación no avanzan; un carácter de escritura ancha (chino,
+// japonés, coreano) mide un em; lo que no está en la tabla mide como una
+// letra ancha.
 func docxGlyphEm(r rune, bold bool) float64 {
+	if unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf) {
+		return 0
+	}
 	col := 0
 	if bold {
 		col = 1
@@ -404,10 +412,12 @@ func (m docxTextMeter) widestPieces(elem *ast.TableElement, numCols int) []float
 	return widest
 }
 
-// tableOverflows dice si la tabla se saldría de room con autoajuste aun en
-// el caso optimista: la pieza más ancha de cada columna medida del lado
-// angosto, más el relleno de la celda que de verdad tendrá con widths (los
-// anchos de docxTableColumnWidths: la sangría depende de ellos).
+// tableOverflows dice si la tabla rebasaría room (el ancho del área de
+// texto, o el de la caja que la contiene) con autoajuste aun en el caso
+// optimista: la pieza más ancha de cada columna medida del lado angosto, más
+// el relleno de la celda que de verdad tendrá con widths (los anchos de
+// docxTableColumnWidths: la sangría depende de ellos). Basta con que la
+// rebase hacia el margen derecho; no hace falta que se salga de la hoja.
 func (m docxTextMeter) tableOverflows(elem *ast.TableElement, numCols, room int, widths []int) bool {
 	m.lower = true
 	need := 0.0
@@ -422,78 +432,134 @@ func (m docxTextMeter) tableOverflows(elem *ast.TableElement, numCols, room int,
 }
 
 // fixedColumnWidths reparte available entre las columnas de una tabla de
-// ancho fijo. Primero protege las palabras que sí pueden caber: cada pieza
-// de una columna (y cada ID corto entero, ver docxIsShortToken) es un
-// escalón de ancho, su medida con docxMeterError más docxCellPaddingTwips;
-// mientras alcance, la
-// columna a la que le cuesta menos subir al siguiente escalón sube. Así
-// entran primero los encabezados cortos ("Método") y los valores cortos
-// ("DELETE", "Pendiente"), y todas parten de un piso
-// (docxFixedMinColumnTwips). Una pieza de más de media página (una ruta, una
-// URL, un identificador gigante) no es escalón: se parte en cualquier tabla
-// y protegerla dejaría sin ancho a las demás. Tampoco una de más del doble de
-// una parte igual (available/numCols): en la tabla de 12 columnas de
-// "tablas", proteger "Electroencefalografistas" (2861 twips) dejaba
-// "Supercalifragilístico…" y "Anticonstitucionalísimamente" en columnas de
-// 500 a 700 twips, de tres letras por renglón. Lo que sobra se reparte como en
-// docxTableColumnWidths, proporcional al texto de cada columna y sin bajar
-// ninguna de su escalón. La suma es siempre available.
+// ancho fijo. Cada columna pide su need (docxFixedColumnNeeds): el ancho que
+// deja entera su pieza protegible más ancha. Si los needs caben, cada
+// columna recibe el suyo como mínimo. Si no caben, el mínimo sale de un
+// reparto de nivel de agua (docxWaterLevel): las columnas que piden poco
+// reciben lo que piden y las demás, el mismo ancho entre ellas. Así dos
+// columnas con el mismo contenido reciben lo mismo, y ninguna se queda
+// corta mientras otra tenga ancho de sobra.
+//
+// Antes los mínimos salían de un bucle voraz que siempre daba el escalón
+// más barato: una columna que ya había subido seguía subiendo por escalones
+// chicos y otra con el mismo contenido se quedaba en el piso (doce meses con
+// "1,250" salían unos a 940 twips y otros a 459).
+//
+// Sobre esos mínimos, lo que sobra se reparte como en docxTableColumnWidths,
+// proporcional al texto de cada columna (docxSpreadColumns). La suma es
+// siempre available.
 func (m docxTextMeter) fixedColumnWidths(elem *ast.TableElement, numCols, available int) []int {
-	steps := make([][]int, numCols)
+	mins := docxWaterLevel(m.fixedColumnNeeds(elem, numCols, available), available)
+	return docxSpreadColumns(docxColumnWeights(elem, numCols), mins, available)
+}
+
+// fixedColumnNeeds es, por columna, el ancho que deja entera su pieza
+// protegible más ancha (docxColumnNeed), y nunca menos que el piso: los
+// márgenes de la celda y un em a 12 pt (docxFixedMinColumnTwips), o la parte
+// igual (available/numCols) si ni el piso alcanza.
+//
+// Las piezas son las de m.pieces más cada ID corto entero (ver
+// docxIsShortToken). Una pieza no es protegible si su need pasa de media
+// hoja (una ruta, una URL, un identificador gigante: se parte en cualquier
+// tabla y protegerla dejaría sin ancho a las demás) o del doble de la parte
+// igual: en la tabla de 12 columnas de "tablas", proteger
+// "Electroencefalografistas" (2861 twips) dejaba "Supercalifragilístico…" y
+// "Anticonstitucionalísimamente" en columnas de tres letras por renglón. Una
+// columna sin piezas protegibles pide el piso.
+func (m docxTextMeter) fixedColumnNeeds(elem *ast.TableElement, numCols, available int) []int {
+	floor := min(docxFixedMinColumnTwips, available/numCols)
 	limit := min(available/2, 2*available/numCols)
-	add := func(j int, w float64) {
-		if s := int(math.Ceil(w*(1+docxMeterError))) + docxCellPaddingTwips; s <= limit {
-			steps[j] = append(steps[j], s)
+	needs := make([]int, numCols)
+	for j := range needs {
+		needs[j] = floor
+	}
+	take := func(j int, w float64) {
+		if n := docxColumnNeed(w); n <= limit {
+			needs[j] = max(needs[j], n)
 		}
 	}
 	for j, h := range elem.Headers {
 		for _, w := range m.pieces(docxHeaderRunes(h)) {
-			add(j, w)
+			take(j, w)
 		}
 	}
 	for _, row := range elem.Rows {
 		for j := 0; j < numCols && j < len(row); j++ {
 			rs := docxCellRunes(row[j])
 			for _, w := range m.pieces(rs) {
-				add(j, w)
+				take(j, w)
 			}
 			if docxIsShortToken(row[j]) {
-				add(j, m.whole(rs))
+				take(j, m.whole(rs))
 			}
 		}
 	}
-	for j := range steps {
-		slices.Sort(steps[j])
-		steps[j] = slices.Compact(steps[j])
-	}
+	return needs
+}
 
-	// Antes de proteger nada, cada columna recibe un piso: los márgenes de
-	// la celda y un carácter ancho, o su parte igual si no alcanza. Sin él,
-	// en una tabla de muchas columnas las primeras se llevaban su escalón y
-	// a las últimas no les quedaba nada.
-	floor := min(docxFixedMinColumnTwips, available/numCols)
-	mins := make([]int, numCols)
-	for j := range mins {
-		mins[j] = floor
+// docxColumnNeed es el ancho de una columna donde un texto de w twips cabe
+// entero: w con docxMeterError más el relleno que tendrá la celda.
+//
+// El relleno depende del ancho que se busca: una columna de menos de
+// docxCellPadMinWidth no lleva sangría y su relleno es
+// docxCellPaddingTwips - 2·docxCellPadH (240: los márgenes de Word y la
+// misma holgura de 24 twips sobre el XML que tiene docxCellPaddingTwips;
+// es el relleno con que renderTable acota las imágenes de una columna así).
+// El relleno angosto se usa solo si la columna sigue siendo angosta aun con
+// el relleno completo; si no, se pide el completo. Así el need sirve para
+// cualquier ancho mayor: una columna angosta que el reparto ensancha hasta
+// docxCellPadMinWidth gana la sangría, pero le queda
+// docxCellPadMinWidth - docxCellPaddingTwips (696 twips) de texto, más que
+// el texto que se protegió. Con el corte en el relleno angosto, un texto de
+// 700 a 815 twips pediría un ancho de 940 a 1055 que, ensanchado a 1056 o
+// un poco más, ya no le alcanza.
+func docxColumnNeed(w float64) int {
+	text := int(math.Ceil(w * (1 + docxMeterError)))
+	if text+docxCellPaddingTwips < docxCellPadMinWidth {
+		return text + docxCellPaddingTwips - 2*docxCellPadH
 	}
-	total := floor * numCols
-	for {
-		best, bestCost, bestStep := -1, 0, 0
-		for j, s := range steps {
-			k, _ := slices.BinarySearch(s, mins[j]+1)
-			if k == len(s) {
-				continue
-			}
-			cost := s[k] - mins[j]
-			if total+cost <= available && (best < 0 || cost < bestCost) {
-				best, bestCost, bestStep = j, cost, s[k]
+	return text + docxCellPaddingTwips
+}
+
+// docxWaterLevel reparte available como mínimos de columna según needs, con
+// equidad max-min. Si los needs caben, cada columna recibe el suyo. Si no,
+// se busca el nivel L en que la suma de min(need, L) es available: las
+// columnas que piden menos que L reciben lo que piden y las demás reciben L
+// (con el residuo de la división repartido de a un twip, así que difieren a
+// lo más en 1). Entonces la suma es exactamente available. Como ningún need
+// es menor que el piso y el piso no pasa de available/len(needs), L nunca
+// queda bajo el piso.
+func docxWaterLevel(needs []int, available int) []int {
+	out := slices.Clone(needs)
+	total := 0
+	for _, n := range needs {
+		total += n
+	}
+	if total <= available {
+		return out
+	}
+	order := make([]int, len(needs))
+	for j := range order {
+		order[j] = j
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return needs[a] - needs[b] })
+	left, rest := available, len(needs)
+	for k, j := range order {
+		if needs[j]*rest <= left {
+			left -= needs[j]
+			rest--
+			continue
+		}
+		// De aquí en adelante ninguna columna alcanza su need: todas
+		// reciben el nivel.
+		level, extra := left/rest, left%rest
+		for i, j := range order[k:] {
+			out[j] = level
+			if i < extra {
+				out[j]++
 			}
 		}
-		if best < 0 {
-			break
-		}
-		mins[best] = bestStep
-		total += bestCost
+		break
 	}
-	return docxSpreadColumns(docxColumnWeights(elem, numCols), mins, available)
+	return out
 }
