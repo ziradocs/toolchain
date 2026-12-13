@@ -6,10 +6,14 @@ package generator
 import (
 	"encoding/xml"
 	"io"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+
+	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/diagnostics"
 )
 
 // docxTopTables son las tablas del cuerpo de document.xml que no están dentro
@@ -197,32 +201,187 @@ func TestDOCXCallouts_MixedContentStaysInOneBox(t *testing.T) {
 	}
 }
 
-// Treinta avisos uno dentro de otro se generan: el ancho de un bloque tiene
-// un piso, y ninguna tabla ni celda queda con ancho cero o negativo (docxgo
-// rechazaba la celda a los 23 niveles).
+// Cuarenta avisos uno dentro de otro se generan, con una tabla, código y una
+// lista en el más interno, y todo se ve: ningún ancho queda en cero o
+// negativo (docxgo rechazaba la celda a los 23 niveles) y ninguna tabla
+// anidada es más ancha que lo que deja la celda que la contiene. Antes, con el
+// piso de ancho alcanzado, cada aviso medía 720 twips aunque su celda dejara
+// menos, se salía un poco a la derecha y unos niveles más adentro (del 20
+// con este documento) LibreOffice dejaba la hoja en blanco. Ahora un aviso que ya no cabe va dentro del que
+// lo contiene, con su etiqueta.
 func TestDOCXBoxes_DeepNestingKeepsPositiveWidths(t *testing.T) {
+	const levels = 40
+	var src strings.Builder
+	src.WriteString("# Anidados\n\n")
+	for i := 0; i < levels; i++ {
+		src.WriteString("::: info\nNivel " + strconv.Itoa(i) + "\n\n")
+	}
+	src.WriteString("| Columna A | Columna B |\n|---|---|\n| Celda uno | Celda dos |\n\n")
+	src.WriteString("```go\nfmt.Println(\"codigo interno\")\n```\n\n")
+	src.WriteString("- Elemento de lista uno\n- Elemento de lista dos\n\n")
+	src.WriteString(strings.Repeat(":::\n\n", levels))
+	doc, _ := generateDocxFromSource(t, src.String(), GeneratorOptions{Theme: "professional"})
+	for i := 0; i < levels; i++ {
+		if !strings.Contains(doc, ">Nivel "+strconv.Itoa(i)+"<") {
+			t.Errorf("the callout at level %d lost its text", i)
+		}
+	}
+	if n := strings.Count(doc, ">Información: <"); n != levels {
+		t.Errorf("want the label of the %d callouts, got %d", levels, n)
+	}
+	for _, want := range []string{"Columna A", "Celda dos", "codigo interno", "Elemento de lista uno", "Elemento de lista dos"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("the innermost callout lost %q", want)
+		}
+	}
+	docxCheckNestedTableWidths(t, doc)
+}
+
+// docxCheckNestedTableWidths recorre las tablas de document.xml y exige que
+// ningún ancho (tblW, tcW, gridCol) sea cero o negativo, que ninguna tabla
+// anidada mida más que el ancho de su celda menos los márgenes de la celda
+// (docxBoxCellMargin a cada lado; el generador no los cambia) y que toda
+// celda termine en un párrafo, como pide Word.
+func docxCheckNestedTableWidths(t *testing.T, doc string) {
+	t.Helper()
+	type frame struct {
+		name      string
+		width     int
+		lastChild string
+	}
+	var stack []*frame
+	dec := xml.NewDecoder(strings.NewReader(doc))
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("document.xml: %v", err)
+		}
+		switch el := tok.(type) {
+		case xml.StartElement:
+			if len(stack) > 0 {
+				stack[len(stack)-1].lastChild = el.Name.Local
+			}
+			stack = append(stack, &frame{name: el.Name.Local})
+			switch el.Name.Local {
+			case "tblW", "tcW", "gridCol":
+			default:
+				continue
+			}
+			var w int
+			for _, a := range el.Attr {
+				if a.Name.Local == "w" {
+					w, _ = strconv.Atoi(a.Value)
+				}
+			}
+			if w <= 0 {
+				t.Errorf("%s with width %d", el.Name.Local, w)
+			}
+			// tc > tcPr > tcW y tbl > tblPr > tblW.
+			if el.Name.Local == "tcW" && len(stack) >= 3 && stack[len(stack)-3].name == "tc" {
+				stack[len(stack)-3].width = w
+			}
+			if el.Name.Local == "tblW" && len(stack) >= 3 {
+				for i := len(stack) - 4; i >= 0; i-- {
+					if stack[i].name != "tc" {
+						continue
+					}
+					if limit := stack[i].width - 2*docxBoxCellMargin; w > limit {
+						t.Errorf("nested table %d twips wide in a cell of %d (room for %d)", w, stack[i].width, limit)
+					}
+					break
+				}
+			}
+		case xml.EndElement:
+			f := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if f.name == "tc" && f.lastChild != "p" {
+				t.Errorf("a table cell ends with <w:%s>, not with a paragraph", f.lastChild)
+			}
+		}
+	}
+}
+
+// Un aviso o una cita que ya no caben como tabla van dentro del bloque que los
+// contiene: el aviso con su etiqueta, la cita con su cursiva, que no alcanza
+// al texto del bloque de afuera. Su texto va sobre el fondo del bloque de
+// afuera, no sobre el suyo, así que se mide ahí: en academic la etiqueta de
+// una advertencia (A16000) da menos de 4.5:1 sobre el fondo de un aviso de
+// información (E6F4FF).
+func TestDOCXBoxes_DeepNestingInlinesTheInnermostBlocks(t *testing.T) {
 	const levels = 30
 	var src strings.Builder
 	src.WriteString("# Anidados\n\n")
 	for i := 0; i < levels; i++ {
 		src.WriteString("::: info\nNivel " + strconv.Itoa(i) + "\n\n")
 	}
+	src.WriteString("::: warning\nCuidado adentro\n:::\n\nDespués de la cita\n\n")
 	src.WriteString(strings.Repeat(":::\n\n", levels))
-	doc, _ := generateDocxFromSource(t, src.String(), GeneratorOptions{Theme: "professional"})
-	if n := strings.Count(doc, "<w:tbl>"); n != levels {
-		t.Fatalf("want %d nested boxes, got %d", levels, n)
-	}
-	if !strings.Contains(doc, ">Nivel "+strconv.Itoa(levels-1)+"<") {
-		t.Errorf("the innermost callout lost its text")
-	}
-	widths := regexp.MustCompile(`<w:(?:tblW|tcW) [^>]*w:w="(-?\d+)"`).FindAllStringSubmatch(doc, -1)
-	if len(widths) < 2*levels {
-		t.Fatalf("want a width per table and per cell, got %d", len(widths))
-	}
-	for _, m := range widths {
-		if w, _ := strconv.Atoi(m[1]); w < docxBoxMinWidth {
-			t.Errorf("box width %d twips, want at least %d", w, docxBoxMinWidth)
+	runRe := regexp.MustCompile(`(?s)<w:r>(.*?)</w:r>`)
+	textRe := regexp.MustCompile(`<w:t[^>]*>([^<]*)</w:t>`)
+	colorRe := regexp.MustCompile(`<w:color w:val="([0-9A-Fa-f]{6})"`)
+	italicOn := regexp.MustCompile(`<w:i(?: w:val="(?:true|1|on)")?\s*/?>`)
+	for _, theme := range []string{"professional", "academic", "technical", "page-view"} {
+		tree := parseDocLang(t, src.String())
+		// Una cita no se escribe dentro de un ":::" en la fuente: se pone en
+		// el AST, en el aviso más interno, entre el de advertencia y el texto.
+		var innermost *ast.SpecialBlockElement
+		for elems := tree.ContentBlocks[0].Elements; ; {
+			var next *ast.SpecialBlockElement
+			for _, e := range elems {
+				if b, ok := e.(*ast.SpecialBlockElement); ok && b.BlockType == "info" {
+					next = b
+				}
+			}
+			if next == nil {
+				break
+			}
+			innermost, elems = next, next.Elements
 		}
+		if innermost == nil || len(innermost.Elements) < 2 {
+			t.Fatalf("the innermost callout is not where the test expects it")
+		}
+		quote := ast.NewQuoteElement(diagnostics.NewPosition(1, 1), "Cita adentro")
+		innermost.Elements = append(innermost.Elements[:len(innermost.Elements)-1], quote, innermost.Elements[len(innermost.Elements)-1])
+		out := filepath.Join(t.TempDir(), "out.docx")
+		if err := New(newTestLogger()).Generate(tree, out, GeneratorOptions{Format: "docx", Theme: theme}); err != nil {
+			t.Fatalf("%s: Generate: %v", theme, err)
+		}
+		doc := docxDocumentXML(t, out)
+		if !strings.Contains(doc, ">Advertencia: <") || !strings.Contains(doc, "Cuidado adentro") {
+			t.Errorf("%s: the innermost warning lost its label or its text", theme)
+		}
+		italic := map[string]bool{}
+		color := map[string]string{}
+		for _, r := range runRe.FindAllStringSubmatch(doc, -1) {
+			for _, m := range textRe.FindAllStringSubmatch(r[1], -1) {
+				italic[m[1]] = italicOn.MatchString(r[1])
+				if c := colorRe.FindStringSubmatch(r[1]); c != nil {
+					color[m[1]] = c[1]
+				}
+			}
+		}
+		if !italic["Cita adentro"] {
+			t.Errorf("%s: the innermost quote lost its italics", theme)
+		}
+		inner := "Nivel " + strconv.Itoa(levels-1)
+		for _, text := range []string{inner, "Después de la cita", "Cuidado adentro", "Advertencia: "} {
+			if italic[text] {
+				t.Errorf("%s: %q came out in italics: the quote's italics leaked out of it", theme, text)
+			}
+		}
+		paper := docxPaperColor
+		if bg := GetStyleForTheme(theme, newTestLogger()).CalloutInfo.Bg; bg != "" {
+			paper = "#" + bg
+		}
+		for _, text := range []string{inner, "Advertencia: ", "Cuidado adentro", "Cita adentro", "Después de la cita"} {
+			if c, ok := color[text]; ok && !contrastAtLeast(c, paper, docxMinBodyRatio) {
+				t.Errorf("%s: %q in %s on the info background %s, under %.1f:1", theme, text, c, paper, docxMinBodyRatio)
+			}
+		}
+		docxCheckNestedTableWidths(t, doc)
 	}
 }
 

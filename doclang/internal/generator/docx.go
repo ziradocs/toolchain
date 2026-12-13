@@ -4072,7 +4072,7 @@ func (g *DOCXGenerator) renderQuote(doc domain.Document, elem *ast.QuoteElement)
 		return err
 	}
 	restore := g.boxInks(g.style.QuoteBg, g.style.QuoteColor)
-	_, err := g.renderBox(doc, docxBoxStyle{bar: g.style.QuoteBorderColor, bg: g.style.QuoteBg}, func(box domain.Document) error {
+	err := g.renderBox(doc, docxBoxStyle{bar: g.style.QuoteBorderColor, bg: g.style.QuoteBg}, func(box domain.Document) error {
 		if err := g.renderQuoteBody(box, elem); err != nil {
 			return err
 		}
@@ -4391,8 +4391,13 @@ func (g *DOCXGenerator) renderSpecialBlock(doc domain.Document, elem *ast.Specia
 	}
 	prevLabel := g.pendingLabel
 	restore := g.boxInks(colors.Bg, colors.Ink)
-	_, err := g.renderBox(doc, docxBoxStyle{bar: colors.Bar, bg: colors.Bg}, func(box domain.Document) error {
+	err := g.renderBox(doc, docxBoxStyle{bar: colors.Bar, bg: colors.Bg}, func(box domain.Document) error {
 		g.pendingLabel = nil
+		if inline, ok := box.(*docxBoxInline); ok {
+			// Sin tabla propia, la etiqueta va sobre el fondo del bloque de
+			// afuera (ver renderBox).
+			label.color = inline.readable(label.color)
+		}
 		switch {
 		case label.text == "":
 		case ownLine:
