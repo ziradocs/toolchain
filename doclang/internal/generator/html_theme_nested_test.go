@@ -4,9 +4,11 @@
 package generator
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
+	"go.ziradocs.com/core/v2/a11y"
 	"go.ziradocs.com/doclang/v2/internal/inks"
 	"go.ziradocs.com/doclang/v2/themes/document"
 )
@@ -179,6 +181,94 @@ func TestHTMLThemeVariables_TableHeaderTextOnlyAlwaysReads(t *testing.T) {
 	vars := map[string]string{"--doclang-page-bg": "#ffffff", "--doclang-text-color": "#2c3e50", "--doclang-link-color": "#3498db", "--doclang-table-header-color": "#ffffff"}
 	if bg := htmlThemeVariables(vars, true)["--doclang-table-header-bg"]; bg != "#2c3e50" {
 		t.Errorf("table-header-bg = %q, want el texto del tema #2c3e50", bg)
+	}
+}
+
+// Un texto de encabezado con transparencia o escrito como var() también
+// recibe un fondo donde se lea. Antes a11y no podía medirlo, ningún candidato
+// pasaba y no se fijaba fondo: un rgba(255,255,255,0.95) quedaba sobre el gris
+// claro del CSS a 1.1:1. La prueba compone el texto como lo pinta el
+// navegador, con el color efectivo escrito a mano (no con el código que lo
+// resuelve), y exige 4.5:1 sobre el fondo que resulta: el derivado o, si no
+// se fijó ninguno, el gris literal.
+func TestHTMLThemeVariables_TableHeaderTextTranslucentOrVarReads(t *testing.T) {
+	type rgba struct {
+		r, g, b uint8
+		a       float64
+	}
+	white := rgba{255, 255, 255, 1}
+	// El texto literal del CSS (#111827): el que pinta el navegador cuando el
+	// var() queda inválido (sin variable ni respaldo, o un ciclo).
+	literal := rgba{0x11, 0x18, 0x27, 1}
+	cases := []struct {
+		name string
+		fg   string
+		vars map[string]string
+		eff  rgba
+	}{
+		{"rgba blanco", "rgba(255,255,255,0.95)", nil, rgba{255, 255, 255, 0.95}},
+		{"rgba negro", "rgba(0,0,0,0.85)", nil, rgba{0, 0, 0, 0.85}},
+		{"hex de 8 dígitos", "#ffffffee", nil, rgba{255, 255, 255, float64(0xee) / 255}},
+		{"hsla", "hsla(0, 0%, 100%, 0.9)", nil, rgba{255, 255, 255, 0.9}},
+		{"rgb con barra", "rgb(255 255 255 / 90%)", nil, rgba{255, 255, 255, 0.9}},
+		{"var de la hoja blanca", "var(--doclang-page-bg)", map[string]string{"--doclang-page-bg": "#ffffff"}, white},
+		{"var del texto claro", "var(--doclang-text-color)", map[string]string{"--doclang-text-color": "#f8fafc"}, rgba{0xf8, 0xfa, 0xfc, 1}},
+		{"var del texto oscuro", "var(--doclang-text-color)", map[string]string{"--doclang-text-color": "#1f2937"}, rgba{0x1f, 0x29, 0x37, 1}},
+		{"var que no existe, con respaldo", "var(--no-existe, #ffffff)", nil, white},
+		{"var con respaldo translúcido", "var(--no-existe, rgba(255, 255, 255, 0.9))", nil, rgba{255, 255, 255, 0.9}},
+		{"cadena de dos var", "var(--doclang-th-ink)", map[string]string{"--doclang-th-ink": "var(--doclang-th-base)", "--doclang-th-base": "#ffffff"}, white},
+		{"var que apunta a uno inválido cae a su respaldo", "var(--doclang-th-ink, #ffffff)", map[string]string{"--doclang-th-ink": "var(--no-existe)"}, white},
+		{"ciclo", "var(--doclang-ciclo-a)", map[string]string{"--doclang-ciclo-a": "var(--doclang-ciclo-b)", "--doclang-ciclo-b": "var(--doclang-ciclo-a)"}, literal},
+		{"ciclo por un respaldo", "var(--doclang-ciclo-a, #ffffff)", map[string]string{"--doclang-ciclo-a": "var(--doclang-ciclo-b, #000000)", "--doclang-ciclo-b": "var(--doclang-ciclo-a)"}, white},
+		{"var que no existe, sin respaldo", "var(--no-existe)", nil, literal},
+		{"negro translúcido sobre hoja oscura", "rgba(0, 0, 0, 0.9)", map[string]string{"--doclang-page-bg": "#0f172a"}, rgba{0, 0, 0, 0.9}},
+	}
+	palettes := map[string]map[string]string{
+		"clara":             {"--doclang-page-bg": "#ffffff", "--doclang-text-color": "#2c3e50", "--doclang-link-color": "#3498db"},
+		"clara sin texto":   {"--doclang-page-bg": "#ffffff", "--doclang-link-color": "#3498db"},
+		"clara, texto gris": {"--doclang-page-bg": "#fafafa", "--doclang-text-color": "#6b7280", "--doclang-link-color": "#60a5fa"},
+		"oscura":            {"--doclang-page-bg": "#0f172a", "--doclang-text-color": "#e2e8f0", "--doclang-link-color": "#93c5fd"},
+		"sin nada":          {},
+	}
+	over := func(fg rgba, bg string) string {
+		r, g, b, ok := a11y.ParseColor(bg)
+		if !ok {
+			t.Fatalf("el fondo del encabezado %q no es un color opaco", bg)
+		}
+		mix := func(f, b uint8) uint8 { return uint8(fg.a*float64(f) + (1-fg.a)*float64(b) + 0.5) }
+		return fmt.Sprintf("#%02x%02x%02x", mix(fg.r, r), mix(fg.g, g), mix(fg.b, b))
+	}
+	for pname, palette := range palettes {
+		for _, c := range cases {
+			vars := map[string]string{"--doclang-table-header-color": c.fg}
+			for k, v := range palette {
+				vars[k] = v
+			}
+			for k, v := range c.vars {
+				vars[k] = v
+			}
+			got := htmlThemeVariables(vars, true)
+			if v := got["--doclang-table-header-color"]; v != c.fg {
+				t.Errorf("%s, %s: table-header-color = %q, el del tema no se toca", pname, c.name, v)
+			}
+			bg := got["--doclang-table-header-bg"]
+			if bg == "" {
+				bg = tableHeaderBgLiteral
+			}
+			ink := over(c.eff, bg)
+			if r, _ := a11y.ContrastRatio(ink, bg); r < minTextContrast {
+				t.Errorf("%s, %s: el texto %s se ve %s sobre el fondo del encabezado %s, %.2f:1", pname, c.name, c.fg, ink, bg, r)
+			}
+		}
+	}
+	// Un texto oscuro translúcido ya se lee sobre el gris: no se fija fondo.
+	// Lo mismo uno que no se puede medir (inherit) y uno del todo
+	// transparente, que ningún fondo arregla: quedan como hoy.
+	for _, fg := range []string{"rgba(0,0,0,0.85)", "inherit", "color-mix(in srgb, white 50%, black)", "rgba(0,0,0,0)", "#ffffff00", "transparent"} {
+		vars := map[string]string{"--doclang-page-bg": "#ffffff", "--doclang-table-header-color": fg}
+		if bg, ok := htmlThemeVariables(vars, true)["--doclang-table-header-bg"]; ok {
+			t.Errorf("texto %s: se fijó table-header-bg = %q", fg, bg)
+		}
 	}
 }
 

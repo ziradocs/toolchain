@@ -6,8 +6,10 @@ package generator
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 
+	"github.com/mazznoer/csscolorparser"
 	"go.ziradocs.com/core/v2/a11y"
 	"go.ziradocs.com/core/v2/renderer"
 	"go.ziradocs.com/doclang/v2/internal/inks"
@@ -730,7 +732,15 @@ func blackOrWhite(bg string) string {
 // cuerpo o el negro o el blanco. Con solo el texto, el fondo es el primero
 // de la tabla, la hoja, el color de vínculo o el texto del cuerpo del tema
 // donde ese texto se lea, y si en ninguno se lee, el negro o el blanco (uno
-// de los dos da siempre al menos 4.5:1).
+// de los dos da siempre al menos 4.5:1 con un texto opaco).
+//
+// Ese texto se mide como lo pinta el navegador: un var() se resuelve con las
+// variables del tema (cssValue) y un color con transparencia se compone
+// sobre cada fondo antes de medirlo (readsOver). Antes ninguno de los dos se
+// podía medir, no se fijaba fondo y un rgba(255,255,255,0.95) quedaba sobre
+// el gris claro a 1.1:1. El texto que se emite sigue siendo el del tema, tal
+// cual: solo se deriva el fondo. Uno que ni así se puede medir (inherit, una
+// función que a11y no conoce) se queda como está.
 func (d *themeDeriver) tableHeaderPair(text, tableBg, sheet string) {
 	bg, hasBg := d.get("table-header-bg")
 	fg, hasFg := d.get("table-header-color")
@@ -749,20 +759,205 @@ func (d *themeDeriver) tableHeaderPair(text, tableBg, sheet string) {
 			d.set("table-header-color", c)
 		}
 	case hasFg && !hasBg:
-		if reads(fg, minTextContrast, tableHeaderBgLiteral) {
+		ink, valid := d.cssValue(fg)
+		if !valid {
+			// Una variable que no existe y no trae respaldo, o un ciclo: el
+			// navegador descarta el valor y pinta el texto literal, que se
+			// lee sobre el gris.
+			return
+		}
+		if readsOver(ink, minTextContrast, tableHeaderBgLiteral) {
 			return
 		}
 		link, _ := d.get("link-color")
 		for _, c := range []string{tableBg, sheet, link, text} {
-			if c != "" && reads(fg, minTextContrast, c) {
+			if c != "" && readsOver(ink, minTextContrast, c) {
 				d.set("table-header-bg", c)
 				return
 			}
 		}
-		if _, measurable := a11y.ContrastRatio(fg, "#000000"); measurable {
-			d.set("table-header-bg", blackOrWhite(fg))
+		if c, ok := blackOrWhiteUnder(ink); ok {
+			d.set("table-header-bg", c)
 		}
 	}
+}
+
+// overBg es fg como se ve sobre el fondo opaco bg: un color con
+// transparencia (rgba(), hsla(), un hex de 8 dígitos) se mezcla con el fondo
+// como lo compone el navegador, y uno opaco queda igual. ok es false si
+// alguno de los dos no se puede leer como color.
+func overBg(fg, bg string) (string, bool) {
+	if _, _, _, ok := a11y.ParseColor(fg); ok {
+		return fg, true
+	}
+	opaque, alpha, ok := translucentColor(fg)
+	if !ok {
+		return "", false
+	}
+	return mixColor(opaque, bg, alpha)
+}
+
+// readsOver es reads para un texto que puede llevar transparencia: lo
+// compone sobre bg antes de medirlo.
+func readsOver(fg string, min float64, bg string) bool {
+	c, ok := overBg(fg, bg)
+	return ok && reads(c, min, bg)
+}
+
+// translucentColor lee un color con transparencia (0 < alfa < 1) y da su
+// color opaco como #rrggbb y su alfa. a11y.ParseColor rechaza esos colores
+// porque no tiene el fondo para componerlos; aquí sí lo hay. Se exige lo
+// mismo que a11y.ParseColor (el "#" del hex, el recorte al gamut sRGB). Un
+// texto del todo transparente (alfa 0, o transparent) no se lee sobre ningún
+// fondo y no cuenta: ningún fondo lo arregla.
+func translucentColor(s string) (string, float64, bool) {
+	s = strings.TrimSpace(s)
+	if !strings.HasPrefix(s, "#") && !strings.Contains(s, "(") {
+		return "", 0, false
+	}
+	c, err := csscolorparser.Parse(s)
+	if err != nil || c.A >= 1 || c.A <= 0 {
+		return "", 0, false
+	}
+	r, g, b, _ := c.Clamp().RGBA255()
+	return fmt.Sprintf("#%02x%02x%02x", r, g, b), c.A, true
+}
+
+// blackOrWhiteUnder es el fondo negro o blanco, el que más contraste le dé
+// al texto fg compuesto encima (ver overBg). Con un texto opaco es el mismo
+// que blackOrWhite(fg) y uno de los dos llega a 4.5:1; con uno muy
+// transparente puede que ninguno llegue, y queda el mejor de los dos. ok es
+// false si fg no se puede leer.
+func blackOrWhiteUnder(fg string) (string, bool) {
+	ratio := func(bg string) (float64, bool) {
+		c, ok := overBg(fg, bg)
+		if !ok {
+			return 0, false
+		}
+		return a11y.ContrastRatio(c, bg)
+	}
+	b, ok := ratio("#000000")
+	if !ok {
+		return "", false
+	}
+	w, _ := ratio("#ffffff")
+	if w > b {
+		return "#ffffff", true
+	}
+	return "#000000", true
+}
+
+// maxVarDepth es cuántos var() seguidos resuelve cssValue antes de darse por
+// vencido; una cadena así de larga no es un tema real.
+const maxVarDepth = 16
+
+// varRef encuentra los nombres que un valor referencia con var().
+var varRef = regexp.MustCompile(`var\(\s*(--[A-Za-z0-9_-]+)`)
+
+// cssValue resuelve un valor del tema que es entero un var(--nombre) o
+// var(--nombre, respaldo) como lo haría el navegador: con la variable del
+// tema (o la derivada aquí, que también se emite), siguiendo cadenas de
+// var(), y con el respaldo si la variable no existe, se descarta por
+// insegura o está en un ciclo. Un valor que no es un var() vuelve tal cual,
+// aunque no sea un color: medirlo es cosa de quien llama. valid es false si
+// el valor queda inválido (sin variable ni respaldo, o una cadena de más de
+// maxVarDepth): ahí el navegador pinta el literal del CSS.
+func (d *themeDeriver) cssValue(v string) (string, bool) {
+	return d.resolveVar(v, 0)
+}
+
+// resolveVar es cssValue a depth var() de distancia del valor del tema. Una
+// variable que existe pero queda inválida (apunta a otra que no existe)
+// también cae a su respaldo, como en el navegador.
+func (d *themeDeriver) resolveVar(v string, depth int) (string, bool) {
+	name, fallback, hasFallback, ok := splitVar(v)
+	if !ok {
+		return strings.TrimSpace(v), true
+	}
+	if depth >= maxVarDepth {
+		return "", false
+	}
+	if value, defined := d.customProperty(name); defined && !d.inVarCycle(name) {
+		if r, ok := d.resolveVar(value, depth+1); ok {
+			return r, true
+		}
+	}
+	if !hasFallback {
+		return "", false
+	}
+	return d.resolveVar(fallback, depth+1)
+}
+
+// customProperty es el valor que se emite para la variable name (con sus
+// dos guiones): la del tema si es segura, si no la derivada aquí.
+func (d *themeDeriver) customProperty(name string) (string, bool) {
+	if v, ok := d.vars[name]; ok {
+		return v, safeDerivedValue(name, v)
+	}
+	v, ok := d.out[name]
+	return v, ok
+}
+
+// inVarCycle dice si la variable name se referencia a sí misma a través de
+// otras: el navegador las invalida a todas las del ciclo, también cuando la
+// referencia va en un respaldo.
+func (d *themeDeriver) inVarCycle(name string) bool {
+	seen := map[string]bool{}
+	pending := []string{name}
+	for len(pending) > 0 {
+		cur := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		value, ok := d.customProperty(cur)
+		if !ok {
+			continue
+		}
+		for _, m := range varRef.FindAllStringSubmatch(value, -1) {
+			next := m[1]
+			if next == name {
+				return true
+			}
+			if !seen[next] {
+				seen[next] = true
+				pending = append(pending, next)
+			}
+		}
+	}
+	return false
+}
+
+// splitVar parte un valor que es entero un var(): el nombre, el respaldo y si
+// lo trae. ok es false si v no es un solo var() (rgba(var(--x)), dos var()
+// seguidos, un var() sin nombre de variable).
+func splitVar(v string) (name, fallback string, hasFallback, ok bool) {
+	v = strings.TrimSpace(v)
+	if len(v) < 5 || !strings.EqualFold(v[:4], "var(") || !strings.HasSuffix(v, ")") {
+		return "", "", false, false
+	}
+	inner := v[4 : len(v)-1]
+	depth := 0
+	for _, r := range inner {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return "", "", false, false // el paréntesis de var( cierra antes del final
+			}
+		}
+	}
+	if depth != 0 {
+		return "", "", false, false
+	}
+	name = inner
+	if i := strings.IndexByte(inner, ','); i >= 0 {
+		name, fallback, hasFallback = inner[:i], strings.TrimSpace(inner[i+1:]), true
+	}
+	name = strings.TrimSpace(name)
+	if !strings.HasPrefix(name, "--") || strings.ContainsAny(name, " ()") {
+		return "", "", false, false
+	}
+	return name, fallback, hasFallback, true
 }
 
 // tableHeaderFromPalette da el encabezado de la tabla a un tema externo que

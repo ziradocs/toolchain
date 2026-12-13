@@ -443,7 +443,14 @@ fixed colors. A variable the theme defines itself always wins.
     reads there or when the background cannot be measured, and otherwise the theme's text color or
     black or white; with only a text color that does not read on the gray, the background is the
     first of the table, the page, the theme's link color or its text color where it reads, and
-    black or white when none of them does.
+    black or white when none of them does. That text is measured as the browser paints it: a
+    `var()` is resolved with the theme's variables (following chains of `var()`, and taking its
+    fallback when the variable does not exist or is part of a cycle), and a color with
+    transparency (`rgba()`, `hsla()`, an 8-digit hex) is composited over each candidate before
+    measuring it. A very transparent text may reach 4.5:1 on neither black nor white; it gets the
+    better of the two. A text that still cannot be measured (`inherit`, a function the contrast
+    check does not know) or is fully transparent gets no background, and the theme's text is
+    always emitted as written.
   - **The table of contents** gets `--doclang-toc-padding: 1.2em 1.5em` when its background
     (`--doclang-toc-bg`, or the literal `#f8f9fa`) is a color other than the page's, so its text
     does not touch the edge of its box.
