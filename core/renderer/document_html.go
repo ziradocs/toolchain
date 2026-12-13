@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/mazznoer/csscolorparser"
 	"golang.org/x/text/unicode/norm"
 
 	"go.ziradocs.com/core/v2/ast"
@@ -438,7 +439,7 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
             line-height: 1.25;
             margin: 1.5em 0 0.5em 0;
             color: var(--doclang-h2-color, #2d3748);
-            font-weight: 600;
+            font-weight: var(--doclang-h2-weight, 600);
             font-family: var(--doclang-font-heading, inherit);
         }
 
@@ -447,7 +448,7 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
             line-height: 1.3;
             margin: 1.3em 0 0.4em 0;
             color: var(--doclang-h3-color, #4a5568);
-            font-weight: 600;
+            font-weight: var(--doclang-h3-weight, 600);
             font-family: var(--doclang-font-heading, inherit);
         }
 
@@ -456,7 +457,7 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
             line-height: 1.35;
             margin: 1.2em 0 0.3em 0;
             color: var(--doclang-h4-color, #718096);
-            font-weight: 600;
+            font-weight: var(--doclang-h4-weight, 600);
             font-family: var(--doclang-font-heading, inherit);
         }
 
@@ -1253,7 +1254,7 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
             text-align: left;
             font-family: var(--doclang-font-heading, inherit);
             font-size: var(--doclang-title-size, 2.5em);
-            font-weight: 700;
+            font-weight: var(--doclang-title-weight, 700);
             line-height: 1.15;
             letter-spacing: -0.01em;
             color: var(--doclang-h1-color, #1a202c);
@@ -1645,6 +1646,8 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
         }
     </style>`)
 
+	css.WriteString(documentTableBottomRuleCSS(opts.ThemeVariables))
+
 	// Interactive Viewer CSS
 	if opts.InteractiveViewer {
 		css.WriteString(generateViewerStyles(opts))
@@ -1658,6 +1661,125 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
 	}
 
 	return css.String()
+}
+
+// documentTableBottomRuleCSS es el <style> con la regla que cierra la tabla
+// bajo su último renglón, o "" si el tema no la pide. --doclang-table-bottom-rule
+// es el color de esa regla de 1.5px y por omisión no hay regla, así que no
+// se expresa como un var() con respaldo en la hoja principal: la regla se
+// escribe solo cuando el tema da un color (documentCSSColor), después de la
+// hoja principal y antes del CSS del visor y del CustomCSS. Un tema sin la
+// variable (los de fábrica) no recibe nada.
+//
+// Es una sombra sin desenfoque bajo la caja de la tabla, como la regla del
+// encabezado, y no su borde inferior: Chromium deja en 1px un borde de 1.5px
+// (getComputedStyle da 1px) y, empatado con el de las celdas, con
+// border-collapse gana el de la celda (con la rejilla transparente la regla
+// no salía). Por ser de la tabla abarca también una celda con rowspan, y en
+// una tabla partida entre hojas sale una sola vez, al final. El modo oscuro
+// del visor le da su propio color, como a la regla del encabezado.
+func documentTableBottomRuleCSS(vars map[string]string) string {
+	const name = "--doclang-table-bottom-rule"
+	v, ok := vars[name]
+	if !ok {
+		return ""
+	}
+	if v, ok = SanitizeCSSCustomProperty(name, v); !ok || !documentCSSColor(v) {
+		return ""
+	}
+	return "\n    <style>\n        table { box-shadow: 0 1.5px 0 var(" + name + "); }\n    </style>"
+}
+
+// documentColorFunctions son las funciones de color de CSS que la regla de
+// cierre acepta. csscolorparser entiende además otras que CSS no tiene
+// (hsv(), hsva()) y que el navegador descarta: con ellas la regla se
+// escribiría sin dibujar nada, y el DOCX sí pondría borde.
+var documentColorFunctions = map[string]bool{
+	"rgb": true, "rgba": true, "hsl": true, "hsla": true, "hwb": true,
+	"lab": true, "lch": true, "oklab": true, "oklch": true,
+}
+
+// documentCSSColor dice si value es un solo color CSS: hex con "#", un
+// nombre de color (también transparent y currentcolor), una de
+// documentColorFunctions, o var(--nombre) con o sin respaldo, y si lo trae, el
+// respaldo es a su vez un color. Un valor vacío, una lista de sombra ("4px
+// red", "red inset", "red, 0 0 9px blue") o un color con algo más detrás no
+// lo son: en un box-shadow dibujarían otra cosa que la regla. Lo que valga
+// --nombre al dibujar no se puede revisar aquí.
+func documentCSSColor(value string) bool {
+	v := strings.ToLower(strings.TrimSpace(value))
+	switch {
+	case v == "":
+		return false
+	case v == "currentcolor" || v == "transparent":
+		return true
+	case strings.HasPrefix(v, "var("):
+		return documentCSSVarColor(v)
+	case strings.HasPrefix(v, "#"):
+		_, err := csscolorparser.Parse(v)
+		return err == nil
+	case strings.Contains(v, "("):
+		if !cssSingleCall(v) {
+			return false
+		}
+		open := strings.IndexByte(v, '(')
+		if !documentColorFunctions[v[:open]] || !cssColorArgs(v[:open], v[open+1:len(v)-1]) {
+			return false
+		}
+		_, err := csscolorparser.Parse(v)
+		return err == nil
+	default:
+		_, named := csscolorparser.NamedColors[v]
+		return named
+	}
+}
+
+// documentCSSVarColor acepta var(--nombre) y var(--nombre, <color>). Un
+// respaldo vacío ("var(--x,)") no es un color: el navegador dibuja la regla
+// en currentcolor.
+func documentCSSVarColor(v string) bool {
+	if !cssSingleCall(v) {
+		return false
+	}
+	name, fallback, hasFallback := strings.Cut(v[len("var("):len(v)-1], ",")
+	if !cssCustomPropertyNamePattern.MatchString(strings.TrimSpace(name)) {
+		return false
+	}
+	return !hasFallback || documentCSSColor(fallback)
+}
+
+// cssColorArgs revisa la forma de los argumentos de una función de color:
+// con comas, solo rgb(), rgba(), hsl() y hsla(); sin comas, tres componentes
+// antes del "/" del alfa. "rgb(0 0 0 0)" o "rgb(255 0 0 1)" las descarta el
+// navegador, aunque csscolorparser las lea.
+func cssColorArgs(name, args string) bool {
+	if strings.Contains(args, ",") {
+		return name == "rgb" || name == "rgba" || name == "hsl" || name == "hsla"
+	}
+	components, _, _ := strings.Cut(args, "/")
+	return len(strings.Fields(components)) == 3
+}
+
+// cssSingleCall dice si v es una sola llamada name(...) cuyo paréntesis de
+// cierre es el último carácter: "rgb(0 0 0)" sí, "rgb(0 0 0) inset" no.
+func cssSingleCall(v string) bool {
+	open := strings.IndexByte(v, '(')
+	if open <= 0 || !strings.HasSuffix(v, ")") {
+		return false
+	}
+	depth := 0
+	for i := open; i < len(v); i++ {
+		switch v[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 && i != len(v)-1 {
+				return false
+			}
+		}
+	}
+	return depth == 0
 }
 
 // generateDocumentScripts genera los CDN scripts en el head
@@ -3189,6 +3311,7 @@ func generateViewerStyles(opts DocumentHTMLOptions) string {
             --doclang-table-header-bg: #2a2a2a;
             --doclang-table-header-color: #f0f0f0;
             --doclang-table-header-rule: #6b7280;
+            --doclang-table-bottom-rule: #6b7280;
             --doclang-checklist-border: #8a8a8a;
             --doclang-checklist-checked: #6fa3ef;
 
