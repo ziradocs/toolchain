@@ -408,8 +408,8 @@ type GenerateOptions struct {
 	TOC        *bool
 	Numbering  *bool
 	PageBreaks bool
-	// TOCSkipUpdateOnOpen: ver generator.GeneratorOptions. Solo afecta al DOCX.
-	TOCSkipUpdateOnOpen bool
+	// SkipFieldUpdateOnOpen: ver generator.GeneratorOptions. Solo afecta al DOCX.
+	SkipFieldUpdateOnOpen bool
 	// Title, si no está vacío, es el título del documento diga lo que diga
 	// la fuente (--title, el `title` de la tool export). Generate lo pasa
 	// por NormalizeTitle; ver withTitle para qué cambia y qué no.
@@ -565,46 +565,46 @@ func Generate(log util.Logger, p *Prepared, inputFile string, opts GenerateOptio
 
 	renderMode := opts.RenderMode
 	genOpts := generator.GeneratorOptions{
-		Format:              format,
-		Theme:               theme.Name,
-		ThemeVariables:      theme.Variables,
-		ThemeExternal:       theme.IsExternal,
-		ShowHeaders:         isPageView, // Only for page-view
-		ShowFooters:         isPageView, // Only for page-view
-		InteractiveViewer:   tocEnabled, // Enable viewer when TOC is enabled
-		TOC:                 tocEnabled,
-		TOCDepth:            tocDepth,
-		Numbering:           numberingEnabled,
-		TitleBlock:          titleBlock,
-		Title:               generator.DocumentTitle(doc, inputFile), // title:, primer `#` o nombre del archivo (issue #553)
-		PageBreaks:          opts.PageBreaks,
-		TOCSkipUpdateOnOpen: opts.TOCSkipUpdateOnOpen,
-		Page:                pageConfig,         // page: front matter (size/margins), PDF only — see resolvePDFOptions
-		HeaderFooter:        headerFooterConfig, // header:/footer:/layout_defaults: front matter (issue #117)
-		Watermark:           watermarkConfig,    // watermark: front matter (issue #179)
-		PlantUMLMode:        renderMode,
-		PlantUMLServer:      opts.PlantUMLServer,
-		PlantUMLFormat:      opts.PlantUMLFormat,
-		MermaidMode:         renderMode,
-		DiagramBackend:      opts.DiagramBackend, // "chromium" (default) or "kroki"
-		KrokiServer:         opts.KrokiServer,
-		ChartMode:           renderMode,
-		MapMode:             renderMode,
-		MathMode:            renderMode, // issue #239-B
-		ImageMode:           renderMode, // issue #167
-		ImageFormat:         opts.ImageFormat,
-		WebPQuality:         opts.WebPQuality,
-		ChromiumPath:        opts.ChromiumPath,
-		InstallChromium:     opts.InstallChromium,
-		AssetRoot:           opts.AssetRoot, // Confinamiento de fuentes de imagen (AL-4)
-		SourceDir:           opts.SourceDir, // Base de las fuentes de imagen relativas
-		AllowRemoteImages:   opts.AllowRemoteImages,
-		FailOnUnavailable:   opts.FailOnUnavailable,
-		NoNetwork:           opts.NoNetwork,
-		TileServer:          opts.TileServer,
-		TileUserAgent:       opts.TileUserAgent,
-		TileAttribution:     opts.TileAttribution,
-		Ctx:                 opts.Ctx,
+		Format:                format,
+		Theme:                 theme.Name,
+		ThemeVariables:        theme.Variables,
+		ThemeExternal:         theme.IsExternal,
+		ShowHeaders:           isPageView, // Only for page-view
+		ShowFooters:           isPageView, // Only for page-view
+		InteractiveViewer:     tocEnabled, // Enable viewer when TOC is enabled
+		TOC:                   tocEnabled,
+		TOCDepth:              tocDepth,
+		Numbering:             numberingEnabled,
+		TitleBlock:            titleBlock,
+		Title:                 generator.DocumentTitle(doc, inputFile), // title:, primer `#` o nombre del archivo (issue #553)
+		PageBreaks:            opts.PageBreaks,
+		SkipFieldUpdateOnOpen: opts.SkipFieldUpdateOnOpen,
+		Page:                  pageConfig,         // page: front matter (size/margins), PDF only — see resolvePDFOptions
+		HeaderFooter:          headerFooterConfig, // header:/footer:/layout_defaults: front matter (issue #117)
+		Watermark:             watermarkConfig,    // watermark: front matter (issue #179)
+		PlantUMLMode:          renderMode,
+		PlantUMLServer:        opts.PlantUMLServer,
+		PlantUMLFormat:        opts.PlantUMLFormat,
+		MermaidMode:           renderMode,
+		DiagramBackend:        opts.DiagramBackend, // "chromium" (default) or "kroki"
+		KrokiServer:           opts.KrokiServer,
+		ChartMode:             renderMode,
+		MapMode:               renderMode,
+		MathMode:              renderMode, // issue #239-B
+		ImageMode:             renderMode, // issue #167
+		ImageFormat:           opts.ImageFormat,
+		WebPQuality:           opts.WebPQuality,
+		ChromiumPath:          opts.ChromiumPath,
+		InstallChromium:       opts.InstallChromium,
+		AssetRoot:             opts.AssetRoot, // Confinamiento de fuentes de imagen (AL-4)
+		SourceDir:             opts.SourceDir, // Base de las fuentes de imagen relativas
+		AllowRemoteImages:     opts.AllowRemoteImages,
+		FailOnUnavailable:     opts.FailOnUnavailable,
+		NoNetwork:             opts.NoNetwork,
+		TileServer:            opts.TileServer,
+		TileUserAgent:         opts.TileUserAgent,
+		TileAttribution:       opts.TileAttribution,
+		Ctx:                   opts.Ctx,
 	}
 	genOpts.ExpandedLines = opts.ExpandedLines
 	genOpts.LocateLine = func(line int) (string, int) {

@@ -68,7 +68,7 @@ doclang build report.doclang --lint-only          # diagnostics only, no output
 | `--toc` | `true`¹ | Generate a table of contents. |
 | `--numbering` | `true`¹ | Number sections. |
 | `--page-breaks` | `false` | Break pages between sections. |
-| `--toc-update-on-open` | `true` | DOCX only. With `true`, Word offers to update the document's fields when it opens the file, which fills in the table of contents page numbers. With `false` Word opens without asking and the table of contents shows the headings, without page numbers, until it is updated by hand (right click, Update Field). No effect on html, pdf or markdown. |
+| `--update-fields-on-open` | `true` | DOCX only. With `true`, Word offers to update the document's fields when it opens the file, which fills in the table of contents page numbers. With `false` Word opens without asking: the footer keeps numbering the pages, and the table of contents shows the headings, without page numbers, until it is updated by hand (right click, Update Field). Covers the table of contents and the footer page numbers (PAGE, NUMPAGES). No effect on html, pdf or markdown. |
 | `--title` | none | The document title, whatever the source declares.² |
 
 ¹ The flag's own zero value is `false`, but any document that has a frontmatter block gets

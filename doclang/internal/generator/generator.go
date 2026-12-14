@@ -37,11 +37,14 @@ type GeneratorOptions struct {
 	TOCDepth          int               // TOC depth (1-6)
 	Numbering         bool              // Section numbering
 	PageBreaks        bool              // Page breaks between sections
-	// TOCSkipUpdateOnOpen escribe el campo TOC del DOCX sin la marca de
+	// SkipFieldUpdateOnOpen escribe los campos del DOCX que Word calcula
+	// (el índice y la numeración del pie, PAGE y NUMPAGES) sin la marca de
 	// "pendiente de actualizar" (w:dirty), así que Word abre sin preguntar si
-	// actualiza los campos. Va en negativo para que el valor cero conserve el
-	// comportamiento de siempre (marcado). Solo afecta al DOCX.
-	TOCSkipUpdateOnOpen bool
+	// actualiza los campos. Sin la marca, el índice guardado trae los títulos
+	// pero no los números de hoja hasta que alguien lo actualice en Word. Va
+	// en negativo para que el valor cero conserve el comportamiento de
+	// siempre (marcado). Solo afecta al DOCX.
+	SkipFieldUpdateOnOpen bool
 	// TitleBlock pide el bloque de título (título, autor y fecha del front
 	// matter) al inicio del HTML sin viewer y del PDF, con la regla de
 	// documentTitleBlock. El pipeline lo prende cuando la fuente trae front
