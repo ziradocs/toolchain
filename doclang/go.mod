@@ -3,7 +3,8 @@ module go.ziradocs.com/doclang/v2
 go 1.26.11
 
 require (
-	github.com/mmonterroca/docxgo/v2 v2.15.0
+	github.com/mazznoer/csscolorparser v0.1.8
+	github.com/mmonterroca/docxgo/v2 v2.18.1-0.20261213161714-a5100f2dcced
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/spf13/cobra v1.10.2
 	github.com/yuin/goldmark v1.8.7
@@ -27,7 +28,6 @@ require (
 	github.com/golang/geo v0.0.0-20260302211937-87f5a40ea07a // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
-	github.com/mazznoer/csscolorparser v0.1.8 // indirect
 	github.com/segmentio/asm v1.1.3 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/spf13/pflag v1.0.9 // indirect

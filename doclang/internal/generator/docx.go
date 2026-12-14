@@ -2907,7 +2907,28 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 	// del tema, el ancho de la caja de texto repartido según el contenido
 	// de cada columna, y un encabezado con fondo que se repite en cada
 	// página.
-	colWidths := docxTableColumnWidths(elem, numCols, int(g.contentWidthIn*1440), g.parseSize(g.style.FontSizeBase))
+	//
+	// Una tabla se queda en autoajuste, con esos anchos como preferencia,
+	// salvo que rebasaría el ancho del área de texto con seguridad (ver
+	// docx_table_layout.go): entonces va con ancho fijo y un reparto que
+	// protege primero las palabras que sí caben.
+	//
+	// Dentro de un aviso o una cita la tabla se escribe al ancho de
+	// contentWidthIn, que ya descuenta el relleno del bloque (docxBoxPadH
+	// por lado), pero con autoajuste Word la deja crecer hasta los márgenes
+	// de la celda sin que se salga de la caja: ese es su espacio de verdad.
+	available := int(g.contentWidthIn * 1440)
+	room := available
+	if docxBoxHost(doc) != nil {
+		room += 2 * docxBoxPadH
+	}
+	colWidths := docxTableColumnWidths(elem, numCols, available, g.parseSize(g.style.FontSizeBase))
+	if meter := g.docxTableMeter(); meter.tableOverflows(elem, numCols, room, colWidths) {
+		colWidths = meter.fixedColumnWidths(elem, numCols, available)
+		if err := table.SetLayout(domain.TableLayoutFixed); err != nil {
+			return fmt.Errorf("invalid table layout: %w", err)
+		}
+	}
 	total := 0
 	for _, w := range colWidths {
 		total += w
@@ -3096,28 +3117,7 @@ func (g *DOCXGenerator) addTableCellParagraph(cell domain.TableCell, columnAlign
 // endpoints de backend.md "Método" recibía 837 twips y necesita unos 1000,
 // así que salía "Méto/do".
 func docxTableColumnWidths(elem *ast.TableElement, numCols, available, headerHalfPoints int) []int {
-	const minWeight, maxWeight = 6, 40
-	weights := make([]int, numCols)
-	measure := func(col int, text string) {
-		n := utf8.RuneCountInString(docxStripHeadingMarkup(text))
-		if n > weights[col] {
-			weights[col] = n
-		}
-	}
-	for j, h := range elem.Headers {
-		measure(j, h)
-	}
-	for _, row := range elem.Rows {
-		for j := 0; j < numCols && j < len(row); j++ {
-			measure(j, row[j])
-		}
-	}
-	for j := range weights {
-		// +3: el margen interno de la celda y la negrita del encabezado
-		// ocupan unos tres caracteres; sin ellos una columna angosta
-		// ("Monto") partía su propio encabezado en dos líneas.
-		weights[j] = max(minWeight, min(maxWeight, weights[j]+3))
-	}
+	weights := docxColumnWeights(elem, numCols)
 
 	mins := make([]int, numCols)
 	for j := 0; j < numCols && j < len(elem.Headers); j++ {
@@ -3167,7 +3167,41 @@ func docxTableColumnWidths(elem *ast.TableElement, numCols, available, headerHal
 			total += extra
 		}
 	}
+	return docxSpreadColumns(weights, mins, available)
+}
 
+// docxColumnWeights es el peso de cada columna para el reparto proporcional:
+// los caracteres de su texto más largo, acotados.
+func docxColumnWeights(elem *ast.TableElement, numCols int) []int {
+	const minWeight, maxWeight = 6, 40
+	weights := make([]int, numCols)
+	measure := func(col int, text string) {
+		n := utf8.RuneCountInString(docxStripHeadingMarkup(text))
+		if n > weights[col] {
+			weights[col] = n
+		}
+	}
+	for j, h := range elem.Headers {
+		measure(j, h)
+	}
+	for _, row := range elem.Rows {
+		for j := 0; j < numCols && j < len(row); j++ {
+			measure(j, row[j])
+		}
+	}
+	for j := range weights {
+		// +3: el margen interno de la celda y la negrita del encabezado
+		// ocupan unos tres caracteres; sin ellos una columna angosta
+		// ("Monto") partía su propio encabezado en dos líneas.
+		weights[j] = max(minWeight, min(maxWeight, weights[j]+3))
+	}
+	return weights
+}
+
+// docxSpreadColumns reparte available según weights sin bajar ninguna
+// columna de su mínimo (mins). La suma es siempre available.
+func docxSpreadColumns(weights, mins []int, available int) []int {
+	numCols := len(weights)
 	// Reparto proporcional; la columna que queda bajo su mínimo se fija en
 	// él y el resto se vuelve a repartir entre las demás, hasta que ninguna
 	// quede corta. Si los mínimos juntos no caben, se escalan.
@@ -4096,7 +4130,7 @@ func (g *DOCXGenerator) renderQuote(doc domain.Document, elem *ast.QuoteElement)
 		return err
 	}
 	restore := g.boxInks(g.style.QuoteBg, g.style.QuoteColor)
-	_, err := g.renderBox(doc, docxBoxStyle{bar: g.style.QuoteBorderColor, bg: g.style.QuoteBg}, func(box domain.Document) error {
+	err := g.renderBox(doc, docxBoxStyle{bar: g.style.QuoteBorderColor, bg: g.style.QuoteBg}, func(box domain.Document) error {
 		if err := g.renderQuoteBody(box, elem); err != nil {
 			return err
 		}
@@ -4415,8 +4449,13 @@ func (g *DOCXGenerator) renderSpecialBlock(doc domain.Document, elem *ast.Specia
 	}
 	prevLabel := g.pendingLabel
 	restore := g.boxInks(colors.Bg, colors.Ink)
-	_, err := g.renderBox(doc, docxBoxStyle{bar: colors.Bar, bg: colors.Bg}, func(box domain.Document) error {
+	err := g.renderBox(doc, docxBoxStyle{bar: colors.Bar, bg: colors.Bg}, func(box domain.Document) error {
 		g.pendingLabel = nil
+		if inline, ok := box.(*docxBoxInline); ok {
+			// Sin tabla propia, la etiqueta va sobre el fondo del bloque de
+			// afuera (ver renderBox).
+			label.color = inline.readable(label.color)
+		}
 		switch {
 		case label.text == "":
 		case ownLine:

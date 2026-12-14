@@ -38,8 +38,11 @@ func styleFingerprint(s DOCXStyle) string {
 
 // Los 4 temas embebidos no cambian sin querer: el estilo coincide con la
 // huella fija y el document.xml con el golden (testdata/docx_theme_<tema>.xml,
-// regenerado con el rediseño del DOCX tras revisar su diff), con o sin las
-// variables del tema en las opciones (el pipeline las pasa siempre).
+// regenerado con el rediseño del DOCX tras revisar su diff, y otra vez cuando
+// los avisos y las citas pasaron a ancho fijo: el único cambio fue
+// w:tblLayout fixed en las cinco cajas; la tabla de datos de la muestra
+// sigue en autoajuste), con o sin las variables del tema en las opciones (el
+// pipeline las pasa siempre).
 func TestDOCXEmbeddedThemes_Unchanged(t *testing.T) {
 	for _, name := range embeddedDOCXThemes {
 		theme := document.GetTheme(name)
