@@ -28,37 +28,38 @@ func NewBuildCommand(customRules []linter.Rule, rulePacks []linter.RulePack, ext
 	policyResolver func(flagPath string, fm *ast.FrontMatterNode) (*linter.PolicyConfig, error),
 	postLint func(doc *ast.AST, active []diagnostics.Diagnostic, waived []linter.WaivedDiagnostic) error) *cobra.Command {
 	var (
-		format            string
-		output            string
-		toc               bool
-		numbering         bool
-		pageBreaks        bool
-		title             string // --title: el título del documento, diga lo que diga la fuente
-		logLevel          string
-		renderMode        string   // Global: "browser", "offline-assets", "offline-inline" (applies to all: PlantUML, Mermaid, Charts, Maps)
-		imageFormat       string   // "png" or "webp" (for offline modes)
-		webpQuality       int      // WebP quality: 1-100 (default 85)
-		plantumlServer    string   // Custom PlantUML server URL
-		plantumlFormat    string   // "svg" or "png"
-		diagramBackend    string   // "chromium" (default) or "kroki" (no Chromium needed for mermaid/plantuml)
-		krokiServer       string   // Custom Kroki server URL (default: public https://kroki.io)
-		chromiumPath      string   // Custom Chromium/Chrome path
-		installChromium   bool     // Auto-install Chromium if not found
-		maxSizeMB         int      // Maximum input file size in MB (0 = use default/env)
-		assetRoot         string   // Confinement root for local image sources (default: --base-dir, else the input file's directory)
-		baseDir           string   // Directory relative image sources and @include paths resolve from (default: input file's directory)
-		allowRemoteImages bool     // Let build-time outputs fetch http(s) images from the document (default off)
-		failOnUnavailable bool     // Fail (no output) if anything would be left as a "not available" marker
-		noNetwork         bool     // No network requests during the build (PlantUML/Kroki, map tiles)
-		tileServer        string   // Map tile URL template for build-time maps
-		tileUserAgent     string   // User-Agent for map tile requests
-		tileAttribution   string   // Credit drawn on maps from --tile-server
-		lintOnly          bool     // Only run the linter, don't generate output
-		lintConfig        string   // Path to a YAML linter policy file (flag > frontmatter lint_policy: > default, ver linter.ResolvePolicyConfig)
-		reportFormat      string   // Formato de reporte de linter (json, sarif)
-		reportOut         string   // Archivo de salida para el reporte
-		filters           []string // Rutas a binarios de filtro externo (issue #240, decisión C) — ver core/transform
-		includeRoot       string   // Confinement root for @include (issue #238, decisión 3) — default: --base-dir, else the input file's directory
+		format             string
+		output             string
+		toc                bool
+		numbering          bool
+		pageBreaks         bool
+		updateFieldsOnOpen bool
+		title              string // --title: el título del documento, diga lo que diga la fuente
+		logLevel           string
+		renderMode         string   // Global: "browser", "offline-assets", "offline-inline" (applies to all: PlantUML, Mermaid, Charts, Maps)
+		imageFormat        string   // "png" or "webp" (for offline modes)
+		webpQuality        int      // WebP quality: 1-100 (default 85)
+		plantumlServer     string   // Custom PlantUML server URL
+		plantumlFormat     string   // "svg" or "png"
+		diagramBackend     string   // "chromium" (default) or "kroki" (no Chromium needed for mermaid/plantuml)
+		krokiServer        string   // Custom Kroki server URL (default: public https://kroki.io)
+		chromiumPath       string   // Custom Chromium/Chrome path
+		installChromium    bool     // Auto-install Chromium if not found
+		maxSizeMB          int      // Maximum input file size in MB (0 = use default/env)
+		assetRoot          string   // Confinement root for local image sources (default: --base-dir, else the input file's directory)
+		baseDir            string   // Directory relative image sources and @include paths resolve from (default: input file's directory)
+		allowRemoteImages  bool     // Let build-time outputs fetch http(s) images from the document (default off)
+		failOnUnavailable  bool     // Fail (no output) if anything would be left as a "not available" marker
+		noNetwork          bool     // No network requests during the build (PlantUML/Kroki, map tiles)
+		tileServer         string   // Map tile URL template for build-time maps
+		tileUserAgent      string   // User-Agent for map tile requests
+		tileAttribution    string   // Credit drawn on maps from --tile-server
+		lintOnly           bool     // Only run the linter, don't generate output
+		lintConfig         string   // Path to a YAML linter policy file (flag > frontmatter lint_policy: > default, ver linter.ResolvePolicyConfig)
+		reportFormat       string   // Formato de reporte de linter (json, sarif)
+		reportOut          string   // Archivo de salida para el reporte
+		filters            []string // Rutas a binarios de filtro externo (issue #240, decisión C) — ver core/transform
+		includeRoot        string   // Confinement root for @include (issue #238, decisión 3) — default: --base-dir, else the input file's directory
 	)
 
 	cmd := &cobra.Command{
@@ -217,29 +218,30 @@ Examples:
 				return err
 			}
 			if err := pipeline.Generate(log, prepared, inputFile, pipeline.GenerateOptions{
-				Format:            format,
-				OutputFile:        outputFile,
-				TOC:               tocOpt,
-				Numbering:         numberingOpt,
-				PageBreaks:        pageBreaks,
-				Title:             title,
-				RenderMode:        renderMode,
-				ImageFormat:       imageFormat,
-				WebPQuality:       webpQuality,
-				PlantUMLServer:    plantumlServer,
-				PlantUMLFormat:    plantumlFormat,
-				DiagramBackend:    diagramBackend,
-				KrokiServer:       krokiServer,
-				ChromiumPath:      chromiumPath,
-				InstallChromium:   installChromium,
-				AssetRoot:         roots.AssetRoot,
-				SourceDir:         roots.SourceDir,
-				AllowRemoteImages: allowRemoteImages,
-				FailOnUnavailable: failOnUnavailable,
-				NoNetwork:         noNetwork,
-				TileServer:        tileServer,
-				TileUserAgent:     tileUserAgent,
-				TileAttribution:   tileAttribution,
+				Format:                format,
+				OutputFile:            outputFile,
+				TOC:                   tocOpt,
+				Numbering:             numberingOpt,
+				PageBreaks:            pageBreaks,
+				SkipFieldUpdateOnOpen: !updateFieldsOnOpen,
+				Title:                 title,
+				RenderMode:            renderMode,
+				ImageFormat:           imageFormat,
+				WebPQuality:           webpQuality,
+				PlantUMLServer:        plantumlServer,
+				PlantUMLFormat:        plantumlFormat,
+				DiagramBackend:        diagramBackend,
+				KrokiServer:           krokiServer,
+				ChromiumPath:          chromiumPath,
+				InstallChromium:       installChromium,
+				AssetRoot:             roots.AssetRoot,
+				SourceDir:             roots.SourceDir,
+				AllowRemoteImages:     allowRemoteImages,
+				FailOnUnavailable:     failOnUnavailable,
+				NoNetwork:             noNetwork,
+				TileServer:            tileServer,
+				TileUserAgent:         tileUserAgent,
+				TileAttribution:       tileAttribution,
 			}); err != nil {
 				return err
 			}
@@ -256,6 +258,7 @@ Examples:
 	cmd.Flags().BoolVar(&toc, "toc", false, "Generate table of contents")
 	cmd.Flags().BoolVar(&numbering, "numbering", false, "Enable section numbering")
 	cmd.Flags().BoolVar(&pageBreaks, "page-breaks", false, "Insert page breaks between sections")
+	cmd.Flags().BoolVar(&updateFieldsOnOpen, "update-fields-on-open", true, "DOCX only: mark the table of contents and the footer page number fields (PAGE, NUMPAGES) as pending update. With true (default) Word offers to update the document's fields when it opens the file, which fills in the table of contents page numbers. With false Word opens without asking, the footer keeps numbering the pages, and the table of contents shows the headings without page numbers until it is updated by hand (right click, Update Field). Has no effect on html, pdf or markdown")
 	cmd.Flags().StringVar(&title, "title", "", fmt.Sprintf("Document title, whatever the source declares. It goes where a front matter title: goes: the <title> and page-view header in HTML, the title and running header in PDF, the title property and title paragraph in DOCX, and {{title}} in the body, the header and the footer, read the same way as a front matter title:. Turns nothing else on (no TOC or numbering for a file without front matter) and leaves the parsed document as is. One line: line breaks and control characters become spaces, bidi controls are removed. Empty, invisible-only or over %d characters is an error. Not valid with --format markdown. Heading ids are assigned with the source's title and not reassigned: a section whose title contains {{title}} takes the id of the flag's value, so another heading whose id matched the source's title gets a suffix (with title: Notas, ## Notas becomes #notas-2, and a link to #notas no longer reaches it), and a later section whose id matches the flag's value loses it (with --title Otra, a later # Otra becomes #otra-2, and a link to #otra reaches the {{title}} section) (see the README)", pipeline.MaxTitleRunes))
 	cmd.Flags().StringVar(&logLevel, "log-level", "info", "Log level (debug, info, warn, error)")
 
