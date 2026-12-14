@@ -662,7 +662,7 @@ func (g *DOCXGenerator) renderHeaderFooter(doc domain.Document, hf *ast.HeaderFo
 			return fmt.Errorf("failed to render footer text: %w", err)
 		}
 		if hf.Footer.PageNumbers != nil && hf.Footer.PageNumbers.Enabled {
-			if err := renderFooterPageNumbers(footer, hf.Footer.PageNumbers, variables); err != nil {
+			if err := renderFooterPageNumbers(footer, hf.Footer.PageNumbers, variables, g.opts.SkipFieldUpdateOnOpen); err != nil {
 				return fmt.Errorf("failed to render footer page numbers: %w", err)
 			}
 		}
@@ -802,7 +802,11 @@ func renderHeaderFooterZones(target docxParagraphAdder, text *ast.HeaderFooterTe
 // aplica a header.text/footer.text. splitPageNumberFormat solo tokeniza
 // literalmente "{{current}}"/"{{total}}", que ProcessVariables deja
 // intactos porque no son claves del mapa de variables del documento.
-func renderFooterPageNumbers(footer domain.Footer, config *ast.PageNumbersConfig, variables map[string]interface{}) error {
+//
+// skipFieldUpdate escribe PAGE y NUMPAGES sin w:dirty para que Word abra sin
+// el aviso de actualizar campos (ver GeneratorOptions.SkipFieldUpdateOnOpen).
+// Word sigue numerando las hojas: la marca solo pide recalcular al abrir.
+func renderFooterPageNumbers(footer domain.Footer, config *ast.PageNumbersConfig, variables map[string]interface{}, skipFieldUpdate bool) error {
 	format := config.Format
 	if format == "" {
 		format = "{{current}} / {{total}}"
@@ -835,11 +839,11 @@ func renderFooterPageNumbers(footer domain.Footer, config *ast.PageNumbersConfig
 				return err
 			}
 		case pageNumberPartCurrent:
-			if err := run.AddField(docx.NewPageNumberField()); err != nil {
+			if err := run.AddField(cleanFieldResult(docx.NewPageNumberField(), skipFieldUpdate)); err != nil {
 				return err
 			}
 		case pageNumberPartTotal:
-			if err := run.AddField(docx.NewPageCountField()); err != nil {
+			if err := run.AddField(cleanFieldResult(docx.NewPageCountField(), skipFieldUpdate)); err != nil {
 				return err
 			}
 		}
@@ -852,6 +856,22 @@ func renderFooterPageNumbers(footer domain.Footer, config *ast.PageNumbersConfig
 	}
 
 	return nil
+}
+
+// cleanFieldResult quita la marca w:dirty de un campo recién creado cuando
+// clean es true. docxgo crea PAGE y NUMPAGES ya marcados y no expone un
+// método para desmarcarlos; SetResult limpia la marca, así que se le pasa el
+// mismo resultado provisional ("1") con el que se escriben estando marcados.
+// La aserción va sobre el tipo concreto de docxgo: si una versión futura
+// quita SetResult, las pruebas de DOCX lo detectan porque w:dirty reaparece.
+func cleanFieldResult(f domain.Field, clean bool) domain.Field {
+	if !clean {
+		return f
+	}
+	if s, ok := f.(interface{ SetResult(string) }); ok {
+		s.SetResult("1")
+	}
+	return f
 }
 
 type pageNumberPartKind int
@@ -1243,8 +1263,10 @@ func (g *DOCXGenerator) renderTOC(doc domain.Document, entries []TOCEntry, lang 
 	tocField := docx.NewTOCField(tocSwitches)
 
 	// Resultado provisional del campo: las entradas, una por línea y con
-	// sangría por nivel, hasta que Word reconstruya el campo (sigue sucio,
-	// así que Word ofrece actualizarlo al abrir; F9 también). Antes las
+	// sangría por nivel, hasta que Word reconstruya el campo (por defecto
+	// sigue sucio, así que Word ofrece actualizarlo al abrir; con
+	// SkipFieldUpdateOnOpen no se marca y Word abre sin preguntar; en ambos
+	// casos F9 o "Actualizar campo" lo reconstruyen). Antes las
 	// entradas iban en párrafos sueltos DESPUÉS del campo, así que al
 	// actualizarlo en Word quedaban duplicadas debajo del TOC real.
 	lines := make([]string, len(entries))
@@ -1254,8 +1276,10 @@ func (g *DOCXGenerator) renderTOC(doc domain.Document, entries []TOCEntry, lang 
 	if f, ok := tocField.(interface{ SetResult(string) }); ok {
 		f.SetResult(strings.Join(lines, "\n"))
 	}
-	if f, ok := tocField.(interface{ MarkDirty() }); ok {
-		f.MarkDirty()
+	if !g.opts.SkipFieldUpdateOnOpen {
+		if f, ok := tocField.(interface{ MarkDirty() }); ok {
+			f.MarkDirty()
+		}
 	}
 	if err := tocRun.SetSize(g.parseSize(g.style.FontSizeBase)); err != nil {
 		return fmt.Errorf("invalid font size: %w", err)

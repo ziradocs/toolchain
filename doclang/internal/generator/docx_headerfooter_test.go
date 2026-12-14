@@ -142,7 +142,7 @@ func TestRenderFooterPageNumbers_InsertsNativeWordFields(t *testing.T) {
 		Format:   "Página {{current}} de {{total}}",
 		Position: "center",
 	}
-	if err := renderFooterPageNumbers(footer, config, nil); err != nil {
+	if err := renderFooterPageNumbers(footer, config, nil, false); err != nil {
 		t.Fatalf("renderFooterPageNumbers failed: %v", err)
 	}
 
@@ -176,7 +176,7 @@ func TestRenderFooterPageNumbers_DefaultFormat(t *testing.T) {
 	section := newTestDocxSection(t)
 	footer, _ := section.Footer(domain.FooterDefault)
 
-	if err := renderFooterPageNumbers(footer, &ast.PageNumbersConfig{Enabled: true}, nil); err != nil {
+	if err := renderFooterPageNumbers(footer, &ast.PageNumbersConfig{Enabled: true}, nil, false); err != nil {
 		t.Fatalf("renderFooterPageNumbers failed: %v", err)
 	}
 
@@ -204,7 +204,7 @@ func TestRenderFooterPageNumbers_SubstitutesDocumentVariables(t *testing.T) {
 		Format:  "{{company}} — {{current}} / {{total}}",
 	}
 	variables := map[string]interface{}{"company": "Acme"}
-	if err := renderFooterPageNumbers(footer, config, variables); err != nil {
+	if err := renderFooterPageNumbers(footer, config, variables, false); err != nil {
 		t.Fatalf("renderFooterPageNumbers failed: %v", err)
 	}
 
