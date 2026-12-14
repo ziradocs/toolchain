@@ -109,9 +109,10 @@ func TestBuild_UpdateFieldsOnOpenFalseLeavesFieldsClean(t *testing.T) {
 	}
 
 	footer := parts["word/footer1.xml"]
+	// La instrucción completa: "PAGE" a secas también aparece dentro de NUMPAGES.
 	for _, code := range []string{"PAGE", "NUMPAGES"} {
-		if !strings.Contains(footer, "<w:instrText") || !strings.Contains(footer, code) {
-			t.Errorf("footer1.xml: field %s missing", code)
+		if n := strings.Count(footer, ">"+code+"</w:instrText>"); n != 1 {
+			t.Errorf("footer1.xml: want 1 %s field, got %d", code, n)
 		}
 	}
 	if n := strings.Count(footer, `w:fldCharType="begin"`); n != 2 {
