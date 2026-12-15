@@ -876,7 +876,7 @@ func TestDOCXTOC_BreakAfter(t *testing.T) {
 			doc := compactXML(parts["word/document.xml"])
 			end := strings.Index(doc, `w:fldCharType="end"`)
 			first := strings.Index(doc, ">Primera sección<")
-			if end < 0 || first < 0 || strings.Index(doc[end:], ">Primera sección<") < 0 {
+			if end < 0 || first < 0 || !strings.Contains(doc[end:], ">Primera sección<") {
 				t.Fatalf("no TOC before the first section")
 			}
 			first = end + strings.Index(doc[end:], ">Primera sección<")
