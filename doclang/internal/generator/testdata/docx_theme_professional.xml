@@ -3,15 +3,15 @@
   <w:body>
     <w:p>
       <w:pPr>
-        <w:spacing w:after="80"></w:spacing>
+        <w:spacing w:after="80" w:line="610" w:lineRule="atLeast"></w:spacing>
       </w:pPr>
       <w:r>
         <w:rPr>
           <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
           <w:b w:val="true"></w:b>
           <w:color w:val="111827"></w:color>
-          <w:sz w:val="52"></w:sz>
-          <w:szCs w:val="52"></w:szCs>
+          <w:sz w:val="53"></w:sz>
+          <w:szCs w:val="53"></w:szCs>
         </w:rPr>
         <w:t>Sample Document</w:t>
       </w:r>
@@ -24,6 +24,8 @@
         <w:rPr>
           <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
           <w:color w:val="4B5563"></w:color>
+          <w:sz w:val="21"></w:sz>
+          <w:szCs w:val="21"></w:szCs>
         </w:rPr>
         <w:t>Test Author · 2025-01-01</w:t>
       </w:r>
@@ -36,7 +38,7 @@
     <w:p>
       <w:pPr>
         <w:pStyle w:val="Heading1"></w:pStyle>
-        <w:spacing w:before="440" w:after="160"></w:spacing>
+        <w:spacing w:before="440" w:after="160" w:line="480" w:lineRule="atLeast"></w:spacing>
       </w:pPr>
       <w:bookmarkStart w:id="0" w:name="_Toc0"></w:bookmarkStart>
       <w:r>
@@ -59,6 +61,8 @@
         <w:rPr>
           <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
           <w:color w:val="1F2937"></w:color>
+          <w:sz w:val="21"></w:sz>
+          <w:szCs w:val="21"></w:szCs>
         </w:rPr>
         <w:t>Welcome</w:t>
       </w:r>
@@ -75,6 +79,8 @@
         <w:rPr>
           <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
           <w:color w:val="1F2937"></w:color>
+          <w:sz w:val="21"></w:sz>
+          <w:szCs w:val="21"></w:szCs>
         </w:rPr>
         <w:t>First item</w:t>
       </w:r>
@@ -91,13 +97,15 @@
         <w:rPr>
           <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
           <w:color w:val="1F2937"></w:color>
+          <w:sz w:val="21"></w:sz>
+          <w:szCs w:val="21"></w:szCs>
         </w:rPr>
         <w:t>Second item</w:t>
       </w:r>
     </w:p>
     <w:tbl>
       <w:tblPr>
-        <w:tblW w:type="dxa" w:w="9026"></w:tblW>
+        <w:tblW w:type="dxa" w:w="9412"></w:tblW>
         <w:tblBorders>
           <w:top w:val="single" w:sz="4" w:color="D9DEE5"></w:top>
           <w:left w:val="single" w:sz="4" w:color="D9DEE5"></w:left>
@@ -109,9 +117,9 @@
         <w:tblLook w:val="04A0"></w:tblLook>
       </w:tblPr>
       <w:tblGrid>
-        <w:gridCol w:w="3760"></w:gridCol>
-        <w:gridCol w:w="2256"></w:gridCol>
-        <w:gridCol w:w="3010"></w:gridCol>
+        <w:gridCol w:w="3921"></w:gridCol>
+        <w:gridCol w:w="2353"></w:gridCol>
+        <w:gridCol w:w="3138"></w:gridCol>
       </w:tblGrid>
       <w:tr>
         <w:trPr>
@@ -120,7 +128,7 @@
         </w:trPr>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="3760"></w:tcW>
+            <w:tcW w:type="dxa" w:w="3921"></w:tcW>
             <w:tcBorders>
               <w:bottom w:val="single" w:sz="12" w:color="9AA3AF"></w:bottom>
             </w:tcBorders>
@@ -137,6 +145,8 @@
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:b w:val="true"></w:b>
                 <w:color w:val="111827"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t>Formato</w:t>
             </w:r>
@@ -144,7 +154,7 @@
         </w:tc>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="2256"></w:tcW>
+            <w:tcW w:type="dxa" w:w="2353"></w:tcW>
             <w:tcBorders>
               <w:bottom w:val="single" w:sz="12" w:color="9AA3AF"></w:bottom>
             </w:tcBorders>
@@ -162,6 +172,8 @@
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:b w:val="true"></w:b>
                 <w:color w:val="111827"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t>Red</w:t>
             </w:r>
@@ -169,7 +181,7 @@
         </w:tc>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="3010"></w:tcW>
+            <w:tcW w:type="dxa" w:w="3138"></w:tcW>
             <w:tcBorders>
               <w:bottom w:val="single" w:sz="12" w:color="9AA3AF"></w:bottom>
             </w:tcBorders>
@@ -187,6 +199,8 @@
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:b w:val="true"></w:b>
                 <w:color w:val="111827"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t>Total</w:t>
             </w:r>
@@ -199,7 +213,7 @@
         </w:trPr>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="3760"></w:tcW>
+            <w:tcW w:type="dxa" w:w="3921"></w:tcW>
           </w:tcPr>
           <w:p>
             <w:pPr>
@@ -210,6 +224,8 @@
               <w:rPr>
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:color w:val="1F2937"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t>HTML</w:t>
             </w:r>
@@ -217,7 +233,7 @@
         </w:tc>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="2256"></w:tcW>
+            <w:tcW w:type="dxa" w:w="2353"></w:tcW>
           </w:tcPr>
           <w:p>
             <w:pPr>
@@ -229,6 +245,8 @@
               <w:rPr>
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:color w:val="1F2937"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t>CDN</w:t>
             </w:r>
@@ -236,7 +254,7 @@
         </w:tc>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="3010"></w:tcW>
+            <w:tcW w:type="dxa" w:w="3138"></w:tcW>
           </w:tcPr>
           <w:p>
             <w:pPr>
@@ -248,6 +266,8 @@
               <w:rPr>
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:color w:val="1F2937"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t>10</w:t>
             </w:r>
@@ -260,7 +280,7 @@
         </w:trPr>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="3760"></w:tcW>
+            <w:tcW w:type="dxa" w:w="3921"></w:tcW>
           </w:tcPr>
           <w:p>
             <w:pPr>
@@ -271,6 +291,8 @@
               <w:rPr>
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:color w:val="1F2937"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t>DOCX</w:t>
             </w:r>
@@ -278,7 +300,7 @@
         </w:tc>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="2256"></w:tcW>
+            <w:tcW w:type="dxa" w:w="2353"></w:tcW>
           </w:tcPr>
           <w:p>
             <w:pPr>
@@ -290,6 +312,8 @@
               <w:rPr>
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:color w:val="1F2937"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t>No</w:t>
             </w:r>
@@ -297,7 +321,7 @@
         </w:tc>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="3010"></w:tcW>
+            <w:tcW w:type="dxa" w:w="3138"></w:tcW>
           </w:tcPr>
           <w:p>
             <w:pPr>
@@ -309,6 +333,8 @@
               <w:rPr>
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:color w:val="1F2937"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t>200</w:t>
             </w:r>
@@ -321,7 +347,7 @@
         </w:trPr>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="3760"></w:tcW>
+            <w:tcW w:type="dxa" w:w="3921"></w:tcW>
           </w:tcPr>
           <w:p>
             <w:pPr>
@@ -332,6 +358,8 @@
               <w:rPr>
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:color w:val="1F2937"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t>PDF</w:t>
             </w:r>
@@ -339,7 +367,7 @@
         </w:tc>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="2256"></w:tcW>
+            <w:tcW w:type="dxa" w:w="2353"></w:tcW>
           </w:tcPr>
           <w:p>
             <w:pPr>
@@ -351,6 +379,8 @@
               <w:rPr>
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:color w:val="1F2937"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t>No</w:t>
             </w:r>
@@ -358,7 +388,7 @@
         </w:tc>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="3010"></w:tcW>
+            <w:tcW w:type="dxa" w:w="3138"></w:tcW>
           </w:tcPr>
           <w:p>
             <w:pPr>
@@ -370,6 +400,8 @@
               <w:rPr>
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:color w:val="1F2937"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t>3000</w:t>
             </w:r>
@@ -390,6 +422,8 @@
         <w:rPr>
           <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
           <w:color w:val="1F2937"></w:color>
+          <w:sz w:val="21"></w:sz>
+          <w:szCs w:val="21"></w:szCs>
         </w:rPr>
         <w:t xml:space="preserve">Texto con </w:t>
       </w:r>
@@ -406,6 +440,8 @@
         <w:rPr>
           <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
           <w:color w:val="1F2937"></w:color>
+          <w:sz w:val="21"></w:sz>
+          <w:szCs w:val="21"></w:szCs>
         </w:rPr>
         <w:t xml:space="preserve"> y </w:t>
       </w:r>
@@ -415,6 +451,8 @@
             <w:rStyle w:val="Hyperlink"></w:rStyle>
             <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
             <w:color w:val="1E4FA3"></w:color>
+            <w:sz w:val="21"></w:sz>
+            <w:szCs w:val="21"></w:szCs>
             <w:u w:val="single"></w:u>
           </w:rPr>
           <w:t>enlace</w:t>
@@ -424,6 +462,8 @@
         <w:rPr>
           <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
           <w:color w:val="1F2937"></w:color>
+          <w:sz w:val="21"></w:sz>
+          <w:szCs w:val="21"></w:szCs>
         </w:rPr>
         <w:t>.</w:t>
       </w:r>
@@ -435,7 +475,7 @@
           <w:right w:val="single" w:sz="64" w:color="F5F7F9"></w:right>
         </w:pBdr>
         <w:shd w:val="clear" w:color="auto" w:fill="F5F7F9"></w:shd>
-        <w:spacing w:before="80" w:after="80"></w:spacing>
+        <w:spacing w:before="80" w:after="80" w:line="300" w:lineRule="atLeast"></w:spacing>
         <w:ind w:left="160" w:right="160"></w:ind>
       </w:pPr>
       <w:r>
@@ -465,6 +505,8 @@
         <w:rPr>
           <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
           <w:color w:val="1F2937"></w:color>
+          <w:sz w:val="21"></w:sz>
+          <w:szCs w:val="21"></w:szCs>
         </w:rPr>
         <w:t>Primero</w:t>
       </w:r>
@@ -481,6 +523,8 @@
         <w:rPr>
           <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
           <w:color w:val="1F2937"></w:color>
+          <w:sz w:val="21"></w:sz>
+          <w:szCs w:val="21"></w:szCs>
         </w:rPr>
         <w:t>Anidado uno</w:t>
       </w:r>
@@ -497,6 +541,8 @@
         <w:rPr>
           <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
           <w:color w:val="1F2937"></w:color>
+          <w:sz w:val="21"></w:sz>
+          <w:szCs w:val="21"></w:szCs>
         </w:rPr>
         <w:t>Anidado dos</w:t>
       </w:r>
@@ -513,6 +559,8 @@
         <w:rPr>
           <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
           <w:color w:val="1F2937"></w:color>
+          <w:sz w:val="21"></w:sz>
+          <w:szCs w:val="21"></w:szCs>
         </w:rPr>
         <w:t>Segundo</w:t>
       </w:r>
@@ -529,6 +577,8 @@
         <w:rPr>
           <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
           <w:color w:val="1F2937"></w:color>
+          <w:sz w:val="21"></w:sz>
+          <w:szCs w:val="21"></w:szCs>
         </w:rPr>
         <w:t>Viñeta A</w:t>
       </w:r>
@@ -545,6 +595,8 @@
         <w:rPr>
           <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
           <w:color w:val="1F2937"></w:color>
+          <w:sz w:val="21"></w:sz>
+          <w:szCs w:val="21"></w:szCs>
         </w:rPr>
         <w:t>Viñeta B</w:t>
       </w:r>
@@ -557,7 +609,7 @@
     </w:p>
     <w:tbl>
       <w:tblPr>
-        <w:tblW w:type="dxa" w:w="9026"></w:tblW>
+        <w:tblW w:type="dxa" w:w="9412"></w:tblW>
         <w:tblBorders>
           <w:left w:val="single" w:sz="18" w:color="1E4FA3"></w:left>
         </w:tblBorders>
@@ -565,7 +617,7 @@
         <w:tblLook w:val="04A0"></w:tblLook>
       </w:tblPr>
       <w:tblGrid>
-        <w:gridCol w:w="9026"></w:gridCol>
+        <w:gridCol w:w="9412"></w:gridCol>
       </w:tblGrid>
       <w:tr>
         <w:trPr>
@@ -573,7 +625,7 @@
         </w:trPr>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="9026"></w:tcW>
+            <w:tcW w:type="dxa" w:w="9412"></w:tcW>
             <w:shd w:val="clear" w:fill="F1F6FD"></w:shd>
           </w:tcPr>
           <w:p>
@@ -586,6 +638,8 @@
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:b w:val="true"></w:b>
                 <w:color w:val="1B3A6B"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t xml:space="preserve">Información: </w:t>
             </w:r>
@@ -593,6 +647,8 @@
               <w:rPr>
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:color w:val="1B3A6B"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t>Contenido del bloque info</w:t>
             </w:r>
@@ -613,7 +669,7 @@
     </w:p>
     <w:tbl>
       <w:tblPr>
-        <w:tblW w:type="dxa" w:w="9026"></w:tblW>
+        <w:tblW w:type="dxa" w:w="9412"></w:tblW>
         <w:tblBorders>
           <w:left w:val="single" w:sz="18" w:color="B7791F"></w:left>
         </w:tblBorders>
@@ -621,7 +677,7 @@
         <w:tblLook w:val="04A0"></w:tblLook>
       </w:tblPr>
       <w:tblGrid>
-        <w:gridCol w:w="9026"></w:gridCol>
+        <w:gridCol w:w="9412"></w:gridCol>
       </w:tblGrid>
       <w:tr>
         <w:trPr>
@@ -629,7 +685,7 @@
         </w:trPr>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="9026"></w:tcW>
+            <w:tcW w:type="dxa" w:w="9412"></w:tcW>
             <w:shd w:val="clear" w:fill="FDF7EC"></w:shd>
           </w:tcPr>
           <w:p>
@@ -642,6 +698,8 @@
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:b w:val="true"></w:b>
                 <w:color w:val="6B4410"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t xml:space="preserve">Advertencia: </w:t>
             </w:r>
@@ -649,6 +707,8 @@
               <w:rPr>
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:color w:val="6B4410"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t>Contenido del bloque warning</w:t>
             </w:r>
@@ -669,7 +729,7 @@
     </w:p>
     <w:tbl>
       <w:tblPr>
-        <w:tblW w:type="dxa" w:w="9026"></w:tblW>
+        <w:tblW w:type="dxa" w:w="9412"></w:tblW>
         <w:tblBorders>
           <w:left w:val="single" w:sz="18" w:color="C0392B"></w:left>
         </w:tblBorders>
@@ -677,7 +737,7 @@
         <w:tblLook w:val="04A0"></w:tblLook>
       </w:tblPr>
       <w:tblGrid>
-        <w:gridCol w:w="9026"></w:gridCol>
+        <w:gridCol w:w="9412"></w:gridCol>
       </w:tblGrid>
       <w:tr>
         <w:trPr>
@@ -685,7 +745,7 @@
         </w:trPr>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="9026"></w:tcW>
+            <w:tcW w:type="dxa" w:w="9412"></w:tcW>
             <w:shd w:val="clear" w:fill="FDF3F2"></w:shd>
           </w:tcPr>
           <w:p>
@@ -698,6 +758,8 @@
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:b w:val="true"></w:b>
                 <w:color w:val="7A1F16"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t xml:space="preserve">Peligro: </w:t>
             </w:r>
@@ -705,6 +767,8 @@
               <w:rPr>
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:color w:val="7A1F16"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t>Contenido del bloque danger</w:t>
             </w:r>
@@ -725,7 +789,7 @@
     </w:p>
     <w:tbl>
       <w:tblPr>
-        <w:tblW w:type="dxa" w:w="9026"></w:tblW>
+        <w:tblW w:type="dxa" w:w="9412"></w:tblW>
         <w:tblBorders>
           <w:left w:val="single" w:sz="18" w:color="2F7D4F"></w:left>
         </w:tblBorders>
@@ -733,7 +797,7 @@
         <w:tblLook w:val="04A0"></w:tblLook>
       </w:tblPr>
       <w:tblGrid>
-        <w:gridCol w:w="9026"></w:gridCol>
+        <w:gridCol w:w="9412"></w:gridCol>
       </w:tblGrid>
       <w:tr>
         <w:trPr>
@@ -741,7 +805,7 @@
         </w:trPr>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="9026"></w:tcW>
+            <w:tcW w:type="dxa" w:w="9412"></w:tcW>
             <w:shd w:val="clear" w:fill="F1F8F3"></w:shd>
           </w:tcPr>
           <w:p>
@@ -754,6 +818,8 @@
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:b w:val="true"></w:b>
                 <w:color w:val="1F4D33"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t xml:space="preserve">Éxito: </w:t>
             </w:r>
@@ -761,6 +827,8 @@
               <w:rPr>
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:color w:val="1F4D33"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t>Contenido del bloque success</w:t>
             </w:r>
@@ -781,7 +849,7 @@
     </w:p>
     <w:tbl>
       <w:tblPr>
-        <w:tblW w:type="dxa" w:w="9026"></w:tblW>
+        <w:tblW w:type="dxa" w:w="9412"></w:tblW>
         <w:tblBorders>
           <w:left w:val="single" w:sz="18" w:color="6B4FB3"></w:left>
         </w:tblBorders>
@@ -789,7 +857,7 @@
         <w:tblLook w:val="04A0"></w:tblLook>
       </w:tblPr>
       <w:tblGrid>
-        <w:gridCol w:w="9026"></w:gridCol>
+        <w:gridCol w:w="9412"></w:gridCol>
       </w:tblGrid>
       <w:tr>
         <w:trPr>
@@ -797,7 +865,7 @@
         </w:trPr>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="9026"></w:tcW>
+            <w:tcW w:type="dxa" w:w="9412"></w:tcW>
             <w:shd w:val="clear" w:fill="F6F4FB"></w:shd>
           </w:tcPr>
           <w:p>
@@ -810,6 +878,8 @@
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:b w:val="true"></w:b>
                 <w:color w:val="3F2F73"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t xml:space="preserve">Consejo: </w:t>
             </w:r>
@@ -817,6 +887,8 @@
               <w:rPr>
                 <w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"></w:rFonts>
                 <w:color w:val="3F2F73"></w:color>
+                <w:sz w:val="21"></w:sz>
+                <w:szCs w:val="21"></w:szCs>
               </w:rPr>
               <w:t>Contenido del bloque tip</w:t>
             </w:r>
@@ -831,7 +903,7 @@
     </w:p>
     <w:sectPr>
       <w:pgSz w:w="11906" w:h="16838"></w:pgSz>
-      <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"></w:pgMar>
+      <w:pgMar w:top="1134" w:right="1247" w:bottom="1134" w:left="1247" w:header="720" w:footer="720"></w:pgMar>
     </w:sectPr>
   </w:body>
 </w:document>

@@ -3,14 +3,14 @@
   <w:body>
     <w:p>
       <w:pPr>
-        <w:spacing w:after="90"></w:spacing>
+        <w:spacing w:after="90" w:line="632" w:lineRule="atLeast"></w:spacing>
       </w:pPr>
       <w:r>
         <w:rPr>
           <w:rFonts w:ascii="Georgia" w:hAnsi="Georgia"></w:rFonts>
           <w:b w:val="true"></w:b>
-          <w:sz w:val="44"></w:sz>
-          <w:szCs w:val="44"></w:szCs>
+          <w:sz w:val="55"></w:sz>
+          <w:szCs w:val="55"></w:szCs>
         </w:rPr>
         <w:t>Sample Document</w:t>
       </w:r>
@@ -35,15 +35,15 @@
     <w:p>
       <w:pPr>
         <w:pStyle w:val="Heading1"></w:pStyle>
-        <w:spacing w:before="360" w:after="180"></w:spacing>
+        <w:spacing w:before="360" w:after="180" w:line="576" w:lineRule="atLeast"></w:spacing>
       </w:pPr>
       <w:bookmarkStart w:id="0" w:name="_Toc0"></w:bookmarkStart>
       <w:r>
         <w:rPr>
           <w:rFonts w:ascii="Georgia" w:hAnsi="Georgia"></w:rFonts>
           <w:b w:val="true"></w:b>
-          <w:sz w:val="44"></w:sz>
-          <w:szCs w:val="44"></w:szCs>
+          <w:sz w:val="48"></w:sz>
+          <w:szCs w:val="48"></w:szCs>
         </w:rPr>
         <w:t>Introduction</w:t>
       </w:r>
@@ -95,7 +95,7 @@
     </w:p>
     <w:tbl>
       <w:tblPr>
-        <w:tblW w:type="dxa" w:w="9026"></w:tblW>
+        <w:tblW w:type="dxa" w:w="9054"></w:tblW>
         <w:tblBorders>
           <w:top w:val="single" w:sz="4" w:color="CCCCCC"></w:top>
           <w:left w:val="single" w:sz="4" w:color="CCCCCC"></w:left>
@@ -107,9 +107,9 @@
         <w:tblLook w:val="04A0"></w:tblLook>
       </w:tblPr>
       <w:tblGrid>
-        <w:gridCol w:w="3760"></w:gridCol>
-        <w:gridCol w:w="2256"></w:gridCol>
-        <w:gridCol w:w="3010"></w:gridCol>
+        <w:gridCol w:w="3772"></w:gridCol>
+        <w:gridCol w:w="2263"></w:gridCol>
+        <w:gridCol w:w="3019"></w:gridCol>
       </w:tblGrid>
       <w:tr>
         <w:trPr>
@@ -118,7 +118,7 @@
         </w:trPr>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="3760"></w:tcW>
+            <w:tcW w:type="dxa" w:w="3772"></w:tcW>
             <w:tcBorders>
               <w:bottom w:val="single" w:sz="12" w:color="CCCCCC"></w:bottom>
             </w:tcBorders>
@@ -142,7 +142,7 @@
         </w:tc>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="2256"></w:tcW>
+            <w:tcW w:type="dxa" w:w="2263"></w:tcW>
             <w:tcBorders>
               <w:bottom w:val="single" w:sz="12" w:color="CCCCCC"></w:bottom>
             </w:tcBorders>
@@ -167,7 +167,7 @@
         </w:tc>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="3010"></w:tcW>
+            <w:tcW w:type="dxa" w:w="3019"></w:tcW>
             <w:tcBorders>
               <w:bottom w:val="single" w:sz="12" w:color="CCCCCC"></w:bottom>
             </w:tcBorders>
@@ -197,7 +197,7 @@
         </w:trPr>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="3760"></w:tcW>
+            <w:tcW w:type="dxa" w:w="3772"></w:tcW>
           </w:tcPr>
           <w:p>
             <w:pPr>
@@ -215,7 +215,7 @@
         </w:tc>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="2256"></w:tcW>
+            <w:tcW w:type="dxa" w:w="2263"></w:tcW>
           </w:tcPr>
           <w:p>
             <w:pPr>
@@ -234,7 +234,7 @@
         </w:tc>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="3010"></w:tcW>
+            <w:tcW w:type="dxa" w:w="3019"></w:tcW>
           </w:tcPr>
           <w:p>
             <w:pPr>
@@ -258,7 +258,7 @@
         </w:trPr>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="3760"></w:tcW>
+            <w:tcW w:type="dxa" w:w="3772"></w:tcW>
             <w:shd w:val="clear" w:fill="F5F5F5"></w:shd>
           </w:tcPr>
           <w:p>
@@ -277,7 +277,7 @@
         </w:tc>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="2256"></w:tcW>
+            <w:tcW w:type="dxa" w:w="2263"></w:tcW>
             <w:shd w:val="clear" w:fill="F5F5F5"></w:shd>
           </w:tcPr>
           <w:p>
@@ -297,7 +297,7 @@
         </w:tc>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="3010"></w:tcW>
+            <w:tcW w:type="dxa" w:w="3019"></w:tcW>
             <w:shd w:val="clear" w:fill="F5F5F5"></w:shd>
           </w:tcPr>
           <w:p>
@@ -322,7 +322,7 @@
         </w:trPr>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="3760"></w:tcW>
+            <w:tcW w:type="dxa" w:w="3772"></w:tcW>
           </w:tcPr>
           <w:p>
             <w:pPr>
@@ -340,7 +340,7 @@
         </w:tc>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="2256"></w:tcW>
+            <w:tcW w:type="dxa" w:w="2263"></w:tcW>
           </w:tcPr>
           <w:p>
             <w:pPr>
@@ -359,7 +359,7 @@
         </w:tc>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="3010"></w:tcW>
+            <w:tcW w:type="dxa" w:w="3019"></w:tcW>
           </w:tcPr>
           <w:p>
             <w:pPr>
@@ -436,7 +436,7 @@
           <w:right w:val="single" w:sz="64" w:color="F5F5F5"></w:right>
         </w:pBdr>
         <w:shd w:val="clear" w:color="auto" w:fill="F5F5F5"></w:shd>
-        <w:spacing w:before="80" w:after="80"></w:spacing>
+        <w:spacing w:before="80" w:after="80" w:line="300" w:lineRule="atLeast"></w:spacing>
         <w:ind w:left="160" w:right="160"></w:ind>
       </w:pPr>
       <w:r>
@@ -557,7 +557,7 @@
     </w:p>
     <w:tbl>
       <w:tblPr>
-        <w:tblW w:type="dxa" w:w="9026"></w:tblW>
+        <w:tblW w:type="dxa" w:w="9054"></w:tblW>
         <w:tblBorders>
           <w:left w:val="single" w:sz="18" w:color="1F77B4"></w:left>
         </w:tblBorders>
@@ -565,7 +565,7 @@
         <w:tblLook w:val="04A0"></w:tblLook>
       </w:tblPr>
       <w:tblGrid>
-        <w:gridCol w:w="9026"></w:gridCol>
+        <w:gridCol w:w="9054"></w:gridCol>
       </w:tblGrid>
       <w:tr>
         <w:trPr>
@@ -573,7 +573,7 @@
         </w:trPr>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="9026"></w:tcW>
+            <w:tcW w:type="dxa" w:w="9054"></w:tcW>
             <w:shd w:val="clear" w:fill="E6F4FF"></w:shd>
           </w:tcPr>
           <w:p>
@@ -613,7 +613,7 @@
     </w:p>
     <w:tbl>
       <w:tblPr>
-        <w:tblW w:type="dxa" w:w="9026"></w:tblW>
+        <w:tblW w:type="dxa" w:w="9054"></w:tblW>
         <w:tblBorders>
           <w:left w:val="single" w:sz="18" w:color="FF9800"></w:left>
         </w:tblBorders>
@@ -621,7 +621,7 @@
         <w:tblLook w:val="04A0"></w:tblLook>
       </w:tblPr>
       <w:tblGrid>
-        <w:gridCol w:w="9026"></w:gridCol>
+        <w:gridCol w:w="9054"></w:gridCol>
       </w:tblGrid>
       <w:tr>
         <w:trPr>
@@ -629,7 +629,7 @@
         </w:trPr>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="9026"></w:tcW>
+            <w:tcW w:type="dxa" w:w="9054"></w:tcW>
             <w:shd w:val="clear" w:fill="FFF3E0"></w:shd>
           </w:tcPr>
           <w:p>
@@ -669,7 +669,7 @@
     </w:p>
     <w:tbl>
       <w:tblPr>
-        <w:tblW w:type="dxa" w:w="9026"></w:tblW>
+        <w:tblW w:type="dxa" w:w="9054"></w:tblW>
         <w:tblBorders>
           <w:left w:val="single" w:sz="18" w:color="F44336"></w:left>
         </w:tblBorders>
@@ -677,7 +677,7 @@
         <w:tblLook w:val="04A0"></w:tblLook>
       </w:tblPr>
       <w:tblGrid>
-        <w:gridCol w:w="9026"></w:gridCol>
+        <w:gridCol w:w="9054"></w:gridCol>
       </w:tblGrid>
       <w:tr>
         <w:trPr>
@@ -685,7 +685,7 @@
         </w:trPr>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="9026"></w:tcW>
+            <w:tcW w:type="dxa" w:w="9054"></w:tcW>
             <w:shd w:val="clear" w:fill="FFEBEE"></w:shd>
           </w:tcPr>
           <w:p>
@@ -725,7 +725,7 @@
     </w:p>
     <w:tbl>
       <w:tblPr>
-        <w:tblW w:type="dxa" w:w="9026"></w:tblW>
+        <w:tblW w:type="dxa" w:w="9054"></w:tblW>
         <w:tblBorders>
           <w:left w:val="single" w:sz="18" w:color="4CAF50"></w:left>
         </w:tblBorders>
@@ -733,7 +733,7 @@
         <w:tblLook w:val="04A0"></w:tblLook>
       </w:tblPr>
       <w:tblGrid>
-        <w:gridCol w:w="9026"></w:gridCol>
+        <w:gridCol w:w="9054"></w:gridCol>
       </w:tblGrid>
       <w:tr>
         <w:trPr>
@@ -741,7 +741,7 @@
         </w:trPr>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="9026"></w:tcW>
+            <w:tcW w:type="dxa" w:w="9054"></w:tcW>
             <w:shd w:val="clear" w:fill="E8F5E9"></w:shd>
           </w:tcPr>
           <w:p>
@@ -781,7 +781,7 @@
     </w:p>
     <w:tbl>
       <w:tblPr>
-        <w:tblW w:type="dxa" w:w="9026"></w:tblW>
+        <w:tblW w:type="dxa" w:w="9054"></w:tblW>
         <w:tblBorders>
           <w:left w:val="single" w:sz="18" w:color="9C27B0"></w:left>
         </w:tblBorders>
@@ -789,7 +789,7 @@
         <w:tblLook w:val="04A0"></w:tblLook>
       </w:tblPr>
       <w:tblGrid>
-        <w:gridCol w:w="9026"></w:gridCol>
+        <w:gridCol w:w="9054"></w:gridCol>
       </w:tblGrid>
       <w:tr>
         <w:trPr>
@@ -797,7 +797,7 @@
         </w:trPr>
         <w:tc>
           <w:tcPr>
-            <w:tcW w:type="dxa" w:w="9026"></w:tcW>
+            <w:tcW w:type="dxa" w:w="9054"></w:tcW>
             <w:shd w:val="clear" w:fill="F3E5F5"></w:shd>
           </w:tcPr>
           <w:p>
@@ -831,7 +831,7 @@
     </w:p>
     <w:sectPr>
       <w:pgSz w:w="11906" w:h="16838"></w:pgSz>
-      <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"></w:pgMar>
+      <w:pgMar w:top="576" w:right="1426" w:bottom="576" w:left="1426" w:header="720" w:footer="720"></w:pgMar>
     </w:sectPr>
   </w:body>
 </w:document>

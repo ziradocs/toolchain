@@ -128,6 +128,10 @@ func TestDOCXGenerator_CollectHeadings_IgnoresIndentedGridColumnLines(t *testing
 // every Heading4-styled entry (levels 4, 5, and 6), diverging from the
 // static placeholder that collectHeadings produced. The switch must extend
 // to "1-4" to match what renderHeading can actually produce.
+//
+// Since the TOC follows toc.depth (the PDF's levels), the h5 is only listed
+// with a depth of 5 or more; the default depth (3) leaves it out and the
+// field stops at "1-3", like the static entries.
 func TestDOCXGenerator_RenderTOC_FieldCoversOutlineLevel4(t *testing.T) {
 	logger := newTestLogger()
 	gen := New(logger)
@@ -137,7 +141,7 @@ func TestDOCXGenerator_RenderTOC_FieldCoversOutlineLevel4(t *testing.T) {
 	doc := astWithElements(deep)
 
 	output := filepath.Join(t.TempDir(), "toc.docx")
-	if err := gen.Generate(doc, output, GeneratorOptions{Format: "docx", TOC: true}); err != nil {
+	if err := gen.Generate(doc, output, GeneratorOptions{Format: "docx", TOC: true, TOCDepth: 6}); err != nil {
 		t.Fatalf("Generate() error = %v", err)
 	}
 

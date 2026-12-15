@@ -52,6 +52,14 @@ type GeneratorOptions struct {
 	// etiquetas y en el `<html lang>`, y un DOCX sin idioma declarado. Ver
 	// documentLang.
 	DefaultLang string
+	// EmbedFonts incrusta en el DOCX las caras de las fuentes del documento
+	// que encuentre instaladas (fontconfig), ofuscadas como pide OOXML. Sin
+	// ella (el valor cero, lo de siempre) la tabla de fuentes solo las
+	// describe. Solo afecta al DOCX. Ver docx_fonts.go.
+	EmbedFonts bool
+	// fontLocator, si no es nil, reemplaza a fontconfig para encontrar los
+	// archivos de fuente (las pruebas).
+	fontLocator docxFontLocator
 	// TitleBlock pide el bloque de título (título, autor y fecha del front
 	// matter) al inicio del HTML sin viewer y del PDF, con la regla de
 	// documentTitleBlock. El pipeline lo prende cuando la fuente trae front

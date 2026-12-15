@@ -66,8 +66,9 @@ func TestDOCXGenerator_Table_Styled(t *testing.T) {
 	if n := strings.Count(xml, `<w:jc w:val="right">`); n != 4 {
 		t.Errorf("want the right-aligned column (header + 3 rows), got %d", n)
 	}
-	// docxgo arranca en A4 con márgenes de 1": 11906-2880 = 9026 twips.
-	if !strings.Contains(xml, `<w:tblW w:type="dxa" w:w="9026">`) {
+	// A4 con los márgenes de professional (22mm a los lados): 11906-2×1247
+	// = 9412 twips.
+	if !strings.Contains(xml, `<w:tblW w:type="dxa" w:w="9412">`) {
 		t.Errorf("table width is not the text width:\n%s", xml)
 	}
 }

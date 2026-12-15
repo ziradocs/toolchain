@@ -422,6 +422,8 @@ type GenerateOptions struct {
 	PageBreaks bool
 	// SkipFieldUpdateOnOpen: ver generator.GeneratorOptions. Solo afecta al DOCX.
 	SkipFieldUpdateOnOpen bool
+	// EmbedFonts: ver generator.GeneratorOptions. Solo afecta al DOCX.
+	EmbedFonts bool
 	// Title, si no está vacío, es el título del documento diga lo que diga
 	// la fuente (--title, el `title` de la tool export). Generate lo pasa
 	// por NormalizeTitle; ver withTitle para qué cambia y qué no.
@@ -592,6 +594,7 @@ func Generate(log util.Logger, p *Prepared, inputFile string, opts GenerateOptio
 		PageBreaks:            opts.PageBreaks,
 		SkipFieldUpdateOnOpen: opts.SkipFieldUpdateOnOpen,
 		DefaultLang:           p.DefaultLang,
+		EmbedFonts:            opts.EmbedFonts,
 		Page:                  pageConfig,         // page: front matter (size/margins), PDF only — see resolvePDFOptions
 		HeaderFooter:          headerFooterConfig, // header:/footer:/layout_defaults: front matter (issue #117)
 		Watermark:             watermarkConfig,    // watermark: front matter (issue #179)

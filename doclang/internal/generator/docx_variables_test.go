@@ -283,8 +283,9 @@ func TestDOCXVariablesBlockScalarInHeadings(t *testing.T) {
 					t.Errorf("missing %q in %q", want, paras)
 				}
 			}
-			if toc := paras[2]; !strings.Contains(toc, "Sub Calle 1 fin") || !strings.HasSuffix(toc, "Otro Plegado") {
-				t.Errorf("TOC entries = %q", toc)
+			// El índice lleva un párrafo por entrada, con el estilo de su nivel.
+			if !hasParagraph(paras, "TOC2: Sub Calle 1 fin") || !hasParagraph(paras, "TOC3: Otro Plegado") {
+				t.Errorf("TOC entries in %q", paras)
 			}
 			if links := docxLinks(xml); len(links) != 1 {
 				t.Errorf("the link to the heading is gone: %v", links)
@@ -395,7 +396,7 @@ func TestDOCXVariablesHeadingBacktickValue(t *testing.T) {
 	src := "---\ntitle: T\nvariables:\n  s: \"a`b`c\"\n  a: ZZ\n---\n\n# Uno\n\n## Sub {{s}} fin\n\n## Head ![a {{a}}](falta.png)\n"
 	xml, _ := generateDocxFromSource(t, src, GeneratorOptions{TOC: true})
 	paras := docxStyledTexts(xml)
-	if !hasParagraph(paras, "Heading2: Sub a`b`c fin") || !strings.Contains(paras[2], "Sub a`b`c fin") {
+	if !hasParagraph(paras, "Heading2: Sub a`b`c fin") || !hasParagraph(paras, "TOC2: Sub a`b`c fin") {
 		t.Errorf("backtick value in a heading: %q", paras)
 	}
 	for _, r := range xml {

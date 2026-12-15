@@ -11,7 +11,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/mmonterroca/docxgo/v2/pkg/constants"
 	"go.ziradocs.com/core/v2/ast"
 	"golang.org/x/text/unicode/norm"
 )
@@ -68,14 +67,6 @@ var docxGlyphAdvance = [95][2]uint8{
 }
 
 const (
-	// docxWordDefaultHalfPoints es el tamaño con que Word dibuja una run
-	// sin w:sz. docxgo no escribe w:sz cuando el tamaño es su valor por
-	// omisión (constants.DefaultFontSize, 22 medios puntos) y el documento
-	// no declara un tamaño por omisión, así que el cuerpo de 11 pt de los
-	// temas sale a 12 pt en Word para Mac: en los datos de calibración un em
-	// mide 240 twips, no 220.
-	docxWordDefaultHalfPoints = 24
-
 	// docxCellTextPadTwips es lo que una celda le quita al ancho de su
 	// texto según el XML: los márgenes por omisión de Word
 	// (docxBoxCellMargin por lado; la tabla no escribe w:tblCellMar) y la
@@ -112,10 +103,14 @@ const (
 )
 
 // docxRenderedHalfPoints es el tamaño, en medios puntos, con que Word dibuja
-// una run a la que se le pidió halfPoints (ver docxWordDefaultHalfPoints).
+// una run a la que se le pidió halfPoints: el mismo. Antes docxgo no escribía
+// w:sz a 11 pt ni el documento declaraba un tamaño por omisión, y Word para
+// Mac dibujaba ese cuerpo a 12 pt; ahora docDefaults lleva el tamaño del
+// cuerpo y finishDOCXPackage devuelve el w:sz de 11 pt (restoreRunSizes).
+// Un tamaño sin valor es el del cuerpo por omisión del CSS.
 func docxRenderedHalfPoints(halfPoints int) int {
-	if halfPoints <= 0 || halfPoints == constants.DefaultFontSize {
-		return docxWordDefaultHalfPoints
+	if halfPoints <= 0 {
+		return docxHalfPoints(11)
 	}
 	return halfPoints
 }

@@ -69,6 +69,7 @@ doclang build report.doclang --lint-only          # diagnostics only, no output
 | `--numbering` | `true`¹ | Number sections. |
 | `--page-breaks` | `false` | Break pages between sections. |
 | `--update-fields-on-open` | `true` | DOCX only. With `true`, Word offers to update the document's fields when it opens the file, which fills in the table of contents page numbers. With `false` Word opens without asking: the footer keeps numbering the pages, and the table of contents shows the headings, without page numbers, until it is updated by hand (right click, Update Field). Covers the table of contents and the footer page numbers (PAGE, NUMPAGES). No effect on html, pdf or markdown. |
+| `--embed-fonts` | `false` | DOCX only. Embeds the faces of the document's fonts that it uses (regular, bold, italic, bold italic) in the file, obfuscated as OOXML requires, so Word shows them on machines that do not have them. The font files are found with fontconfig (`fc-list`) on the machine that builds. A font that is not installed, or that cannot be embedded (CFF outlines, variable font, a license that forbids embedding), is left out with a warning and the build goes on. Off by default so the output does not depend on the fonts installed where it is built and the file stays small: each face adds its whole font file. With or without it, the font table describes each font (family, pitch, alternate name) so Word picks a similar substitute. No effect on html, pdf or markdown. |
 | `--title` | none | The document title, whatever the source declares.² |
 | `--default-lang` | none (`es`) | Language of a document that declares no `lang:` in its front matter.³ |
 
@@ -582,10 +583,13 @@ DOCX reads these:
 
 | DOCX | Variables |
 |------|-----------|
-| Body font | `--doclang-font-main` |
+| Body font | `--doclang-font-main` (also the header and footer) |
+| Body size and line spacing | `--doclang-print-font-size` (`11pt`), `--doclang-line-height` (`1.7`) on the body size, as a minimum |
 | Code font | `--doclang-code-font`, else `--doclang-font-code` |
-| Headings h1 to h4 | `--doclang-h1-color` to `--doclang-h4-color`; bold from `--doclang-h1-weight` to `--doclang-h4-weight` |
-| Title | bold from `--doclang-title-weight` (its color is `--doclang-h1-color`) |
+| Headings h1 to h4 | `--doclang-font-heading` (else the body font); sizes `--doclang-h1-size` to `--doclang-h4-size` (`2.5em`, `2em`, `1.5em`, `1.2em` of the body); `--doclang-h1-color` to `--doclang-h4-color`; bold from `--doclang-h1-weight` to `--doclang-h4-weight` |
+| Title | `--doclang-font-heading`, `--doclang-title-size` (`2.5em`), bold from `--doclang-title-weight` (its color is `--doclang-h1-color`) |
+| Page margins | `--doclang-print-page-margin` (else `0.4in`, the PDF's), plus `--doclang-print-padding` (`15mm`) on the left and right |
+| Table of contents | `--doclang-toc-title-color`, `--doclang-toc-link-color`, `--doclang-toc-subsection-color` |
 | Text, light text, links | `--doclang-text-color`, `--doclang-text-light`, `--doclang-link-color` |
 | Code block | `--doclang-code-bg`, `--doclang-code-color` |
 | Inline code | `--doclang-code-inline-color` |
@@ -601,8 +605,8 @@ Rules, because these values end up in Word's XML:
   invalid value (`""`, `600px`) is not bold either, as the heading takes the body's 400 in CSS. A
   trailing `!important` is not part of the value (`900 !important` is bold). Where the CSS takes
   the fallback or works the value out (a value the CSS check rejects, any other `!`, a CSS-wide
-  keyword such as `inherit` or `revert`, `var()`, `calc()` or any other function), DOCX keeps the
-  bold of `professional`. Headings 5 and 6 use the style of h4 and follow its weight. A level
+  keyword such as `inherit` or `revert`, `var()`, `calc()` or any other function), DOCX takes the
+  CSS fallback, which is bold (`700` for the title and h1, `600` for h2 to h4). Headings 5 and 6 use the style of h4 and follow its weight. A level
   without bold also loses the bold of Word's built-in heading style (Heading 1 to Heading 4), and
   the runs of a heading carry their bold explicitly (except the alternative text of an image that
   could not be inserted in a heading, which takes the style's); so with `--doclang-title-weight`
@@ -642,9 +646,19 @@ Rules, because these values end up in Word's XML:
   table, code or image) does not split across pages; a longer one does. An empty blockquote draws
   nothing.
 
-Anything the theme does not define or that is ignored comes from `professional`, as do sizes,
-spacing and bold (the theme does not control those in DOCX). Page background, gradients, heading
-borders and the heading font are not applied in DOCX. Embedded themes keep their colors (except
+Sizes, line spacing, weights, margins and the heading font follow the CSS of the PDF: a variable
+the theme does not define takes the CSS fallback shown above, so DOCX and PDF agree. Sizes in `em`
+are relative to the body size, as in print. Line spacing is a minimum (Word's "at least"), so an
+inline image or formula still fits. Each heading level, the title and code blocks keep their CSS
+line height (1.2 to 1.35, 1.15 and 1.5). Other colors the theme does not define, or that are
+ignored, come from `professional`. Page background, gradients and heading borders are not applied
+in DOCX. A `::: details` block is neutral: bar and text in the text color, no background.
+
+The table of contents lists the same levels as the PDF's (`toc.depth`, 3 by default), one
+paragraph per entry in Word's TOC 1 to TOC 6 styles: indented 1.3em per level, the first level in
+bold. A page break separates it from the first section. The font table names every font the
+document uses, with its family, pitch and an alternate name from its CSS stack, so Word can pick a
+similar substitute; `--embed-fonts` also embeds them. Embedded themes keep their colors (except
 `professional`, which has the approved palette) and take the same block structure.
 
 ### Parsing and linting

@@ -24,12 +24,13 @@ var embeddedDOCXThemes = []string{"professional", "academic", "technical", "page
 // calculadas con el rediseño del DOCX (avisos y citas en bloque, regla bajo
 // el encabezado de tabla, paleta de professional) y recalculadas al agregar
 // TitleBold (true en los cuatro) y TableBottomRule ("" en los cuatro): el
-// golden del document.xml no cambió.
+// golden del document.xml no cambió. Recalculadas otra vez cuando el DOCX
+// tomó la tipografía y los márgenes del tema (docx_typography.go).
 var embeddedStyleFingerprints = map[string]string{
-	"professional": "f0572bbd1635b116b0e1ec062414163a1fa1d7b4fe22190d3365483472df459e",
-	"academic":     "3aae7b0888abc09c55a83c7eddb5fcff9e60d6aa07018b1bcf27e7b24a03d92b",
-	"technical":    "7456a9bb31fc9bd8de07a9d398e9707e89cdf01ccb524bfe14587fdfc9ecb851",
-	"page-view":    "074c38c65b41ba7bc8e839aac0c50a9e9cfd7a56a6f343fb10d0b3599516fc49",
+	"professional": "d7ddbf6b95d7dc7987adb0381497912bd58c089adb2542be7c10dd937378b422",
+	"academic":     "4c44eb739fff0df75eed0af0ba3438d0fe6357cca944f5492df54d26af8c6085",
+	"technical":    "176f7c7d672e34b42b9689dac9805759586ca14ac367c6a143f2e34d930dccf9",
+	"page-view":    "22e154759887ffd308a63c5aee96c0cde2c9739e4fa0ec8bf1e4975a4c0fb04f",
 }
 
 func styleFingerprint(s DOCXStyle) string {
@@ -41,8 +42,11 @@ func styleFingerprint(s DOCXStyle) string {
 // regenerado con el rediseño del DOCX tras revisar su diff, y otra vez cuando
 // los avisos y las citas pasaron a ancho fijo: el único cambio fue
 // w:tblLayout fixed en las cinco cajas; la tabla de datos de la muestra
-// sigue en autoajuste), con o sin las variables del tema en las opciones (el
-// pipeline las pasa siempre).
+// sigue en autoajuste), y cuando el DOCX tomó la tipografía y los márgenes
+// del tema: la caja de texto (9412 twips en professional, 9054 en los otros
+// tres), el tamaño de los títulos y del cuerpo de professional (10.5pt) y el
+// interlineado mínimo de títulos y código. Con o sin las variables del tema
+// en las opciones (el pipeline las pasa siempre).
 func TestDOCXEmbeddedThemes_Unchanged(t *testing.T) {
 	for _, name := range embeddedDOCXThemes {
 		theme := document.GetTheme(name)

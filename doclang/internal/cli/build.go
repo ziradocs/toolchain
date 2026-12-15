@@ -34,6 +34,7 @@ func NewBuildCommand(customRules []linter.Rule, rulePacks []linter.RulePack, ext
 		numbering          bool
 		pageBreaks         bool
 		updateFieldsOnOpen bool
+		embedFonts         bool
 		title              string // --title: el título del documento, diga lo que diga la fuente
 		defaultLang        string // --default-lang: idioma de un documento que no declara lang:
 		logLevel           string
@@ -235,6 +236,7 @@ Examples:
 				Numbering:             numberingOpt,
 				PageBreaks:            pageBreaks,
 				SkipFieldUpdateOnOpen: !updateFieldsOnOpen,
+				EmbedFonts:            embedFonts,
 				Title:                 title,
 				RenderMode:            renderMode,
 				ImageFormat:           imageFormat,
@@ -270,6 +272,7 @@ Examples:
 	cmd.Flags().BoolVar(&numbering, "numbering", false, "Enable section numbering")
 	cmd.Flags().BoolVar(&pageBreaks, "page-breaks", false, "Insert page breaks between sections")
 	cmd.Flags().BoolVar(&updateFieldsOnOpen, "update-fields-on-open", true, "DOCX only: mark the table of contents and the footer page number fields (PAGE, NUMPAGES) as pending update. With true (default) Word offers to update the document's fields when it opens the file, which fills in the table of contents page numbers. With false Word opens without asking, the footer keeps numbering the pages, and the table of contents shows the headings without page numbers until it is updated by hand (right click, Update Field). Has no effect on html, pdf or markdown")
+	cmd.Flags().BoolVar(&embedFonts, "embed-fonts", false, "DOCX only: embed the document's fonts in the file, so Word shows them on machines that do not have them installed. Only the faces the document uses (regular, bold, italic, bold italic) are embedded, found with fontconfig (fc-list) on the machine that builds. A font that is not installed, or that cannot be embedded (CFF outlines, variable font, license that forbids it), is left out with a warning and the build goes on. Default false: the output does not depend on the fonts installed where it is built, and the file stays small (each face adds its whole font file). Without it the font table still describes each font so Word picks a similar substitute. Has no effect on html, pdf or markdown")
 	cmd.Flags().StringVar(&title, "title", "", fmt.Sprintf("Document title, whatever the source declares. It goes where a front matter title: goes: the <title> and page-view header in HTML, the title and running header in PDF, the title property and title paragraph in DOCX, and {{title}} in the body, the header and the footer, read the same way as a front matter title:. Turns nothing else on (no TOC or numbering for a file without front matter) and leaves the parsed document as is. One line: line breaks and control characters become spaces, bidi controls are removed. Empty, invisible-only or over %d characters is an error. Not valid with --format markdown. Heading ids are assigned with the source's title and not reassigned: a section whose title contains {{title}} takes the id of the flag's value, so another heading whose id matched the source's title gets a suffix (with title: Notas, ## Notas becomes #notas-2, and a link to #notas no longer reaches it), and a later section whose id matches the flag's value loses it (with --title Otra, a later # Otra becomes #otra-2, and a link to #otra reaches the {{title}} section) (see the README)", pipeline.MaxTitleRunes))
 	cmd.Flags().StringVar(&defaultLang, "default-lang", "", "Language of a document that declares no lang: in its front matter, as a BCP 47 tag (en, en-US, pt-br, zh-cn). A lang: in the front matter wins over it. Without it such a document is treated as Spanish (es), as always. It sets the <html lang> of html and pdf (and the PDF's /Lang), the figure, table and equation labels of html, pdf and docx, the \\ref text (Figure 2 / Figura 2) in every format, the \"not available\" markers, and the language the docx declares and its table of contents title. In markdown output only the \\ref text follows it: the equation captions and the table of contents title stay as they are, as with a lang: in the front matter, and it never writes a lang: (only a lang: written in the source is kept). Languages without labels of their own fall back to the Spanish labels, as a lang: in the front matter does. The AST (what --filter receives) gets no lang: from it; only its resolved \\ref text follows the language")
 	cmd.Flags().StringVar(&logLevel, "log-level", "info", "Log level (debug, info, warn, error)")
