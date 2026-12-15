@@ -8,11 +8,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"io"
+	"maps"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,6 +25,7 @@ import (
 	"go.ziradocs.com/core/v2/parser"
 	"go.ziradocs.com/core/v2/renderer"
 	"go.ziradocs.com/core/v2/util"
+	"go.ziradocs.com/doclang/v2/themes/document"
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/goitalic"
 	"golang.org/x/image/font/gofont/gomono"
@@ -317,7 +322,7 @@ func TestDOCXTypography_BuiltinTheme(t *testing.T) {
 // índice del PDF (toc.depth, 3 por defecto: h4 no entra), un párrafo por
 // entrada con el estilo de su nivel, y lleva un salto de página antes de la
 // primera sección.
-func TestDOCXTOC_LevelsHierarchyAndBreak(t *testing.T) {
+func TestDOCXTOC_LevelsHierarchyAndSpacing(t *testing.T) {
 	for _, c := range []struct {
 		depth  int
 		levels string
@@ -388,14 +393,24 @@ func TestDOCXTOC_LevelsHierarchyAndBreak(t *testing.T) {
 			t.Errorf("depth %d: TOC1 must not be indented", c.depth)
 		}
 
-		// Salto de página entre el índice y la primera sección.
+		// El interlineado de cada nivel (1.45 de su letra) va en su estilo,
+		// que es lo que Word usa al reconstruir el índice.
+		for level := 1; level <= 6; level++ {
+			size := docxHalfPoints(docxTOCLevelSize(level) * 10.5)
+			want := fmt.Sprintf(`w:line="%d" w:lineRule="atLeast"`, docxLineTwips(cssTOCLineHeight, float64(size)/2))
+			if st := styleXML(t, styles, docxTOCStyleID(level)); !strings.Contains(st, want) {
+				t.Errorf("depth %d: %s style has no %s:\n%s", c.depth, docxTOCStyleID(level), want, st)
+			}
+		}
+
+		// Sin --doclang-toc-break-after (ningún tema embebido lo pone), no hay
+		// salto entre el índice y la primera sección, como en el PDF.
 		heading := strings.Index(doc, `<w:pStyle w:val="Heading1">`)
 		if heading < end {
 			t.Fatalf("depth %d: no Heading1 after the TOC", c.depth)
 		}
-		afterTOC := doc[end:heading]
-		if !strings.Contains(afterTOC, `<w:br w:type="page">`) {
-			t.Errorf("depth %d: want a page break after the TOC", c.depth)
+		if n := docxBreaksIn(doc[end : heading+strings.Index(doc[heading:], "</w:p>")]); n != 0 {
+			t.Errorf("depth %d: want no page break after the TOC, got %d", c.depth, n)
 		}
 	}
 }
@@ -801,6 +816,7 @@ func TestDOCXTypographyDefaultsMatchCore(t *testing.T) {
 		"var(--doclang-print-padding, " + cssDefaultPrintPadding + ")",
 		"var(--doclang-font-main, " + cssDefaultBodyFontStack + ")",
 		"var(--doclang-code-font, " + cssDefaultCodeFontStack + ")",
+		"break-after: var(--doclang-toc-break-after, auto)",
 	} {
 		if !strings.Contains(compact, want) {
 			t.Errorf("core CSS has no %q", want)
@@ -808,24 +824,103 @@ func TestDOCXTypographyDefaultsMatchCore(t *testing.T) {
 	}
 }
 
-// TestDOCXTOC_PageBreaksKeepOneBreak: con PageBreaks (salto entre
-// secciones) sigue habiendo un solo salto entre el índice y la primera
-// sección, sin hoja en blanco.
-func TestDOCXTOC_PageBreaksKeepOneBreak(t *testing.T) {
-	parts, _ := docxPackage(t, parseTipografia(t, tipografiaSource), GeneratorOptions{Theme: "professional", TOC: true, PageBreaks: true})
-	doc := compactXML(parts["word/document.xml"])
-	end := strings.Index(doc, `w:fldCharType="end"`)
-	heading := strings.Index(doc, `<w:pStyle w:val="Heading1">`)
-	if end < 0 || heading < end {
-		t.Fatalf("no TOC before the first Heading1")
+// docxBreaksIn cuenta los saltos de página de un trozo de document.xml: los
+// w:br de página y los w:pageBreakBefore.
+func docxBreaksIn(xml string) int {
+	return strings.Count(xml, `<w:br w:type="page">`) + strings.Count(xml, `<w:br w:type="page"/>`) + strings.Count(xml, "<w:pageBreakBefore")
+}
+
+// professionalWith son las variables de professional con las de extra.
+func professionalWith(extra map[string]string) map[string]string {
+	vars := maps.Clone(document.GetTheme("professional").Variables)
+	maps.Copy(vars, extra)
+	return vars
+}
+
+// TestDOCXTOC_BreakAfter: --doclang-toc-break-after decide el salto después
+// del índice, como en el PDF. El salto es un w:pageBreakBefore en el primer
+// párrafo después del índice, no un párrafo aparte, y con PageBreaks (salto
+// entre secciones) sigue habiendo uno solo, sin hoja en blanco.
+func TestDOCXTOC_BreakAfter(t *testing.T) {
+	// Con título y la primera sección igual al título, sin contenido: la
+	// sección elevada no escribe nada y, con PageBreaks, su salto queda
+	// justo después del índice.
+	hoisted := "---\ntitle: \"Informe\"\n---\n\n# Informe\n\n# Primera sección\n\nTexto.\n\n# Segunda sección\n\nFin.\n"
+	for _, c := range []struct {
+		name       string
+		src        string
+		value      string
+		pageBreaks bool
+		want       int
+	}{
+		{"sin variable", tipografiaSource, "", false, 0},
+		{"sin variable, page breaks", tipografiaSource, "", true, 0},
+		{"page", tipografiaSource, "page", false, 1},
+		{"always", tipografiaSource, "always", false, 1},
+		{"avoid", tipografiaSource, "avoid", false, 0},
+		{"page, page breaks", tipografiaSource, "page", true, 1},
+		{"page, sección elevada y page breaks", hoisted, "page", true, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			extra := map[string]string{}
+			if c.value != "" {
+				extra["--doclang-toc-break-after"] = c.value
+			}
+			opts := GeneratorOptions{Theme: "professional", ThemeVariables: professionalWith(extra), TOC: true, PageBreaks: c.pageBreaks}
+			parts, _ := docxPackage(t, parseTipografia(t, c.src), opts)
+			doc := compactXML(parts["word/document.xml"])
+			end := strings.Index(doc, `w:fldCharType="end"`)
+			first := strings.Index(doc, ">Primera sección<")
+			if end < 0 || first < 0 || strings.Index(doc[end:], ">Primera sección<") < 0 {
+				t.Fatalf("no TOC before the first section")
+			}
+			first = end + strings.Index(doc[end:], ">Primera sección<")
+			between := doc[end : first+strings.Index(doc[first:], "</w:p>")]
+			if n := docxBreaksIn(between); n != c.want {
+				t.Errorf("want %d page breaks between the TOC and the first section, got %d:\n%s", c.want, n, between)
+			}
+			if c.want == 1 && c.src == tipografiaSource {
+				// En el párrafo del encabezado, después de su estilo.
+				h := paragraphWith(t, doc[end:], "Primera sección")
+				if !regexp.MustCompile(`^<w:p><w:pPr><w:pStyle w:val="Heading1"></w:pStyle><w:pageBreakBefore/>`).MatchString(h) {
+					t.Errorf("want w:pageBreakBefore right after the heading's style:\n%s", h)
+				}
+			}
+			if c.pageBreaks {
+				// El salto entre secciones sigue ahí.
+				second := strings.LastIndex(doc, ">Segunda sección<")
+				if docxBreaksIn(doc[first:second]) == 0 {
+					t.Errorf("PageBreaks: no page break between the sections")
+				}
+			}
+		})
 	}
-	if n := strings.Count(doc[end:heading], `<w:br w:type="page">`); n != 1 {
-		t.Errorf("want one page break between the TOC and the first section, got %d", n)
+}
+
+// TestAddTOCPageBreak: dónde queda el salto según lo que siga al índice.
+func TestAddTOCPageBreak(t *testing.T) {
+	const toc = `<w:body><w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-3" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Uno</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`
+	for _, c := range []struct{ name, after, want string }{
+		{"sin pPr", `<w:p><w:r><w:t>A</w:t></w:r></w:p>`, `<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r>`},
+		{"después de pStyle y keepNext", `<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:keepNext/><w:spacing w:before="1"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>`, `<w:keepNext/><w:pageBreakBefore/><w:spacing`},
+		{"pPr vacío", `<w:p><w:pPr></w:pPr><w:r><w:t>A</w:t></w:r></w:p>`, `<w:pPr><w:pageBreakBefore/></w:pPr>`},
+		{"salta párrafos vacíos", `<w:p><w:pPr></w:pPr></w:p><w:p><w:r><w:t>A</w:t></w:r></w:p>`, `<w:p><w:pPr></w:pPr></w:p><w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r>`},
+		{"ya hay un salto", `<w:p><w:pPr></w:pPr></w:p><w:p><w:r><w:br w:type="page"/></w:r></w:p>`, `<w:p><w:pPr></w:pPr></w:p><w:p><w:r><w:br w:type="page"/></w:r></w:p>`},
+		{"tabla", `<w:tbl><w:tr/></w:tbl>`, `<w:p><w:r><w:br w:type="page"/></w:r></w:p><w:tbl>`},
+	} {
+		out, ok := addTOCPageBreak([]byte(toc + "\n  " + c.after + "<w:sectPr/></w:body>"))
+		if !ok {
+			t.Fatalf("%s: TOC not found", c.name)
+		}
+		if !strings.Contains(string(out), c.want) {
+			t.Errorf("%s: want %s in:\n%s", c.name, c.want, out)
+		}
+		if n := docxBreaksIn(string(out)); n != 1 {
+			t.Errorf("%s: want one page break, got %d", c.name, n)
+		}
 	}
-	// Y el salto entre secciones sigue ahí.
-	second := strings.LastIndex(doc, ">Segunda sección<")
-	if !strings.Contains(doc[heading:second], `<w:br w:type="page">`) {
-		t.Errorf("PageBreaks: no page break between the sections")
+	if _, ok := addTOCPageBreak([]byte(`<w:body><w:p/></w:body>`)); ok {
+		t.Errorf("no TOC field: want ok=false")
 	}
 }
 
@@ -858,5 +953,372 @@ func TestDOCXTypography_ElevenPointRunsKeepTheirSize(t *testing.T) {
 		if strings.Contains(r, "<w:t") && !strings.Contains(r, "<w:sz ") {
 			t.Errorf("run without w:sz: %s", r)
 		}
+	}
+}
+
+// TestDOCXTypography_LineSpacingClamped: un tamaño o un line-height
+// desmedido en el tema no aborta el build; el interlineado queda en el máximo
+// del esquema (31680 twips).
+func TestDOCXTypography_LineSpacingClamped(t *testing.T) {
+	for _, extra := range []map[string]string{
+		{"--doclang-title-size": "130em"},
+		{"--doclang-h1-size": "130em", "--doclang-line-height": "200"},
+		{"--doclang-print-font-size": "1600pt"},
+	} {
+		parts, _ := docxPackage(t, parseTipografia(t, tipografiaSource), GeneratorOptions{Theme: "professional", ThemeVariables: professionalWith(extra), TOC: true})
+		for _, name := range []string{"word/document.xml", "word/styles.xml"} {
+			for _, m := range regexp.MustCompile(`w:line="(\d+)"`).FindAllStringSubmatch(string(parts[name]), -1) {
+				if n, _ := strconv.Atoi(m[1]); n > docxMaxLineTwips {
+					t.Errorf("%v: %s has w:line=%d, above %d", extra, name, n, docxMaxLineTwips)
+				}
+			}
+		}
+	}
+	if got := docxLineTwips(1.2, 1365); got != docxMaxLineTwips {
+		t.Errorf("docxLineTwips(1.2, 1365) = %d, want %d", got, docxMaxLineTwips)
+	}
+	out, ok := setDefaultLineSpacing([]byte(`<w:docDefaults><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>`), 99999)
+	if !ok || !strings.Contains(string(out), `w:line="31680" w:lineRule="atLeast"`) {
+		t.Errorf("setDefaultLineSpacing does not clamp: %s", out)
+	}
+}
+
+// TestDOCXHeaderFooter_ChromeSize: el encabezado, el pie y la numeración van
+// al tamaño del encabezado y el pie del PDF (10px = 7.5pt), no al del cuerpo.
+func TestDOCXHeaderFooter_ChromeSize(t *testing.T) {
+	if got := docxChromeHalfPoints(); got != 15 {
+		t.Fatalf("docxChromeHalfPoints() = %d, want 15 (7.5pt)", got)
+	}
+	parts, _ := docxPackage(t, parseTipografia(t, tipografiaSource), GeneratorOptions{Theme: "professional", HeaderFooter: tipografiaHeaderFooter()})
+	styles := compactXML(parts["word/styles.xml"])
+	for _, id := range []string{"Header", "Footer"} {
+		if !strings.Contains(styleXML(t, styles, id), `<w:sz w:val="15">`) {
+			t.Errorf("%s style is not 7.5pt:\n%s", id, styleXML(t, styles, id))
+		}
+	}
+	n := 0
+	for name, data := range parts {
+		if !regexp.MustCompile(`^word/(header|footer)\d*\.xml$`).MatchString(name) {
+			continue
+		}
+		xml := compactXML(data)
+		style := "Header"
+		if strings.HasPrefix(name, "word/footer") {
+			style = "Footer"
+		}
+		// Cada párrafo con el estilo del encabezado o del pie, de donde el
+		// código de los campos toma su tamaño.
+		for _, p := range regexp.MustCompile(`<w:p>.*?</w:p>`).FindAllString(xml, -1) {
+			if !strings.Contains(p, `<w:pStyle w:val="`+style+`">`) {
+				t.Errorf("%s: paragraph without the %s style: %s", name, style, p)
+			}
+		}
+		for _, r := range docxRunRe.FindAllString(xml, -1) {
+			switch {
+			case strings.Contains(r, "<w:t"):
+				n++
+				if !strings.Contains(r, `<w:sz w:val="15">`) {
+					t.Errorf("%s: run is not 7.5pt: %s", name, r)
+				}
+			case strings.Contains(r, "<w:fldChar"), strings.Contains(r, "<w:instrText"):
+				// El código del campo no lleva tamaño: toma el del estilo
+				// Footer, y Word se lo da al resultado al actualizarlo.
+				if strings.Contains(r, "<w:sz ") {
+					t.Errorf("%s: field code run has its own size: %s", name, r)
+				}
+			}
+		}
+	}
+	if n == 0 {
+		t.Fatalf("no header or footer runs")
+	}
+}
+
+// TestDOCXHeadings_H5H6OwnStyles: h5 y h6 llevan Heading5 y Heading6
+// (niveles de esquema 4 y 5) con el formato de h4, y el campo del índice los
+// alcanza.
+func TestDOCXHeadings_H5H6OwnStyles(t *testing.T) {
+	src := "# Uno\n\n#### Cuarto\n\n##### Quinto\n\n###### Sexto\n\nFin.\n"
+	parts, _ := docxPackage(t, parseTipografia(t, src), GeneratorOptions{Theme: "professional", TOC: true, TOCDepth: 6})
+	doc := compactXML(parts["word/document.xml"])
+	styles := compactXML(parts["word/styles.xml"])
+	h4 := regexp.MustCompile(`<w:rPr>.*</w:rPr>`).FindString(paragraphWith(t, doc[strings.Index(doc, `w:fldCharType="end"`):], "Cuarto"))
+	for i, text := range []string{"Quinto", "Sexto"} {
+		id := fmt.Sprintf("Heading%d", 5+i)
+		p := paragraphWith(t, doc[strings.Index(doc, `w:fldCharType="end"`):], text)
+		if !strings.Contains(p, `<w:pStyle w:val="`+id+`">`) {
+			t.Errorf("%s: want style %s:\n%s", text, id, p)
+		}
+		if got := regexp.MustCompile(`<w:rPr>.*</w:rPr>`).FindString(p); got != h4 {
+			t.Errorf("%s: run format %s, want h4's %s", text, got, h4)
+		}
+		if !strings.Contains(styleXML(t, styles, id), fmt.Sprintf(`<w:outlineLvl w:val="%d">`, 4+i)) {
+			t.Errorf("%s style: want outline level %d:\n%s", id, 4+i, styleXML(t, styles, id))
+		}
+	}
+	if !strings.Contains(doc, `TOC \o &#34;1-6&#34;`) {
+		t.Errorf("TOC field does not reach level 6")
+	}
+}
+
+// TestDOCXMargins_HeaderInsideMargin: con un margen de hoja más chico que la
+// distancia de docxgo al encabezado y al pie (media pulgada), quedan a la del
+// margen; con uno más grande, a la de docxgo.
+func TestDOCXMargins_HeaderInsideMargin(t *testing.T) {
+	for _, c := range []struct {
+		theme              string
+		top, bottom        string
+		wantHead, wantFoot string
+	}{
+		{"academic", `w:top="576"`, `w:bottom="576"`, `w:header="576"`, `w:footer="576"`},
+		{"technical", `w:top="576"`, `w:bottom="576"`, `w:header="576"`, `w:footer="576"`},
+		{"page-view", `w:top="576"`, `w:bottom="576"`, `w:header="576"`, `w:footer="576"`},
+	} {
+		parts, _ := docxPackage(t, parseTipografia(t, tipografiaSource), GeneratorOptions{Theme: c.theme, ThemeVariables: document.GetTheme(c.theme).Variables})
+		pgMar := regexp.MustCompile(`<w:pgMar [^>]*>`).FindString(string(parts["word/document.xml"]))
+		for _, want := range []string{c.top, c.bottom, c.wantHead, c.wantFoot} {
+			if !strings.Contains(pgMar, want) {
+				t.Errorf("%s: want %s in %s", c.theme, want, pgMar)
+			}
+		}
+	}
+	vars := tipografiaExterna()
+	vars["--doclang-print-page-margin"] = "1in"
+	parts, _ := docxPackage(t, parseTipografia(t, tipografiaSource), externalOpts(vars))
+	pgMar := regexp.MustCompile(`<w:pgMar [^>]*>`).FindString(string(parts["word/document.xml"]))
+	if !strings.Contains(pgMar, `w:header="720"`) || !strings.Contains(pgMar, `w:footer="720"`) {
+		t.Errorf("1in margin: want the header and footer at 720 twips, got %s", pgMar)
+	}
+}
+
+// TestThemeDOCXMargins_RelativePadding: el relleno de body en em se resuelve
+// contra la letra de body, en rem contra la raíz y en % contra el ancho de la
+// caja de body; antes quedaba en 0.
+func TestThemeDOCXMargins_RelativePadding(t *testing.T) {
+	base := map[string]string{"--doclang-print-page-margin": "0.5in"}
+	margins := func(padding string, bodyPt float64) [4]int {
+		vars := maps.Clone(base)
+		vars["--doclang-print-padding"] = padding
+		return themeDOCXMargins(vars, bodyPt, util.NewNoop())
+	}
+	// 2em de 12pt = 24pt = 480 twips, más el margen de 720.
+	if got := margins("2em", 12); got[1] != 1200 || got[3] != 1200 || got[0] != 720 {
+		t.Errorf("2em at 12pt: %v, want left/right 1200 and top 720", got)
+	}
+	// 1rem = 12pt (raíz del CSS) = 240 twips.
+	if got := margins("0 1rem", 10); got[1] != 960 || got[3] != 960 {
+		t.Errorf("1rem: %v, want left/right 960", got)
+	}
+	// 10% del ancho de body: A4 (11906 twips) menos dos márgenes de 720.
+	want := 720 + int(math.Round(0.1*(11906-1440)))
+	if got := margins("10%", 10); got[1] != want || got[3] != want {
+		t.Errorf("10%%: %v, want left/right %d", got, want)
+	}
+	// Un valor que no es una longitud deja el relleno en 0.
+	if got := margins("1x", 10); got[1] != 720 {
+		t.Errorf("invalid padding: %v, want left/right 720", got)
+	}
+}
+
+// TestParseFCList: la salida de fc-list con una fuente variable (peso y
+// ancho como rango, y sus instancias con peso fijo) y una familia que se
+// declara también de otra.
+func TestParseFCList(t *testing.T) {
+	out := strings.Join([]string{
+		"Var Sans\t[0 205]\t0\t[75 100]\t0\tTrue\t/f/VarSans[wght].ttf",
+		"Var Sans\t80\t0\t100\t0\tFalse\t/f/VarSans[wght].ttf",
+		"Var Sans\t200\t0\t100\t327680\tFalse\t/f/VarSans[wght].ttf",
+		"DejaVu Sans,DejaVu Sans Condensed\t80\t0\t87\t0\tFalse\t/f/A-Condensed.ttf",
+		"DejaVu Sans\t80\t0\t100\t0\tFalse\t/f/Z-Regular.ttf",
+		"Otra\t80\t0\t100\t0\tFalse\t/f/otra.ttf",
+		"",
+	}, "\n")
+	vf := parseFCList(out, "Var Sans")
+	if len(vf) != 3 {
+		t.Fatalf("Var Sans: got %d rows, want 3 (the range row included): %+v", len(vf), vf)
+	}
+	for _, f := range vf {
+		if !f.variable {
+			t.Errorf("Var Sans: %+v is from a variable file and must be marked variable", f)
+		}
+	}
+	if vf[0].weight != 0 || vf[0].width != 75 {
+		t.Errorf("range row: weight %d width %d, want the start of each range", vf[0].weight, vf[0].width)
+	}
+	dv := parseFCList(out, "DejaVu Sans")
+	if len(dv) != 2 || dv[0].familyRank != 1 || dv[1].familyRank != 0 || dv[0].width != 87 || dv[1].width != 100 {
+		t.Errorf("DejaVu Sans: %+v", dv)
+	}
+	if dc := parseFCList(out, "DejaVu Sans Condensed"); len(dc) != 1 || dc[0].familyRank != 2 {
+		t.Errorf("DejaVu Sans Condensed: %+v", dc)
+	}
+}
+
+// TestPickFace_Width: una cara condensada que se declara de la familia no
+// pasa por la regular aunque fc-list la liste primero; en una familia que
+// solo tiene caras condensadas, vale la condensada.
+func TestPickFace_Width(t *testing.T) {
+	files := []docxFontFile{
+		{path: "/f/A-Condensed.ttf", weight: 80, width: 87, familyRank: 1},
+		{path: "/f/A-Condensed-Bold.ttf", weight: 200, width: 87, familyRank: 1},
+		{path: "/f/Z-Regular.ttf", weight: 80, width: 100},
+	}
+	if got, ok := pickFace(files, faceRegular); !ok || got.path != "/f/Z-Regular.ttf" {
+		t.Errorf("regular: got %+v, want Z-Regular.ttf", got)
+	}
+	if got, ok := pickFace(files, faceBold); ok {
+		t.Errorf("bold: got %+v, want none (only a condensed bold)", got)
+	}
+	// Mismo peso y ancho: gana la que tiene a la familia como único nombre.
+	tie := []docxFontFile{
+		{path: "/f/A.ttf", weight: 80, width: 100, familyRank: 1},
+		{path: "/f/B.ttf", weight: 80, width: 100},
+	}
+	if got, _ := pickFace(tie, faceRegular); got.path != "/f/B.ttf" {
+		t.Errorf("tie: got %s, want the row that names only the family", got.path)
+	}
+	condensed := []docxFontFile{{path: "/f/C.ttf", weight: 80, width: 75}}
+	if got, ok := pickFace(condensed, faceRegular); !ok || got.path != "/f/C.ttf" {
+		t.Errorf("condensed-only family: got %+v, want C.ttf", got)
+	}
+	// Solo la condensada que también se declara de la familia: no hay
+	// regular.
+	if got, ok := pickFace(files[:2], faceRegular); ok {
+		t.Errorf("only an aliased condensed face: got %+v, want none", got)
+	}
+}
+
+// TestFontconfigLocator_CondensedSortsFirst corre fc-list con una
+// configuración propia que solo ve dos archivos: DejaVu Sans Condensed
+// (que también dice ser "DejaVu Sans") con un nombre que va antes que el de
+// DejaVu Sans. La regular de "DejaVu Sans" tiene que ser la de ancho normal y,
+// sin ella, no hay regular.
+func TestFontconfigLocator_CondensedSortsFirst(t *testing.T) {
+	if _, err := exec.LookPath("fc-list"); err != nil {
+		t.Skip("fc-list not installed")
+	}
+	const src = "/usr/share/fonts/truetype/dejavu"
+	condensed, err1 := os.ReadFile(filepath.Join(src, "DejaVuSansCondensed.ttf"))
+	regular, err2 := os.ReadFile(filepath.Join(src, "DejaVuSans.ttf"))
+	if err1 != nil || err2 != nil {
+		t.Skip("DejaVu Sans fonts not installed")
+	}
+	dir := t.TempDir()
+	fonts := filepath.Join(dir, "fonts")
+	if err := os.MkdirAll(fonts, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFont(t, fonts, "A-Condensed.ttf", condensed)
+	writeFont(t, fonts, "Z-Regular.ttf", regular)
+	conf := filepath.Join(dir, "fonts.conf")
+	if err := os.WriteFile(conf, []byte(`<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<fontconfig><dir>`+fonts+`</dir><cachedir>`+filepath.Join(dir, "cache")+`</cachedir></fontconfig>
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FONTCONFIG_FILE", conf)
+	files, err := fontconfigLocator{}.Locate(context.Background(), "DejaVu Sans")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 {
+		t.Fatalf("want the two files, got %+v", files)
+	}
+	got, ok := pickFace(files, faceRegular)
+	if !ok || filepath.Base(got.path) != "Z-Regular.ttf" {
+		t.Errorf("regular face: got %+v, want Z-Regular.ttf (normal width)", got)
+	}
+
+	// Sin DejaVu Sans, solo la condensada: "DejaVu Sans" no tiene regular.
+	if err := os.Remove(filepath.Join(fonts, "Z-Regular.ttf")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, "cache")); err != nil {
+		t.Fatal(err)
+	}
+	files, err = fontconfigLocator{}.Locate(context.Background(), "DejaVu Sans")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 {
+		t.Fatalf("want only the condensed file, got %+v", files)
+	}
+	if got, ok := pickFace(files, faceRegular); ok {
+		t.Errorf("only the condensed file: got %+v, want no regular face", got)
+	}
+}
+
+// TestDOCXEmbedFonts_VariableOnlyFromFCList: una familia que fontconfig solo
+// tiene como fuente variable (su fila con el peso como rango y las de sus
+// instancias) avisa que no se puede incrustar.
+func TestDOCXEmbedFonts_VariableOnlyFromFCList(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFont(t, dir, "PruebaSans[wght].ttf", sfntWithTag(t, goregular.TTF, "name", "fvar"))
+	out := "Prueba Sans\t[0 205]\t0\t100\t0\tTrue\t" + path + "\n" +
+		"Prueba Sans\t80\t0\t100\t0\tFalse\t" + path + "\n" +
+		"Prueba Sans\t200\t0\t100\t327680\tFalse\t" + path + "\n"
+	opts := externalOpts(tipografiaExterna())
+	opts.EmbedFonts = true
+	opts.fontLocator = fakeFontLocator{"Prueba Sans": parseFCList(out, "Prueba Sans")}
+	parts, logger := docxPackage(t, parseTipografia(t, tipografiaSource), opts)
+	if strings.Contains(string(parts["word/fontTable.xml"]), "<w:embed") {
+		t.Errorf("a variable font must not be embedded")
+	}
+	if warns := strings.Join(logger.warns, "\n"); !strings.Contains(warns, `"Prueba Sans" is installed only as a variable font`) {
+		t.Errorf("want the variable-font warning, got:\n%s", warns)
+	}
+}
+
+// TestDOCXEmbedFonts_PreviewPrintWarns: una fuente con licencia de solo
+// vista e impresión (OS/2 fsType 0x0004) se incrusta, con aviso.
+func TestDOCXEmbedFonts_PreviewPrintWarns(t *testing.T) {
+	data := withFSType(t, goregular.TTF, 0x0004)
+	if info, err := readSFNT(data); err != nil || !info.previewPrint {
+		t.Fatalf("readSFNT: %+v, %v; want previewPrint", info, err)
+	}
+	if info, _ := readSFNT(withFSType(t, goregular.TTF, 0x000C)); info.previewPrint {
+		t.Errorf("fsType 0x000C: editable wins over preview and print")
+	}
+	dir := t.TempDir()
+	opts := externalOpts(tipografiaExterna())
+	opts.EmbedFonts = true
+	opts.fontLocator = fakeFontLocator{"Prueba Sans": {{path: writeFont(t, dir, "r.ttf", data), weight: 80, width: 100}}}
+	parts, logger := docxPackage(t, parseTipografia(t, "# Uno\n\nTexto.\n"), opts)
+	if !strings.Contains(string(parts["word/fontTable.xml"]), "<w:embedRegular") {
+		t.Errorf("a preview-and-print font is still embedded")
+	}
+	if warns := strings.Join(logger.warns, "\n"); !strings.Contains(warns, "preview and print only") {
+		t.Errorf("want the preview-and-print warning, got:\n%s", warns)
+	}
+}
+
+// withFSType es font con el fsType de su tabla OS/2 cambiado.
+func withFSType(t *testing.T, font []byte, fsType uint16) []byte {
+	t.Helper()
+	out := bytes.Clone(font)
+	n := int(binary.BigEndian.Uint16(out[4:6]))
+	for i := 0; i < n; i++ {
+		rec := out[12+16*i:]
+		if string(rec[:4]) == "OS/2" {
+			off := binary.BigEndian.Uint32(rec[8:12])
+			binary.BigEndian.PutUint16(out[off+8:], fsType)
+			return out
+		}
+	}
+	t.Fatalf("no OS/2 table")
+	return nil
+}
+
+// TestDOCXUsedFaces_OnlyFontNameAttributes: de un w:rFonts solo nombran una
+// fuente w:ascii, w:hAnsi, w:cs y w:eastAsia; w:hint y los *Theme no.
+func TestDOCXUsedFaces_OnlyFontNameAttributes(t *testing.T) {
+	doc := `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:rPr>` +
+		`<w:rFonts w:ascii="Uno" w:hAnsi="Dos" w:cs="Tres" w:eastAsia="Cuatro" w:hint="eastAsia" w:asciiTheme="minorHAnsi" w:eastAsiaTheme="majorEastAsia"/>` +
+		`</w:rPr><w:t>x</w:t></w:r></w:p></w:body></w:document>`
+	u := docxUsedFaces(map[string][]byte{"word/document.xml": []byte(doc)})
+	got := u.sortedNames()
+	if want := []string{"Cuatro", "Dos", "Tres", "Uno"}; !slices.Equal(got, want) {
+		t.Errorf("named fonts %v, want %v", got, want)
 	}
 }

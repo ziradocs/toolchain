@@ -97,10 +97,17 @@ type DOCXGenerator struct {
 	// tocEntries son las entradas del índice escrito, que finishDOCXPackage
 	// reparte en un párrafo por entrada (ver renderTOC); nil sin índice.
 	tocEntries []TOCEntry
+	// tocBreakAfter pide el salto de página después del índice (ver
+	// renderTOC y addTOCPageBreak).
+	tocBreakAfter bool
 	// styleSizes es el tamaño (medios puntos) que applyDocumentStyles dio a
 	// cada estilo; finishDOCXPackage lo escribe cuando docxgo lo omite (ver
 	// restoreDefaultSizes).
 	styleSizes map[string]int
+	// styleLines es el interlineado mínimo (twips) de cada estilo que lo
+	// lleva (los niveles del índice); finishDOCXPackage lo escribe, porque
+	// docxgo no escribe el interlineado de un estilo.
+	styleLines map[string]int
 }
 
 // runCtx es el contexto de la generación en curso, o Background fuera de
@@ -339,9 +346,10 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	// incondicionalmente, así que `--toc=false`/`toc: false` no tenían
 	// ningún efecto en DOCX).
 	g.tocEntries = nil
+	g.tocBreakAfter = false
 	if opts.TOC {
 		tocEntries := docxTOCEntriesToDepth(g.collectHeadings(astDoc, opts.Numbering), docxTOCDepth(opts.TOCDepth))
-		if err := g.renderTOC(doc, tocEntries, g.lang, len(astDoc.ContentBlocks) > 0); err != nil {
+		if err := g.renderTOC(doc, tocEntries, g.lang, g.style.TOCBreakAfter && len(astDoc.ContentBlocks) > 0); err != nil {
 			return fmt.Errorf("error rendering TOC: %w", err)
 		}
 	}
@@ -674,7 +682,7 @@ func (g *DOCXGenerator) renderHeaderFooter(doc domain.Document, hf *ast.HeaderFo
 		if err := renderHeaderFooterZones(header, hf.Header.Text, variables); err != nil {
 			return fmt.Errorf("failed to render header text: %w", err)
 		}
-		g.setRunsFont(header.Paragraphs())
+		g.setRunsFont(header.Paragraphs(), domain.StyleIDHeader)
 	}
 
 	if hf.Footer != nil && hf.Footer.Enabled {
@@ -690,21 +698,42 @@ func (g *DOCXGenerator) renderHeaderFooter(doc domain.Document, hf *ast.HeaderFo
 				return fmt.Errorf("failed to render footer page numbers: %w", err)
 			}
 		}
-		g.setRunsFont(footer.Paragraphs())
+		g.setRunsFont(footer.Paragraphs(), domain.StyleIDFooter)
 	}
 
 	return nil
 }
 
-// setRunsFont pone la fuente del cuerpo en cada run de paragraphs: el texto
-// del encabezado y del pie va en la fuente del tema, como el resto del
-// documento (antes sus runs no llevaban fuente y Word ponía la suya).
-func (g *DOCXGenerator) setRunsFont(paragraphs []domain.Paragraph) {
+// setRunsFont pone la fuente del cuerpo y el tamaño del encabezado y el pie
+// del PDF (docxChromeHalfPoints) en cada run de paragraphs: el texto del
+// encabezado, del pie y de la numeración va en la fuente del tema, como el
+// resto del documento (antes sus runs no llevaban fuente y Word ponía la
+// suya), y al tamaño del PDF (sin tamaño propio tomaban el del cuerpo).
+//
+// Cada párrafo lleva además el estilo styleID (Header o Footer, a ese mismo
+// tamaño en applyDocumentStyles): el código de un campo (PAGE, NUMPAGES) no
+// lleva tamaño propio y toma el del estilo de su párrafo, y es el que Word le
+// da al resultado al actualizarlo.
+func (g *DOCXGenerator) setRunsFont(paragraphs []domain.Paragraph, styleID string) {
+	size := docxChromeHalfPoints()
 	for _, p := range paragraphs {
+		_ = p.SetStyle(styleID)
 		for _, r := range p.Runs() {
 			_ = r.SetFont(domain.Font{Name: g.style.FontFamily})
+			_ = r.SetSize(size)
 		}
 	}
+}
+
+// docxChromeHalfPoints es el tamaño del encabezado y el pie en medios
+// puntos: el del PDF (pdfChromeFontSize, 10px = 7.5pt), que no depende del
+// tema.
+func docxChromeHalfPoints() int {
+	pt, ok := cssFontSizePt(pdfChromeFontSize, cssRootFontPt)
+	if !ok {
+		return docxHalfPoints(7.5)
+	}
+	return docxHalfPoints(pt)
 }
 
 // renderWatermark rasteriza cfg (issue #179) a un PNG a tamaño de página
@@ -1264,8 +1293,10 @@ func docxTOCEntriesToDepth(entries []TOCEntry, depth int) []TOCEntry {
 // finishDOCXPackage las reparte en un párrafo cada una (expandTOCField, con
 // g.tocEntries).
 //
-// breakAfter pone un salto de página después del índice: la primera sección
-// empieza en una hoja nueva.
+// breakAfter (--doclang-toc-break-after, como el PDF) hace que la primera
+// sección empiece en una hoja nueva: finishDOCXPackage le pone
+// w:pageBreakBefore al primer párrafo después del índice (ver
+// addTOCPageBreak).
 func (g *DOCXGenerator) renderTOC(doc domain.Document, entries []TOCEntry, lang string, breakAfter bool) error {
 	if len(entries) == 0 {
 		return nil
@@ -1319,12 +1350,11 @@ func (g *DOCXGenerator) renderTOC(doc domain.Document, entries []TOCEntry, lang 
 	// "levels" es la única clave que buildTOCCode efectivamente consulta.
 	//
 	// El valor: los niveles del índice estático (docxTOCEntriesToDepth),
-	// para que Word, al actualizar el campo, liste lo mismo. Los niveles 5
-	// y 6 se escriben con el estilo Heading4 (renderHeading, sin estilo
-	// H5/H6 propio), así que el nivel de esquema más profundo es 4.
+	// para que Word, al actualizar el campo, liste lo mismo. Cada nivel de
+	// título tiene su estilo, de Heading1 a Heading6 (renderHeading).
 	levels := 1
 	for _, e := range entries {
-		levels = max(levels, min(e.Level, 4))
+		levels = max(levels, min(e.Level, 6))
 	}
 	tocSwitches := map[string]string{
 		"levels": fmt.Sprintf("1-%d", levels),
@@ -1360,10 +1390,8 @@ func (g *DOCXGenerator) renderTOC(doc domain.Document, entries []TOCEntry, lang 
 	g.tocEntries = entries
 	g.logger.Info("DOCX", "📑 TOC field added - Word rebuilds it on open (or press F9)")
 
+	g.tocBreakAfter = breakAfter
 	if breakAfter {
-		if err := doc.AddPageBreak(); err != nil {
-			return fmt.Errorf("error adding page break: %w", err)
-		}
 		return nil
 	}
 
@@ -1750,13 +1778,14 @@ func (g *DOCXGenerator) renderHeadingWithImageAlts(doc domain.Document, text str
 		spaceAfter = g.style.H4SpaceAfter
 	default:
 		// level 5/6 (Level tope en 6, ver document_flex.go's parseSubsectionHeader):
-		// docx_styles.go no define un H5/H6 propio en ningún tema. Antes de
-		// wirear Level, un <h5>/<h6>/`#####` nunca matcheaba ninguno de los
-		// regexes (solo existían para h2/h3/h4) y siempre caía a párrafo
-		// normal, perdiendo la semántica de heading por completo. Degradar
-		// al estilo de H4 (el más profundo definido) preserva al menos esa
-		// semántica en vez de un styleID vacío con tamaño/color en cero.
-		styleID = string(domain.StyleIDHeading4)
+		// docx_styles.go no define un H5/H6 propio en ningún tema, así que
+		// llevan el formato de H4 (el más profundo definido), pero con su
+		// propio estilo, Heading5 o Heading6 (niveles de esquema 4 y 5): el
+		// índice y el panel de navegación de Word los ponen debajo de un h4.
+		styleID = string(domain.StyleIDHeading5)
+		if level >= 6 {
+			styleID = string(domain.StyleIDHeading6)
+		}
 		size = g.style.H4Size
 		color = g.style.H4Color
 		bold = g.style.H4Bold

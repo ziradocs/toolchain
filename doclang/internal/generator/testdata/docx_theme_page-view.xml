@@ -743,7 +743,7 @@
     </w:p>
     <w:sectPr>
       <w:pgSz w:w="11906" w:h="16838"></w:pgSz>
-      <w:pgMar w:top="576" w:right="1426" w:bottom="576" w:left="1426" w:header="720" w:footer="720"></w:pgMar>
+      <w:pgMar w:top="576" w:right="1426" w:bottom="576" w:left="1426" w:header="576" w:footer="576"></w:pgMar>
     </w:sectPr>
   </w:body>
 </w:document>

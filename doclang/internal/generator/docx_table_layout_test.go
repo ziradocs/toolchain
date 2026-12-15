@@ -4,7 +4,7 @@
 package generator
 
 import (
-	"go.ziradocs.com/doclang/v2/themes/document"
+	"fmt"
 	"math"
 	"regexp"
 	"slices"
@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/doclang/v2/themes/document"
 )
 
 // Ancho fijo condicional en las tablas y ancho fijo siempre en las cajas
@@ -684,4 +685,157 @@ func TestDOCXGlyphEm_ZeroWidthMarks(t *testing.T) {
 	if a, b := m.pieces(docxCellRunes("caf\u00e9")), m.pieces(docxCellRunes("cafe\u0301")); !floatsEqual(a, b) {
 		t.Errorf("precomposed é measures %v, e with a combining accent %v", a, b)
 	}
+}
+
+// docxThemeTables genera src con el tema embebido name tal cual (su letra y
+// sus márgenes) y devuelve el ancho de su caja de texto, sus tablas de datos
+// en orden de documento, si cada una va dentro de un aviso, y los
+// TableElement del AST en el mismo orden.
+func docxThemeTables(t *testing.T, name, src string) (int, []docxTableInfo, []bool, []*ast.TableElement) {
+	t.Helper()
+	opts := GeneratorOptions{Theme: name, ThemeVariables: document.GetTheme(name).Variables}
+	doc, _ := generateDocxFromSource(t, src, opts)
+	pgSz := regexp.MustCompile(`<w:pgSz w:w="(\d+)"`).FindStringSubmatch(doc)
+	pgMar := regexp.MustCompile(`<w:pgMar [^>]*>`).FindString(doc)
+	left := regexp.MustCompile(`w:left="(\d+)"`).FindStringSubmatch(pgMar)
+	right := regexp.MustCompile(`w:right="(\d+)"`).FindStringSubmatch(pgMar)
+	if pgSz == nil || left == nil || right == nil {
+		t.Fatalf("%s: no page size or margins", name)
+	}
+	w, _ := strconv.Atoi(pgSz[1])
+	l, _ := strconv.Atoi(left[1])
+	r, _ := strconv.Atoi(right[1])
+
+	var tables []docxTableInfo
+	var inBox []bool
+	for _, top := range docxTopTables(doc) {
+		info := docxReadTable(top)
+		if !docxBoxPattern.MatchString(top) {
+			tables, inBox = append(tables, info), append(inBox, false)
+			continue
+		}
+		for _, n := range info.nested {
+			tables, inBox = append(tables, docxReadTable(n)), append(inBox, true)
+		}
+	}
+	var elems []*ast.TableElement
+	_ = ast.Walk(parseDocLang(t, src), func(n ast.Node) error {
+		if te, ok := n.(*ast.TableElement); ok {
+			elems = append(elems, te)
+		}
+		return nil
+	})
+	if len(elems) != len(tables) {
+		t.Fatalf("%s: %d tables in the AST, %d in document.xml", name, len(elems), len(tables))
+	}
+	return w - l - r, tables, inBox, elems
+}
+
+// Las tablas con la geometría de cada tema embebido, no la de
+// docxOldGeometryOpts: professional con la letra a 10.5pt y una caja de
+// texto de 9412 twips, y academic con la letra a 11pt y una de 9054. El
+// medidor usa la letra del tema. Cada tabla fija suma el ancho disponible y
+// cada columna recibe lo que pide su palabra protegible más ancha (si todas
+// caben); en cada tabla en autoajuste, la palabra más ancha de cada columna
+// cabe en su espacio; ninguna pasa de su espacio.
+func TestDOCXTableLayout_ThemeGeometry(t *testing.T) {
+	fixed := []bool{true, true, false, true, true, false, true, false, false}
+	for _, c := range []struct {
+		theme string
+		body  int // medios puntos
+		width int // twips
+		grids [][]int
+	}{
+		{"professional", 21, 9412, [][]int{
+			{2148, 456, 1664, 456, 1450, 456, 456, 456, 456, 471, 471, 472},
+			{8010, 1402},
+			{3585, 2689, 3138},
+			{4706, 4706},
+			{1558, 1357, 1106, 1256, 631, 852, 1343, 893},
+			{3598, 1799, 3599},
+			{1156, 4128, 4128},
+			{1141, 3311, 2006, 1418, 1536},
+			{3436, 5976},
+		}},
+		{"academic", 22, 9054, [][]int{
+			{1988, 456, 1541, 456, 1342, 456, 456, 456, 456, 482, 482, 483},
+			{7705, 1349},
+			{3449, 2586, 3019},
+			{4527, 4527},
+			{1415, 1233, 1004, 1141, 649, 881, 1390, 925},
+			{3455, 1727, 3456},
+			{1193, 3930, 3931},
+			{1178, 2730, 2085, 1469, 1592},
+			{3305, 5749},
+		}},
+	} {
+		t.Run(c.theme, func(t *testing.T) {
+			available, tables, inBox, elems := docxThemeTables(t, c.theme, docxTablasSource+"\n"+docxAvisosURLSource)
+			if available != c.width {
+				t.Errorf("text box %d twips, want %d", available, c.width)
+			}
+			if !regexp.MustCompile(`<w:rPrDefault>.*?<w:sz w:val="` + strconv.Itoa(c.body) + `"`).MatchString(strings.Join(strings.Fields(docxStylesOf(t, c.theme)), " ")) {
+				t.Errorf("docDefaults is not the %d half-point body", c.body)
+			}
+			if len(tables) != len(c.grids) {
+				t.Fatalf("want %d data tables, got %d", len(c.grids), len(tables))
+			}
+			style := resolveDOCXStyle(c.theme, GeneratorOptions{Theme: c.theme, ThemeVariables: document.GetTheme(c.theme).Variables}, newTestLogger())
+			meter := (&DOCXGenerator{style: style}).docxTableMeter()
+			if meter.bodyEm != float64(c.body)*10 {
+				t.Fatalf("meter em %v twips, want %d (the theme's body)", meter.bodyEm, c.body*10)
+			}
+			for i, info := range tables {
+				name := fmt.Sprintf("table %d", i+1)
+				room := available
+				if inBox[i] {
+					room = available - 2*(docxBoxCellMargin+docxBoxPadH)
+				}
+				if info.fixed != fixed[i] {
+					t.Errorf("%s: fixed = %v, want %v", name, info.fixed, fixed[i])
+				}
+				if !slicesEqual(info.grid, c.grids[i]) {
+					t.Errorf("%s: widths %v, want %v", name, info.grid, c.grids[i])
+				}
+				// Nada pasa de su espacio.
+				if info.tblW > room || sumInts(info.grid) > room {
+					t.Errorf("%s: tblW %d, grid sum %d, wider than its %d twips", name, info.tblW, sumInts(info.grid), room)
+				}
+				numCols := len(info.grid)
+				if info.fixed {
+					docxCheckFixedSums(t, name, info, room)
+					// Cada columna recibe lo que pide, si todo cabe.
+					needs := meter.fixedColumnNeeds(elems[i], numCols, room)
+					if sumInts(needs) <= room {
+						for j, n := range needs {
+							if info.grid[j] < n {
+								t.Errorf("%s: column %d is %d twips, its widest protected word needs %d", name, j+1, info.grid[j], n)
+							}
+						}
+					}
+					continue
+				}
+				// En autoajuste, su palabra más ancha por columna cabe en su
+				// espacio con la regla del generador: medida del lado angosto
+				// (docxFitLowerBound), porque la fuente del tema puede ser más
+				// angosta que la de la tabla de avances. Una tabla dudosa se
+				// queda en autoajuste por diseño.
+				boxRoom := room
+				if inBox[i] {
+					boxRoom += 2 * docxBoxPadH
+				}
+				if meter.tableOverflows(elems[i], numCols, boxRoom, info.grid) {
+					t.Errorf("%s: in auto layout, but its widest words do not fit in %d twips", name, boxRoom)
+				}
+			}
+		})
+	}
+}
+
+// docxStylesOf es styles.xml de un documento mínimo con el tema embebido
+// name y sus variables.
+func docxStylesOf(t *testing.T, name string) string {
+	t.Helper()
+	parts, _ := docxPackage(t, parseDocLang(t, "# Uno\n\nTexto.\n"), GeneratorOptions{Theme: name, ThemeVariables: document.GetTheme(name).Variables})
+	return string(parts["word/styles.xml"])
 }

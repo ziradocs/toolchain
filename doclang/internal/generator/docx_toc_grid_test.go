@@ -118,21 +118,21 @@ func TestDOCXGenerator_CollectHeadings_IgnoresIndentedGridColumnLines(t *testing
 	}
 }
 
-// TestDOCXGenerator_RenderTOC_FieldCoversOutlineLevel4 covers a finding from
-// external review of #49: collectHeadings became Level-aware and now lists
-// level 5/6 headings (which renderHeading styles as Heading4, outline level
-// 4) in the static TOC placeholder, but the REAL Word TOC field (the "o"
-// switch on NewTOCField) was still pinned to "1-3" — outline levels 1-3
-// only cover Heading1-3. As soon as the reader refreshes the field (F9) or
-// reopens the document, Word rebuilds the TOC from that switch and drops
-// every Heading4-styled entry (levels 4, 5, and 6), diverging from the
-// static placeholder that collectHeadings produced. The switch must extend
-// to "1-4" to match what renderHeading can actually produce.
+// TestDOCXGenerator_RenderTOC_FieldCoversOutlineLevel5 covers a finding from
+// external review of #49: collectHeadings became Level-aware and lists level
+// 5/6 headings in the static TOC placeholder, but the REAL Word TOC field (the
+// "o" switch on NewTOCField) was still pinned to "1-3". As soon as the reader
+// refreshes the field (F9) or reopens the document, Word rebuilds the TOC from
+// that switch and drops every entry beyond it, diverging from the static
+// placeholder that collectHeadings produced.
+//
+// h5 and h6 now have their own styles (Heading5 and Heading6, outline levels
+// 4 and 5), so an h5 needs the switch to reach "1-5".
 //
 // Since the TOC follows toc.depth (the PDF's levels), the h5 is only listed
 // with a depth of 5 or more; the default depth (3) leaves it out and the
 // field stops at "1-3", like the static entries.
-func TestDOCXGenerator_RenderTOC_FieldCoversOutlineLevel4(t *testing.T) {
+func TestDOCXGenerator_RenderTOC_FieldCoversOutlineLevel5(t *testing.T) {
 	logger := newTestLogger()
 	gen := New(logger)
 
@@ -152,7 +152,7 @@ func TestDOCXGenerator_RenderTOC_FieldCoversOutlineLevel4(t *testing.T) {
 	// written) emitted a literal double backslash, which Word treats as an
 	// unrecognized switch — so the outline-level restriction this test
 	// guards was never actually applied by Word before that fix.
-	if !strings.Contains(xml, `TOC \o &#34;1-4&#34;`) {
-		t.Errorf("expected the TOC field's outline switch to cover level 4 (\\o \"1-4\"), document.xml:\n%s", xml)
+	if !strings.Contains(xml, `TOC \o &#34;1-5&#34;`) {
+		t.Errorf("expected the TOC field's outline switch to cover level 5 (\\o \"1-5\"), document.xml:\n%s", xml)
 	}
 }

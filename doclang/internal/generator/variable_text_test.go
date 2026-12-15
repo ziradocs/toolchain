@@ -104,8 +104,8 @@ func TestDOCXVariableTextSameWithAndWithoutFilter(t *testing.T) {
 		for _, c := range variableTextDOCXCases {
 			want := []string{"Heading1: S " + c.name + " " + c.want, "P " + c.name + " " + c.want + "."}
 			for level := 2; level <= 6; level++ {
-				// El DOCX escribe los niveles 5 y 6 con el estilo Heading4.
-				want = append(want, fmt.Sprintf("Heading%d: H%d %s %s", min(level, 4), level, c.name, c.want))
+				// Cada nivel con su estilo, de Heading2 a Heading6.
+				want = append(want, fmt.Sprintf("Heading%d: H%d %s %s", level, level, c.name, c.want))
 			}
 			for _, w := range want {
 				if !hasParagraph(paras, w) {

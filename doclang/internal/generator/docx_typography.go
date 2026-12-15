@@ -4,6 +4,7 @@
 package generator
 
 import (
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -212,8 +213,19 @@ func docxHalfPoints(pt float64) int {
 // tamaño según la fuente), así que 240 × 1.7 sale casi un cuarto más abierto
 // que el PDF. Con atLeast el renglón mide lo mismo que en el PDF, y una línea
 // con algo más alto (una imagen en línea) crece en vez de recortarse.
+//
+// Queda entre 0 y 31680 (22 pulgadas), el máximo del esquema: un tamaño o un
+// line-height desmedido en el tema no aborta el build.
 func docxLineTwips(mult, fontPt float64) int {
-	return int(math.Round(mult * fontPt * twipsPerPoint))
+	return docxClampLineTwips(int(math.Round(mult * fontPt * twipsPerPoint)))
+}
+
+// docxMaxLineTwips es el máximo de w:line que aceptan el esquema y docxgo.
+const docxMaxLineTwips = 31680
+
+// docxClampLineTwips deja twips entre 0 y docxMaxLineTwips.
+func docxClampLineTwips(twips int) int {
+	return min(max(twips, 0), docxMaxLineTwips)
 }
 
 // themeTypographyVars son las variables de las que sale la tipografía: las
@@ -275,7 +287,7 @@ func applyThemeTypography(s *DOCXStyle, vars map[string]string, logger util.Logg
 		lineValue = v
 	}
 	if pt, ok := cssLinePt(lineValue, body); ok {
-		s.BodyLineTwips = int(math.Round(pt * twipsPerPoint))
+		s.BodyLineTwips = docxClampLineTwips(int(math.Round(pt * twipsPerPoint)))
 	}
 
 	// Pesos: el respaldo del CSS es 700 para el título y h1 y 600 para h2 a
@@ -321,7 +333,7 @@ func applyThemeTypography(s *DOCXStyle, vars map[string]string, logger util.Logg
 		}
 	}
 
-	s.PageMargins = themeDOCXMargins(vars, logger)
+	s.PageMargins = themeDOCXMargins(vars, body, logger)
 
 	// Índice: los colores de .toc, si se leen sobre el papel como texto.
 	readable := func(name, literal string) string {
@@ -336,6 +348,17 @@ func applyThemeTypography(s *DOCXStyle, vars map[string]string, logger util.Logg
 	s.TOCTitleColor = readable("--doclang-toc-title-color", tocTitleLiteral)
 	s.TOCLinkColor = readable("--doclang-toc-link-color", tocLinkLiteral)
 	s.TOCSubColor = readable("--doclang-toc-subsection-color", tocSubsectionLiteral)
+
+	// Salto después del índice: el break-after de .toc al imprimir, auto sin
+	// la variable. Los valores que fuerzan una hoja nueva dan el salto; Word
+	// no distingue la hoja par de la impar en un salto de párrafo.
+	s.TOCBreakAfter = false
+	if v, ok := themeCSSValue(vars, "--doclang-toc-break-after"); ok {
+		switch strings.ToLower(v) {
+		case "page", "always", "left", "right", "recto", "verso":
+			s.TOCBreakAfter = true
+		}
+	}
 }
 
 // docxPaperIn es el papel del DOCX en pulgadas: A4, el de docxgo (el DOCX no
@@ -348,7 +371,12 @@ var docxPaperIn = [2]float64{11906.0 / twipsPerInch, 16838.0 / twipsPerInch}
 // imprimir (--doclang-print-padding, 15mm sin la variable). Arriba y abajo
 // ese relleno solo existe al principio y al final del documento, no en cada
 // hoja, así que no se suma.
-func themeDOCXMargins(vars map[string]string, logger util.Logger) [4]int {
+//
+// El relleno es el padding de body, así que se resuelve como en el CSS: em
+// contra la letra de body (bodyPt, el --doclang-print-font-size), rem contra
+// la de la raíz y % contra el ancho de la caja que contiene a body (el papel
+// menos los márgenes de la hoja), también arriba y abajo.
+func themeDOCXMargins(vars map[string]string, bodyPt float64, logger util.Logger) [4]int {
 	paperW, paperH := docxPaperIn[0], docxPaperIn[1]
 	m := [4]float64{cssDefaultPageMarginIn, cssDefaultPageMarginIn, cssDefaultPageMarginIn, cssDefaultPageMarginIn}
 	if tm, ok := themePageMargins(vars, paperW, paperH, logger); ok {
@@ -356,7 +384,7 @@ func themeDOCXMargins(vars map[string]string, logger util.Logger) [4]int {
 	}
 	pad, _ := parseMarginShorthand(cssDefaultPrintPadding)
 	if v, ok := themeCSSValue(vars, "--doclang-print-padding"); ok {
-		p, err := parseMarginShorthand(v)
+		p, err := parsePaddingShorthand(v, bodyPt, paperW-m[1]-m[3])
 		if err != nil {
 			// El CSS descarta el relleno: queda en 0.
 			p = [4]float64{}
@@ -375,9 +403,45 @@ func themeDOCXMargins(vars map[string]string, logger util.Logger) [4]int {
 	return out
 }
 
+// parsePaddingShorthand lee un padding de CSS de una a cuatro longitudes, en
+// pulgadas. A diferencia de parseMarginShorthand (los márgenes de la hoja,
+// donde em y % no tienen contra qué resolverse), acepta em (contra fontPt),
+// rem (contra la raíz) y % (contra widthIn).
+func parsePaddingShorthand(raw string, fontPt, widthIn float64) ([4]float64, error) {
+	fields := strings.Fields(raw)
+	if len(fields) == 0 || len(fields) > 4 {
+		return [4]float64{}, fmt.Errorf("se esperaban de una a cuatro longitudes, hay %d", len(fields))
+	}
+	lengths := make([]string, len(fields))
+	for i, f := range fields {
+		lengths[i] = f
+		n, unit, ok := cssNumberUnit(f)
+		if !ok {
+			continue
+		}
+		var in float64
+		switch unit {
+		case "em":
+			in = n * fontPt / 72
+		case "rem":
+			in = n * cssRootFontPt / 72
+		case "%":
+			in = n / 100 * widthIn
+		default:
+			continue
+		}
+		if in < 0 {
+			return [4]float64{}, fmt.Errorf("longitud negativa %q", f)
+		}
+		lengths[i] = strconv.FormatFloat(in, 'f', -1, 64) + "in"
+	}
+	return parseMarginShorthand(strings.Join(lengths, " "))
+}
+
 // applyPageMargins pone los márgenes del tema (DOCXStyle.PageMargins) en la
-// sección del documento. El encabezado y el pie conservan su distancia al
-// borde; con un margen más chico que ellos, Word baja el texto lo necesario.
+// sección del documento. El encabezado y el pie quedan a su distancia de
+// docxgo (media pulgada) del borde o, con un margen más chico, a la del
+// margen: dentro del margen, como el encabezado y el pie del PDF.
 func (g *DOCXGenerator) applyPageMargins(doc domain.Document) {
 	m := g.style.PageMargins
 	if m == [4]int{} {
@@ -390,6 +454,8 @@ func (g *DOCXGenerator) applyPageMargins(doc domain.Document) {
 	}
 	margins := section.Margins()
 	margins.Top, margins.Right, margins.Bottom, margins.Left = m[0], m[1], m[2], m[3]
+	margins.Header = min(margins.Header, m[0])
+	margins.Footer = min(margins.Footer, m[2])
 	if err := section.SetMargins(margins); err != nil {
 		g.logger.Warn("DOCX: no se pudieron poner los márgenes del tema: %v", err)
 	}
@@ -404,10 +470,10 @@ func (g *DOCXGenerator) applyPageMargins(doc domain.Document) {
 // regenere en Word (un título nuevo, el índice al actualizarlo).
 //
 // Heading1 lo comparten h1 y el título elevado al bloque de título
-// (planDocumentTitle) y Heading4 h4 y los niveles 5 y 6. Un run en negrita la
-// trae explícita, pero run.SetBold(false) no escribe nada y el run hereda la
-// del estilo, así que un estilo compartido va en negrita solo si todos sus
-// usos la llevan.
+// (planDocumentTitle); Heading4 a Heading6 llevan el formato de h4. Un run
+// en negrita la trae explícita, pero run.SetBold(false) no escribe nada y el
+// run hereda la del estilo, así que un estilo compartido va en negrita solo
+// si todos sus usos la llevan.
 func (g *DOCXGenerator) applyDocumentStyles(doc domain.Document) {
 	s := g.style
 	if d, ok := doc.(interface{ SetDefaultFont(string) error }); ok {
@@ -436,8 +502,8 @@ func (g *DOCXGenerator) applyDocumentStyles(doc domain.Document) {
 	emTwips := func(em, pt float64) int { return int(math.Round(em * pt * twipsPerPoint)) }
 	specs := []styleSpec{
 		{id: domain.StyleIDNormal, font: s.FontFamily},
-		{id: domain.StyleIDHeader, font: s.FontFamily},
-		{id: domain.StyleIDFooter, font: s.FontFamily},
+		{id: domain.StyleIDHeader, font: s.FontFamily, size: docxChromeHalfPoints()},
+		{id: domain.StyleIDFooter, font: s.FontFamily, size: docxChromeHalfPoints()},
 		{id: domain.StyleIDTitle, font: s.HeadingFontFamily, size: g.parseSize(s.TitleSize), bold: boolp(s.TitleBold), color: s.H1Color},
 		{id: domain.StyleIDHeading1, font: s.HeadingFontFamily, size: g.parseSize(s.H1Size), bold: boolp(s.H1Bold && s.TitleBold), color: s.H1Color},
 		{id: domain.StyleIDHeading2, font: s.HeadingFontFamily, size: g.parseSize(s.H2Size), bold: boolp(s.H2Bold), color: s.H2Color},
@@ -460,6 +526,11 @@ func (g *DOCXGenerator) applyDocumentStyles(doc domain.Document) {
 	}
 
 	g.styleSizes = map[string]int{}
+	g.styleLines = map[string]int{}
+	for level := 1; level <= 6; level++ {
+		size := docxHalfPoints(docxTOCLevelSize(level) * bodyPt)
+		g.styleLines[docxTOCStyleID(level)] = docxLineTwips(cssTOCLineHeight, float64(size)/2)
+	}
 	sm := doc.StyleManager()
 	for _, spec := range specs {
 		st, err := sm.GetStyle(spec.id)

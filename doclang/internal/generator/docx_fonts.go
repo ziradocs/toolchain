@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"slices"
@@ -279,6 +280,20 @@ func docxUsedFaces(parts map[string][]byte) *docxFontUse {
 	return u
 }
 
+// docxFontNameAttrs son los atributos de w:rFonts que nombran una fuente. Los
+// demás no: w:hint dice qué atributo usar y los *Theme apuntan a las fuentes
+// del tema de Office (minorHAnsi, majorEastAsia...).
+var docxFontNameAttrs = map[string]bool{"ascii": true, "hAnsi": true, "cs": true, "eastAsia": true}
+
+// nameRunFonts anota las fuentes que nombra un w:rFonts.
+func nameRunFonts(se xml.StartElement, u *docxFontUse) {
+	for _, a := range se.Attr {
+		if docxFontNameAttrs[a.Name.Local] {
+			u.name(a.Value)
+		}
+	}
+}
+
 // scanRunFaces anota las caras de los runs con texto de una parte.
 func scanRunFaces(data []byte, styles docxStyleTable, u *docxFontUse) {
 	dec := xml.NewDecoder(bytes.NewReader(data))
@@ -317,14 +332,10 @@ func scanRunFaces(data []byte, styles docxStyleTable, u *docxFontUse) {
 			case parent == "rPr" && grand == "r" && run != nil:
 				readRunFormat(run, e)
 				if e.Name.Local == "rFonts" {
-					for _, a := range e.Attr {
-						u.name(a.Value)
-					}
+					nameRunFonts(e, u)
 				}
 			case e.Name.Local == "rFonts":
-				for _, a := range e.Attr {
-					u.name(a.Value)
-				}
+				nameRunFonts(e, u)
 			case e.Name.Local == "t" && run != nil:
 				inText = true
 			}
@@ -390,9 +401,7 @@ func scanNumberingFaces(data []byte, styles docxStyleTable, u *docxFontUse) {
 				readRunFormat(lvl, e)
 			}
 			if e.Name.Local == "rFonts" {
-				for _, a := range e.Attr {
-					u.name(a.Value)
-				}
+				nameRunFonts(e, u)
 			}
 		case xml.EndElement:
 			if len(stack) > 0 {
@@ -498,11 +507,19 @@ func (g *DOCXGenerator) describeFont(name string) docxFontDesc {
 
 // docxFontFile es una cara instalada de una familia.
 type docxFontFile struct {
-	path     string
-	weight   int // escala de fontconfig: 80 regular, 200 negrita
-	slant    int // 0 recta, 100 cursiva, 110 oblicua
-	index    int
+	path   string
+	weight int // escala de fontconfig: 80 regular, 200 negrita
+	slant  int // 0 recta, 100 cursiva, 110 oblicua
+	width  int // 100 normal, 87 semicondensada, 75 condensada
+	index  int
+	// variable: el archivo es una fuente variable (lo dice alguna de sus
+	// filas), que Word no incrusta.
 	variable bool
+	// familyRank dice cómo nombra la fila a la familia pedida: 0 es su único
+	// nombre, 1 el primero de varios y 2 uno de los siguientes. Una cara de
+	// otra familia que se declara también de esta trae más de un nombre
+	// (DejaVu Sans Condensed es "DejaVu Sans,DejaVu Sans Condensed").
+	familyRank int
 }
 
 // docxFontLocator encuentra las caras instaladas de una familia. La
@@ -518,6 +535,9 @@ var errNoFontconfig = errors.New("fontconfig (fc-list) is not available")
 // familia coincide (no cae a otra fuente como fc-match).
 type fontconfigLocator struct{}
 
+// fcListFormat son los campos que se le piden a fc-list, uno por columna.
+const fcListFormat = "%{family}\t%{weight}\t%{slant}\t%{width}\t%{index}\t%{variable}\t%{file}\n"
+
 func (fontconfigLocator) Locate(ctx context.Context, family string) ([]docxFontFile, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -526,7 +546,7 @@ func (fontconfigLocator) Locate(ctx context.Context, family string) ([]docxFontF
 	// #nosec G204 -- el patrón es un nombre de familia saneado (letras,
 	// dígitos, espacio y guion: themeFontNameRe) y va como argumento, sin
 	// shell.
-	cmd := exec.CommandContext(ctx, "fc-list", "--format", "%{family}\t%{weight}\t%{slant}\t%{index}\t%{variable}\t%{file}\n", pattern)
+	cmd := exec.CommandContext(ctx, "fc-list", "--format", fcListFormat, pattern)
 	out, err := cmd.Output()
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
@@ -534,33 +554,89 @@ func (fontconfigLocator) Locate(ctx context.Context, family string) ([]docxFontF
 		}
 		return nil, err
 	}
+	return parseFCList(string(out), family), nil
+}
+
+// parseFCList lee la salida de fc-list (fcListFormat) y deja las filas de
+// family. Una fuente variable trae el peso y el ancho como rango ("[0 205]")
+// y, además, una fila por instancia con peso fijo (incluida la
+// predeterminada, con índice 0 y variable en False): todas las filas de su
+// archivo quedan marcadas como variables.
+func parseFCList(out, family string) []docxFontFile {
 	var files []docxFontFile
-	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.SplitN(line, "\t", 6)
-		if len(f) != 6 {
+	variablePaths := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.SplitN(line, "\t", 7)
+		if len(f) != 7 {
 			continue
 		}
-		match := false
-		for _, name := range strings.Split(f[0], ",") {
+		names := strings.Split(f[0], ",")
+		rank := -1
+		for i, name := range names {
 			if strings.EqualFold(strings.TrimSpace(name), family) {
-				match = true
+				switch {
+				case len(names) == 1:
+					rank = 0
+				case i == 0:
+					rank = 1
+				default:
+					rank = 2
+				}
+				break
 			}
 		}
-		if !match {
+		if rank < 0 {
 			continue
 		}
-		weight, err1 := strconv.Atoi(strings.TrimSpace(f[1]))
-		slant, err2 := strconv.Atoi(strings.TrimSpace(f[2]))
-		index, err3 := strconv.Atoi(strings.TrimSpace(f[3]))
-		if err1 != nil || err2 != nil || err3 != nil {
+		weight, ok1 := fcNumber(f[1])
+		slant, ok2 := fcNumber(f[2])
+		width, ok3 := fcNumber(f[3])
+		index, ok4 := fcNumber(f[4])
+		if !ok3 && strings.TrimSpace(f[3]) == "" {
+			width, ok3 = 100, true
+		}
+		if !ok1 || !ok2 || !ok3 || !ok4 {
 			continue
 		}
-		files = append(files, docxFontFile{
-			path: f[5], weight: weight, slant: slant, index: index,
-			variable: strings.EqualFold(strings.TrimSpace(f[4]), "true"),
-		})
+		file := docxFontFile{
+			path: f[6], weight: weight, slant: slant, width: width, index: index,
+			variable:   strings.EqualFold(strings.TrimSpace(f[5]), "true"),
+			familyRank: rank,
+		}
+		if file.variable {
+			variablePaths[file.path] = true
+		}
+		files = append(files, file)
 	}
-	return files, nil
+	for i := range files {
+		if variablePaths[files[i].path] {
+			files[i].variable = true
+		}
+	}
+	return files
+}
+
+// fcNumber lee un número de fc-list o, de un rango ("[0 205]"), su inicio.
+func fcNumber(v string) (int, bool) {
+	v = strings.TrimSpace(v)
+	if strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]") {
+		fields := strings.Fields(v[1 : len(v)-1])
+		if len(fields) == 0 {
+			return 0, false
+		}
+		v = fields[0]
+	}
+	n, err := strconv.ParseFloat(v, 64)
+	if err != nil {
+		return 0, false
+	}
+	return int(math.Round(n)), true
+}
+
+// docxStaticFace dice si f es una cara que se puede incrustar: de un archivo
+// que no es variable ni una colección.
+func docxStaticFace(f docxFontFile) bool {
+	return !f.variable && f.index == 0
 }
 
 // pickFace elige el archivo de una cara: recto o cursivo según la cara, con
@@ -569,6 +645,16 @@ func (fontconfigLocator) Locate(ctx context.Context, family string) ([]docxFontF
 // cara de otro peso (una seminegrita, 180) no sirve de negrita: Word la
 // simula a partir de la regular. Se descartan las instancias de una fuente
 // variable y las caras de una colección.
+//
+// El ancho tiene que ser el normal (100): una cara condensada que se declara
+// también de la familia (DejaVu Sans Condensed dice ser "DejaVu Sans") no
+// pasa por la regular. Solo si la familia no tiene ninguna cara de ancho
+// normal (una familia condensada) vale el ancho más cercano al normal, y solo
+// de las filas que nombran únicamente a la familia: con DejaVu Sans
+// Condensed instalada y DejaVu Sans no, "DejaVu Sans" no tiene regular. Entre
+// dos caras igual de cerca del peso gana la que nombra mejor a la familia
+// (familyRank) y luego la ruta, para que el DOCX no dependa del orden de
+// fc-list.
 func pickFace(files []docxFontFile, face docxFace) (docxFontFile, bool) {
 	italic := face == faceItalic || face == faceBoldItalic
 	bold := face == faceBold || face == faceBoldItalic
@@ -576,14 +662,39 @@ func pickFace(files []docxFontFile, face docxFace) (docxFontFile, bool) {
 	if bold {
 		target, lo, hi = 200, 190, 210
 	}
+	// El ancho que vale: el normal si la familia tiene alguna cara así; si
+	// no, el más cercano entre las filas que solo nombran a la familia (una
+	// familia condensada), nunca el de una cara de otra familia que se
+	// declara también de esta.
+	width, onlyFamily := -1, false
+	if slices.ContainsFunc(files, func(f docxFontFile) bool { return docxStaticFace(f) && f.width == 100 }) {
+		width = 100
+	} else {
+		onlyFamily = true
+		for _, f := range files {
+			if docxStaticFace(f) && f.familyRank == 0 && (width < 0 || abs(f.width-100) < abs(width-100)) {
+				width = f.width
+			}
+		}
+	}
 	var best docxFontFile
 	found := false
+	better := func(f docxFontFile) bool {
+		d, bd := abs(f.weight-target), abs(best.weight-target)
+		switch {
+		case d != bd:
+			return d < bd
+		case f.familyRank != best.familyRank:
+			return f.familyRank < best.familyRank
+		default:
+			return f.path < best.path
+		}
+	}
 	for _, f := range files {
-		if f.variable || f.index != 0 || (f.slant > 0) != italic || f.weight < lo || f.weight > hi {
+		if !docxStaticFace(f) || f.width != width || (onlyFamily && f.familyRank != 0) || (f.slant > 0) != italic || f.weight < lo || f.weight > hi {
 			continue
 		}
-		d := abs(f.weight - target)
-		if !found || d < abs(best.weight-target) || (d == abs(best.weight-target) && f.path < best.path) {
+		if !found || better(f) {
 			best, found = f, true
 		}
 	}
@@ -608,6 +719,9 @@ type sfntInfo struct {
 	usb      [4]uint32
 	csb      [2]uint32
 	hasOS2   bool
+	// previewPrint: la licencia (OS/2 fsType 0x0004) permite incrustarla
+	// solo para ver e imprimir.
+	previewPrint bool
 }
 
 // readSFNT revisa que data sea una fuente TrueType incrustable y lee su
@@ -656,6 +770,8 @@ func readSFNT(data []byte) (sfntInfo, error) {
 		if fsType&0x0200 != 0 {
 			return info, errors.New("its license allows embedding bitmaps only (OS/2 fsType)")
 		}
+		// Con varios bits, manda el menos restrictivo (editable, 0x0008).
+		info.previewPrint = fsType&0x0004 != 0 && fsType&0x0008 == 0
 		info.familyCl = int16(binary.BigEndian.Uint16(os2[30:32]))
 		copy(info.panose[:], os2[32:42])
 		for i := range info.usb {
@@ -791,7 +907,7 @@ func (g *DOCXGenerator) buildFontTable(parts map[string][]byte, embed bool) []do
 			descs = append(descs, d)
 			continue
 		}
-		if len(files) > 0 && !slices.ContainsFunc(files, func(f docxFontFile) bool { return !f.variable }) {
+		if slices.ContainsFunc(files, func(f docxFontFile) bool { return f.variable }) && !slices.ContainsFunc(files, docxStaticFace) {
 			g.logger.Warn("DOCX: font %q is installed only as a variable font, which Word cannot embed; it is described but not embedded (%s)", name, d.substituteHint())
 			descs = append(descs, d)
 			continue
@@ -816,6 +932,9 @@ func (g *DOCXGenerator) buildFontTable(parts map[string][]byte, embed bool) []do
 			if err != nil {
 				g.logger.Warn("DOCX: font %q (%s) is not embedded: %v", name, docxFaceNames[face], err)
 				continue
+			}
+			if info.previewPrint {
+				g.logger.Warn("DOCX: font %q (%s) is embedded, but its license allows embedding for preview and print only (OS/2 fsType 0x0004): Word may open the document read-only", name, docxFaceNames[face])
 			}
 			if !described {
 				describeFromFile(&d, info)

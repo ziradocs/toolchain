@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -20,7 +21,8 @@ import (
 //   - El interlineado del cuerpo en w:docDefaults (docxgo lo deja fijo en
 //     sencillo y no escribe el interlineado de un estilo).
 //   - El índice con un párrafo por entrada (docxgo escribe el resultado de un
-//     campo dentro de un solo párrafo; ver renderTOC).
+//     campo dentro de un solo párrafo; ver renderTOC) y, si el tema lo pide,
+//     el salto de página después de él (addTOCPageBreak).
 //   - La tabla de fuentes (docxgo la deja fija con Calibri) y, con
 //     EmbedFonts, las fuentes incrustadas, su relación, su tipo de contenido
 //     y w:embedTrueTypeFonts en settings.xml (ver docx_fonts.go).
@@ -64,11 +66,22 @@ func (g *DOCXGenerator) finishDOCXPackage(data []byte) ([]byte, error) {
 		parts["word/styles.xml"] = restoreStyleSizes(parts["word/styles.xml"], g.styleSizes)
 	}
 
+	if len(g.styleLines) > 0 {
+		parts["word/styles.xml"] = setStyleLineSpacing(parts["word/styles.xml"], g.styleLines)
+	}
+
 	if len(g.tocEntries) > 0 {
 		if out, ok := g.expandTOCField(parts["word/document.xml"]); ok {
 			parts["word/document.xml"] = out
 		} else {
 			g.logger.Warn("DOCX: the table of contents field was not found; its entries stay in one paragraph")
+		}
+	}
+	if g.tocBreakAfter {
+		if out, ok := addTOCPageBreak(parts["word/document.xml"]); ok {
+			parts["word/document.xml"] = out
+		} else {
+			g.logger.Warn("DOCX: the table of contents field was not found; no page break after it")
 		}
 	}
 
@@ -152,6 +165,12 @@ var sizeElements = fmt.Sprintf(`<w:sz w:val="%[1]d"/><w:szCs w:val="%[1]d"/>`, d
 // run sin tamaño es de 11pt; con docDefaults a 11pt daba lo mismo, pero con
 // el cuerpo del tema en docDefaults (applyDocumentStyles) ese run tomaría
 // el tamaño del cuerpo o el del estilo de su párrafo.
+//
+// Los runs que solo arman un campo (w:fldChar, w:instrText) se quedan sin
+// tamaño: docxgo los escribe sin w:rPr, sin importar el tamaño del run del
+// campo, y Word le da al resultado, al actualizarlo, el formato del código
+// del campo. Sin tamaño propio toman el del estilo de su párrafo (el del pie
+// para la numeración de página).
 func restoreRunSizes(data []byte) []byte {
 	s := string(data)
 	var b strings.Builder
@@ -179,6 +198,9 @@ func restoreRunSizes(data []byte) []byte {
 func withRunSize(run string) string {
 	body := strings.TrimLeft(run[len("<w:r>"):], " \t\r\n")
 	if !strings.HasPrefix(body, "<w:rPr>") {
+		if strings.Contains(body, "<w:fldChar") || strings.Contains(body, "<w:instrText") {
+			return run
+		}
 		return "<w:r><w:rPr>" + sizeElements + "</w:rPr>" + run[len("<w:r>"):]
 	}
 	start := strings.Index(run, "<w:rPr>") + len("<w:rPr>")
@@ -195,6 +217,65 @@ func withRunSize(run string) string {
 		at = start + loc[0]
 	}
 	return run[:at] + sizeElements + run[at:]
+}
+
+var (
+	styleSpacingRe = regexp.MustCompile(`<w:spacing\b[^>]*?(/?)>`)
+	// pPrAfterSpacingRe son los elementos que el esquema pone después de
+	// w:spacing dentro de w:pPr.
+	pPrAfterSpacingRe = regexp.MustCompile(`<w:(?:ind|contextualSpacing|mirrorIndents|suppressOverlap|jc|textDirection|textAlignment|textboxTightWrap|outlineLvl|divId|cnfStyle|rPr|sectPr|pPrChange)\b|</w:pPr>`)
+)
+
+// setStyleLineSpacing pone el interlineado mínimo (twips, lineRule="atLeast")
+// en el w:pPr de cada estilo de lines: docxgo no escribe el interlineado de
+// un estilo.
+func setStyleLineSpacing(styles []byte, lines map[string]int) []byte {
+	s := string(styles)
+	ids := make([]string, 0, len(lines))
+	for id := range lines {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		attrs := fmt.Sprintf(` w:line="%d" w:lineRule="atLeast"`, docxClampLineTwips(lines[id]))
+		i := strings.Index(s, `w:styleId="`+id+`"`)
+		if i < 0 {
+			continue
+		}
+		end := strings.Index(s[i:], "</w:style>")
+		if end < 0 {
+			continue
+		}
+		style := s[i : i+end]
+		ps := strings.Index(style, "<w:pPr>")
+		pe := strings.Index(style, "</w:pPr>")
+		var out string
+		switch {
+		case ps < 0:
+			at := len(style)
+			if rs := strings.Index(style, "<w:rPr>"); rs >= 0 {
+				at = rs
+			}
+			out = style[:at] + "<w:pPr><w:spacing" + attrs + "/></w:pPr>" + style[at:]
+		default:
+			pPr := style[ps:pe]
+			if strings.Contains(pPr, " w:line=") {
+				continue
+			}
+			if loc := styleSpacingRe.FindStringSubmatchIndex(pPr); loc != nil {
+				at := ps + loc[1] - 1 - (loc[3] - loc[2])
+				out = style[:at] + attrs + style[at:]
+			} else {
+				at := pe
+				if loc := pPrAfterSpacingRe.FindStringIndex(pPr); loc != nil {
+					at = ps + loc[0]
+				}
+				out = style[:at] + "<w:spacing" + attrs + "/>" + style[at:]
+			}
+		}
+		s = s[:i] + out + s[i+end:]
+	}
+	return []byte(s)
 }
 
 // restoreStyleSizes escribe w:sz en los estilos a los que applyDocumentStyles
@@ -251,6 +332,7 @@ func setDefaultLineSpacing(styles []byte, twips int) ([]byte, bool) {
 	if !defaultLineAttrRe.Match(block) {
 		return nil, false
 	}
+	twips = docxClampLineTwips(twips)
 	block = defaultLineAttrRe.ReplaceAll(block, []byte(`w:line="`+strconv.Itoa(twips)+`" w:lineRule="atLeast"`))
 	out := append([]byte{}, styles[:loc[0]]...)
 	out = append(out, block...)
@@ -347,8 +429,9 @@ func (g *DOCXGenerator) expandTOCField(doc []byte) ([]byte, bool) {
 	for i, e := range g.tocEntries {
 		level := min(max(e.Level, 1), 6)
 		size := docxHalfPoints(docxTOCLevelSize(level) * g.style.BodySizePt)
-		line := docxLineTwips(cssTOCLineHeight, float64(size)/2)
-		fmt.Fprintf(&b, `<w:p><w:pPr><w:pStyle w:val="%s"/><w:spacing w:line="%d" w:lineRule="atLeast"/></w:pPr>`, docxTOCStyleID(level), line)
+		// El interlineado va en el estilo del nivel (applyDocumentStyles), que
+		// es lo que Word usa al reconstruir el índice.
+		fmt.Fprintf(&b, `<w:p><w:pPr><w:pStyle w:val="%s"/></w:pPr>`, docxTOCStyleID(level))
 		if i == 0 {
 			b.WriteString(open)
 		}
@@ -370,6 +453,84 @@ func (g *DOCXGenerator) expandTOCField(doc []byte) ([]byte, bool) {
 		b.WriteString(`</w:p>`)
 	}
 	return []byte(s[:pStart] + b.String() + s[pEnd:]), true
+}
+
+var (
+	// docxParaStartRe es el inicio de un párrafo con su w:pPr y, dentro, los
+	// elementos que el esquema pone antes de w:pageBreakBefore.
+	docxParaStartRe = regexp.MustCompile(`^<w:p\b[^>]*>\s*<w:pPr>((?:\s*<w:(?:pStyle|keepNext|keepLines)\b[^>]*?(?:/>|>\s*</w:(?:pStyle|keepNext|keepLines)>))*)`)
+	docxParaOpenRe  = regexp.MustCompile(`^<w:p\b[^>]*>`)
+)
+
+// addTOCPageBreak hace que lo que sigue al índice empiece en una hoja nueva:
+// le pone w:pageBreakBefore al primer párrafo con contenido después del campo
+// TOC (los párrafos vacíos que haya antes se quedan en la hoja del índice).
+// Si ese párrafo ya es un salto de página (el de --page-breaks, cuando la
+// primera sección no escribe nada), el salto ya está y no se agrega otro. Si
+// lo que sigue no es un párrafo (una tabla), el salto va en un párrafo propio
+// justo antes.
+func addTOCPageBreak(doc []byte) ([]byte, bool) {
+	s := string(doc)
+	instr := strings.Index(s, "<w:instrText")
+	for instr >= 0 && !strings.HasPrefix(strings.TrimSpace(textAfterTag(s[instr:])), "TOC ") {
+		next := strings.Index(s[instr+1:], "<w:instrText")
+		if next < 0 {
+			return nil, false
+		}
+		instr += 1 + next
+	}
+	if instr < 0 {
+		return nil, false
+	}
+	endRel := strings.Index(s[instr:], `w:fldCharType="end"`)
+	if endRel < 0 {
+		return nil, false
+	}
+	pEndRel := strings.Index(s[instr+endRel:], "</w:p>")
+	if pEndRel < 0 {
+		return nil, false
+	}
+	at := instr + endRel + pEndRel + len("</w:p>")
+	for {
+		at += len(s[at:]) - len(strings.TrimLeft(s[at:], " \t\r\n"))
+		rest := s[at:]
+		if strings.HasPrefix(rest, "<w:sectPr") || strings.HasPrefix(rest, "</w:body>") {
+			// Nada después del índice.
+			return doc, true
+		}
+		if !docxParaOpenRe.MatchString(rest) {
+			return []byte(s[:at] + `<w:p><w:r><w:br w:type="page"/></w:r></w:p>` + s[at:]), true
+		}
+		end := strings.Index(rest, "</w:p>")
+		if end < 0 {
+			return nil, false
+		}
+		para := rest[:end]
+		if strings.Contains(para, "<w:pageBreakBefore") ||
+			(strings.Contains(para, `w:type="page"`) && !strings.Contains(para, "<w:t")) {
+			return doc, true
+		}
+		if !docxParaHasContent(para) {
+			at += end + len("</w:p>")
+			continue
+		}
+		if m := docxParaStartRe.FindStringSubmatchIndex(rest); m != nil {
+			return []byte(s[:at+m[1]] + "<w:pageBreakBefore/>" + s[at+m[1]:]), true
+		}
+		m := docxParaOpenRe.FindStringIndex(rest)
+		return []byte(s[:at+m[1]] + "<w:pPr><w:pageBreakBefore/></w:pPr>" + s[at+m[1]:]), true
+	}
+}
+
+// docxParaHasContent dice si un párrafo (sin su </w:p>) escribe algo: un
+// run, un vínculo o un campo.
+func docxParaHasContent(para string) bool {
+	for _, tag := range []string{"<w:r>", "<w:r ", "<w:hyperlink", "<w:fldSimple", "<w:smartTag", "<w:sdt"} {
+		if strings.Contains(para, tag) {
+			return true
+		}
+	}
+	return false
 }
 
 // textAfterTag es el texto que sigue a la etiqueta de apertura al inicio de

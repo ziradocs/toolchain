@@ -25,12 +25,13 @@ var embeddedDOCXThemes = []string{"professional", "academic", "technical", "page
 // el encabezado de tabla, paleta de professional) y recalculadas al agregar
 // TitleBold (true en los cuatro) y TableBottomRule ("" en los cuatro): el
 // golden del document.xml no cambió. Recalculadas otra vez cuando el DOCX
-// tomó la tipografía y los márgenes del tema (docx_typography.go).
+// tomó la tipografía y los márgenes del tema (docx_typography.go) y al
+// agregar TOCBreakAfter (false en los cuatro).
 var embeddedStyleFingerprints = map[string]string{
-	"professional": "d7ddbf6b95d7dc7987adb0381497912bd58c089adb2542be7c10dd937378b422",
-	"academic":     "4c44eb739fff0df75eed0af0ba3438d0fe6357cca944f5492df54d26af8c6085",
-	"technical":    "176f7c7d672e34b42b9689dac9805759586ca14ac367c6a143f2e34d930dccf9",
-	"page-view":    "22e154759887ffd308a63c5aee96c0cde2c9739e4fa0ec8bf1e4975a4c0fb04f",
+	"professional": "f54d9a632770c4bf9e2670896d475f27e834a5b19a4e8da0615396b9058cc99a",
+	"academic":     "822ec2aecaac9fec095567d0b6bc3a113e47d77b86268e0efab21faac3f2c0b4",
+	"technical":    "bf7cbbdab21285d6e3c9d08a4d3d5097987bd0441d0d997c85d7e65e8c7060ac",
+	"page-view":    "b49d8b871d21d36245b648cc1227404e77d9b1d4184514976c18e05a5d6942e7",
 }
 
 func styleFingerprint(s DOCXStyle) string {
@@ -45,8 +46,10 @@ func styleFingerprint(s DOCXStyle) string {
 // sigue en autoajuste), y cuando el DOCX tomó la tipografía y los márgenes
 // del tema: la caja de texto (9412 twips en professional, 9054 en los otros
 // tres), el tamaño de los títulos y del cuerpo de professional (10.5pt) y el
-// interlineado mínimo de títulos y código. Con o sin las variables del tema
-// en las opciones (el pipeline las pasa siempre).
+// interlineado mínimo de títulos y código; y cuando el encabezado y el pie
+// quedaron dentro del margen de la hoja (w:header y w:footer a 576 twips en
+// academic, technical y page-view). Con o sin las variables del tema en las
+// opciones (el pipeline las pasa siempre).
 func TestDOCXEmbeddedThemes_Unchanged(t *testing.T) {
 	for _, name := range embeddedDOCXThemes {
 		theme := document.GetTheme(name)
