@@ -34,12 +34,15 @@ type getASTError struct {
 // el parseo — a diferencia de la primera versión del tool equivalente en
 // slidelang, que quedó parse-only por ser anterior a esa etapa (ver el
 // comentario de parseSource). Sin escribir ningún archivo a disco.
-func registerGetASTTool(server *sdkmcp.Server, logger util.Logger) {
+//
+// defaultLang (--default-lang de `doclang mcp`) decide el idioma del texto
+// de los \ref de un documento sin lang:; el AST devuelto no lo lleva.
+func registerGetASTTool(server *sdkmcp.Server, logger util.Logger, defaultLang string) {
 	sdkmcp.AddTool(server, &sdkmcp.Tool{
 		Name:        "get_ast",
 		Description: "Parse DocLang source content and return the serialized JSON/AST contract, including built-in transforms (figure/table/equation numbering, resolved \\ref), without writing any file to disk.",
 	}, func(ctx context.Context, req *sdkmcp.CallToolRequest, in getASTInput) (*sdkmcp.CallToolResult, any, error) {
-		astNode, parseDiags, err := parseSource(logger, in.Source)
+		astNode, parseDiags, err := parseSource(logger, in.Source, defaultLang)
 		if err != nil || astNode == nil || hasErrorDiagnostic(parseDiags) {
 			out := getASTError{Diagnostics: parseDiags}
 			if err != nil {

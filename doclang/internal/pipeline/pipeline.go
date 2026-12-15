@@ -38,7 +38,6 @@ import (
 	"go.ziradocs.com/core/v2/report"
 	"go.ziradocs.com/core/v2/transform"
 	"go.ziradocs.com/core/v2/util"
-	"go.ziradocs.com/core/v2/xref"
 	"go.ziradocs.com/doclang/v2/internal/generator"
 	"go.ziradocs.com/doclang/v2/themes/document"
 )
@@ -108,6 +107,14 @@ type PrepareOptions struct {
 	ThemeName    string
 	ThemeTrusted bool
 
+	// DefaultLang es el idioma de un documento que no declara lang: en su
+	// front matter (--default-lang de `doclang build` y de `doclang mcp`),
+	// ya validado con ValidateDefaultLang. Vacío conserva el comportamiento
+	// de siempre (español). El lang: del front matter le gana. Prepare lo
+	// usa al resolver los \ref (XrefTransform) y lo deja en
+	// Prepared.DefaultLang para Generate; el AST no lo lleva.
+	DefaultLang string
+
 	CustomRules       []linter.Rule
 	RulePacks         []linter.RulePack
 	ExternalRulepacks []string
@@ -127,6 +134,10 @@ type Prepared struct {
 	// --fail-on-unavailable reporta.
 	Sources include.SourceMap
 	DocDir  string
+	// DefaultLang es PrepareOptions.DefaultLang: Generate lo pasa al
+	// generador, para que la salida use el mismo idioma con el que se
+	// resolvieron los \ref.
+	DefaultLang string
 	// ParseDiagnostics y LintDiagnostics son los avisos que no frenaron el
 	// build (warnings/info), con la política de lint aplicada (EvaluatePolicy);
 	// con errores, Prepare devuelve DiagnosticsError.
@@ -227,7 +238,7 @@ func Prepare(log util.Logger, content []byte, opts PrepareOptions) (*Prepared, e
 	// \ref), filtros de terceros (--filter) después, en orden. Corre
 	// ANTES del lint deliberadamente (ver core/transform,
 	// doc del paquete): el linter valida el AST YA transformado.
-	doc, err := transform.RunBuiltins(doc, []transform.Transform{xref.Transform})
+	doc, err := transform.RunBuiltins(doc, []transform.Transform{XrefTransform(opts.DefaultLang)})
 	if err != nil {
 		return nil, fmt.Errorf("built-in transform stage failed: %w", err)
 	}
@@ -377,6 +388,7 @@ func Prepare(log util.Logger, content []byte, opts PrepareOptions) (*Prepared, e
 		Theme:            theme,
 		Sources:          sources,
 		DocDir:           opts.DocDir,
+		DefaultLang:      opts.DefaultLang,
 		ParseDiagnostics: parserActive,
 		LintDiagnostics:  activeDiags,
 	}, nil
@@ -579,6 +591,7 @@ func Generate(log util.Logger, p *Prepared, inputFile string, opts GenerateOptio
 		Title:                 generator.DocumentTitle(doc, inputFile), // title:, primer `#` o nombre del archivo (issue #553)
 		PageBreaks:            opts.PageBreaks,
 		SkipFieldUpdateOnOpen: opts.SkipFieldUpdateOnOpen,
+		DefaultLang:           p.DefaultLang,
 		Page:                  pageConfig,         // page: front matter (size/margins), PDF only — see resolvePDFOptions
 		HeaderFooter:          headerFooterConfig, // header:/footer:/layout_defaults: front matter (issue #117)
 		Watermark:             watermarkConfig,    // watermark: front matter (issue #179)

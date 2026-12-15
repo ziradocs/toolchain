@@ -45,6 +45,13 @@ type GeneratorOptions struct {
 	// en negativo para que el valor cero conserve el comportamiento de
 	// siempre (marcado). Solo afecta al DOCX.
 	SkipFieldUpdateOnOpen bool
+	// DefaultLang es el idioma (tag BCP 47, ya validado con
+	// a11y.IsValidLangTag) de un documento que no declara lang: en su front
+	// matter (--default-lang de `doclang build`). El lang: del front matter
+	// le gana. Vacío conserva el comportamiento de siempre: español en las
+	// etiquetas y en el `<html lang>`, y un DOCX sin idioma declarado. Ver
+	// documentLang.
+	DefaultLang string
 	// TitleBlock pide el bloque de título (título, autor y fecha del front
 	// matter) al inicio del HTML sin viewer y del PDF, con la regla de
 	// documentTitleBlock. El pipeline lo prende cuando la fuente trae front
@@ -317,6 +324,13 @@ func (g *Generator) RenderASTJSON(doc *ast.AST) ([]byte, error) {
 // build.go — el theme resuelto acá siempre pasó ya por
 // validateThemeName cuando viene de un cliente MCP (ver preview.go, ME-2).
 func (g *Generator) RenderHTMLPreview(doc *ast.AST, themeName string) string {
+	return g.RenderHTMLPreviewWithLang(doc, themeName, "")
+}
+
+// RenderHTMLPreviewWithLang es RenderHTMLPreview con el idioma de un
+// documento que no declara lang: (GeneratorOptions.DefaultLang; el
+// --default-lang de `doclang mcp`). Vacío es RenderHTMLPreview.
+func (g *Generator) RenderHTMLPreviewWithLang(doc *ast.AST, themeName, defaultLang string) string {
 	doc = renderer.LowerTypedHeadings(doc) // ver Generate
 	if themeName == "" && doc.FrontMatter != nil {
 		themeName = doc.FrontMatter.Theme
@@ -373,7 +387,7 @@ func (g *Generator) RenderHTMLPreview(doc *ast.AST, themeName string) string {
 
 	ctx := renderer.NewDefaultRenderContext()
 	ctx.LiteralCode = true // issue #487, como en el build
-	return renderer.GenerateDocumentHTML(doc, renderOpts, ctx)
+	return renderer.GenerateDocumentHTML(withRenderLang(doc, defaultLang), renderOpts, ctx)
 }
 
 // remoteImagesSetter es RenderContext.SetAllowRemoteImages de core. Se pide

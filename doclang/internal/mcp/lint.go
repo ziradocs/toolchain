@@ -47,7 +47,7 @@ func registerLintTool(server *sdkmcp.Server, logger util.Logger) {
 		Name:        "lint",
 		Description: "Parse and lint DocLang source content, returning structured diagnostics (errors and warnings) without writing any file to disk.",
 	}, func(ctx context.Context, req *sdkmcp.CallToolRequest, in lintInput) (*sdkmcp.CallToolResult, lintOutput, error) {
-		astNode, parseDiags, err := parseSource(logger, in.Source)
+		astNode, parseDiags, err := parseSource(logger, in.Source, "") // el idioma no cambia ningún diagnóstico
 		if err != nil {
 			out := lintOutput{Diagnostics: parseDiags, Valid: false, Error: err.Error()}
 			res, resErr := errorResult(out)
