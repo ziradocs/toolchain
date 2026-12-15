@@ -187,7 +187,9 @@ func (h *HTMLGenerator) Generate(doc *ast.AST, outputFile string, opts Generator
 	}
 
 	// Generar HTML usando el renderer compartido
-	html := renderer.GenerateDocumentHTML(doc, renderOpts, ctx)
+	// El idioma de --default-lang llega al renderer de core por el front
+	// matter de una copia (ver withRenderLang).
+	html := renderer.GenerateDocumentHTML(withRenderLang(doc, opts.DefaultLang), renderOpts, ctx)
 	if err := unavailable.err(); err != nil {
 		return err
 	}

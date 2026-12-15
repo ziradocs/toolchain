@@ -28,6 +28,7 @@ func NewMCPCommand() *cobra.Command {
 		root              string
 		chromiumPath      string
 		allowRemoteImages bool
+		defaultLang       string
 	)
 	cmd := &cobra.Command{
 		Use:   "mcp",
@@ -42,6 +43,9 @@ directory): the input, the output, @include files and local images. It
 never replaces an existing file unless the call passes overwrite: true,
 and never downloads Chromium.
 
+--default-lang sets the language of documents that declare no lang:
+(Spanish without it), for every tool.
+
 Example client config:
   { "command": "doclang", "args": ["mcp", "--root", "/path/to/docs"] }`,
 		Args: cobra.NoArgs,
@@ -50,6 +54,7 @@ Example client config:
 				Root:              root,
 				ChromiumPath:      chromiumPath,
 				AllowRemoteImages: allowRemoteImages,
+				DefaultLang:       defaultLang,
 			})
 			if err != nil {
 				return err
@@ -86,6 +91,7 @@ Example client config:
 	}
 	cmd.Flags().StringVar(&root, "root", "", "Directory the export tool is confined to: it reads and writes only inside it (default: the current directory)")
 	cmd.Flags().BoolVar(&allowRemoteImages, "allow-remote-images", false, "Honour the export option allowRemoteImages, which lets a PDF export fetch the document's http(s) images on this machine. Off by default: the option is set by the client, so without this flag it is ignored with a warning")
+	cmd.Flags().StringVar(&defaultLang, "default-lang", "", "Language of a document that declares no lang: in its front matter, as a BCP 47 tag (en, en-US, pt-br, zh-cn), for get_ast, preview and export: the same as doclang build --default-lang. A lang: in the front matter wins over it. Without it such a document is treated as Spanish (es), as always. Set by whoever starts the server (for example, with the user's interface language), not by each tool call")
 	cmd.Flags().StringVar(&chromiumPath, "chromium-path", "", "Custom path to the Chromium/Chrome/Edge executable used by export (default: auto-detect)")
 	return cmd
 }

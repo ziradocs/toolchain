@@ -4,10 +4,12 @@
 package mcp
 
 import (
+	"fmt"
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.ziradocs.com/core/v2/util"
+	"go.ziradocs.com/doclang/v2/internal/pipeline"
 )
 
 // serverVersion se mantiene independiente de la versión del binario doclang
@@ -33,6 +35,15 @@ type Options struct {
 	// cliente, que puede estar manejando un documento no confiable: sin este
 	// permiso del operador se ignora con un aviso.
 	AllowRemoteImages bool
+	// DefaultLang (--default-lang de `doclang mcp`) es el idioma de un
+	// documento que no declara lang: en su front matter, para get_ast,
+	// preview y export: el mismo --default-lang de `doclang build`. Es del
+	// operador, no de cada llamada: quien arranca el servidor (la extensión
+	// de VS Code con el idioma de su interfaz, por ejemplo) sabe el idioma
+	// del usuario; el modelo que llama a la tool no. Vacío = español, como
+	// siempre. NewServerWithOptions lo valida con
+	// pipeline.ValidateDefaultLang.
+	DefaultLang string
 }
 
 // NewServer construye el servidor MCP de doclang con todos sus tools
@@ -42,7 +53,7 @@ type Options struct {
 func NewServer(logger util.Logger) *sdkmcp.Server {
 	server, err := NewServerWithOptions(logger, Options{})
 	if err != nil {
-		server = newServer(logger)
+		server = newServer(logger, "")
 	}
 	return server
 }
@@ -55,22 +66,27 @@ func NewServerWithOptions(logger util.Logger, opts Options) (*sdkmcp.Server, err
 	if logger == nil {
 		logger = util.NewNoop()
 	}
+	if err := pipeline.ValidateDefaultLang(opts.DefaultLang); err != nil {
+		return nil, fmt.Errorf("--default-lang: %w", err)
+	}
 	root, err := newExportRoot(opts.Root)
 	if err != nil {
 		return nil, err
 	}
-	server := newServer(logger)
+	server := newServer(logger, opts.DefaultLang)
 	registerExportTool(server, logger, exportConfig{
 		root:              root,
 		chromiumPath:      opts.ChromiumPath,
 		timeout:           opts.ExportTimeout,
 		allowRemoteImages: opts.AllowRemoteImages,
+		defaultLang:       opts.DefaultLang,
 	})
 	return server, nil
 }
 
 // newServer arma el servidor con los tools que trabajan en memoria.
-func newServer(logger util.Logger) *sdkmcp.Server {
+// defaultLang es Options.DefaultLang, ya validado.
+func newServer(logger util.Logger, defaultLang string) *sdkmcp.Server {
 	if logger == nil {
 		logger = util.NewNoop()
 	}
@@ -81,9 +97,9 @@ func newServer(logger util.Logger) *sdkmcp.Server {
 	}, nil)
 
 	registerLintTool(server, logger)
-	registerGetASTTool(server, logger)
+	registerGetASTTool(server, logger, defaultLang)
 	registerListThemesTool(server, logger)
-	registerPreviewTool(server, logger)
+	registerPreviewTool(server, logger, defaultLang)
 
 	return server
 }

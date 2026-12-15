@@ -19,7 +19,7 @@ import (
 	"go.ziradocs.com/core/v2/parser"
 	"go.ziradocs.com/core/v2/transform"
 	"go.ziradocs.com/core/v2/util"
-	"go.ziradocs.com/core/v2/xref"
+	"go.ziradocs.com/doclang/v2/internal/pipeline"
 )
 
 // maxConcurrentParses acota cuántas llamadas a parseSource pueden estar en
@@ -51,7 +51,11 @@ var parseSemaphore = make(chan struct{}, maxConcurrentParses)
 // un archivo, así que se le pasa "" a ParseDocument. diagnostics.Diagnostic
 // tampoco lleva ruta, con lo cual no habría dónde reflejarlo aunque se
 // tuviera.
-func parseSource(logger util.Logger, source string) (*ast.AST, []diagnostics.Diagnostic, error) {
+//
+// defaultLang es el --default-lang de `doclang mcp`: el idioma con que se
+// escribe el texto de los \ref de un documento que no declara lang: (ver
+// pipeline.XrefTransform). Vacío = español, como siempre.
+func parseSource(logger util.Logger, source, defaultLang string) (*ast.AST, []diagnostics.Diagnostic, error) {
 	if err := util.CheckInputSize(len(source), util.DefaultMaxInputBytes); err != nil {
 		return nil, nil, err
 	}
@@ -96,7 +100,7 @@ func parseSource(logger util.Logger, source string) (*ast.AST, []diagnostics.Dia
 	// resolver, xref/numbering.go y xref/resolve.go) es un fallo de
 	// contenido real, pero xref.Transform lo reporta como error de Go, no
 	// como diagnóstico — se propaga como tal, igual que un error de guard.
-	transformed, err := transform.RunBuiltins(astNode, []transform.Transform{xref.Transform})
+	transformed, err := transform.RunBuiltins(astNode, []transform.Transform{pipeline.XrefTransform(defaultLang)})
 	if err != nil {
 		return astNode, diags, err
 	}

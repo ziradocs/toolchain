@@ -70,6 +70,7 @@ doclang build report.doclang --lint-only          # diagnostics only, no output
 | `--page-breaks` | `false` | Break pages between sections. |
 | `--update-fields-on-open` | `true` | DOCX only. With `true`, Word offers to update the document's fields when it opens the file, which fills in the table of contents page numbers. With `false` Word opens without asking: the footer keeps numbering the pages, and the table of contents shows the headings, without page numbers, until it is updated by hand (right click, Update Field). Covers the table of contents and the footer page numbers (PAGE, NUMPAGES). No effect on html, pdf or markdown. |
 | `--title` | none | The document title, whatever the source declares.² |
+| `--default-lang` | none (`es`) | Language of a document that declares no `lang:` in its front matter.³ |
 
 ¹ The flag's own zero value is `false`, but any document that has a frontmatter block gets
 `--toc`/`--numbering` defaulted to `true` unless the flag itself is passed explicitly (in
@@ -104,6 +105,22 @@ earlier one keeps the id and the later one takes `-2`. So links can move on both
 
 HTML, PDF and DOCX agree on these ids. They stay unique and every TOC entry reaches its
 heading.
+
+³ `--default-lang` takes a BCP 47 tag (`en`, `en-US`, `pt-br`, `zh-cn`; case doesn't matter,
+an underscore is an error, also with `--lint-only`). A `lang:` in the front matter wins over
+it. Without the flag a document with no `lang:` is Spanish, as always. With it, the value sets
+`<html lang>` in HTML and PDF (and the PDF's `/Lang`), the figure, table and equation labels
+of HTML, PDF and DOCX, the `\ref` text (`Figure 2` / `Figura 2`) in every format, the "not
+available" markers, and the language the DOCX declares and its table of contents title. In
+Markdown output only the `\ref` text follows it: the equation captions (`*Ecuación N*`) and
+the "Table of Contents" title are fixed, as they are with a front matter `lang:`. It is a
+default of the environment, not a change to the document: Markdown output never gets a
+`lang:` from it (only a `lang:` written in the source is kept). Labels exist in
+English and Spanish only: another language (`fr`) keeps the Spanish labels, as a front matter
+`lang: fr` does, and the DOCX table of contents title is translated for es, en, pt, fr, de,
+it, ca and nl. The AST (what `--filter` receives) gets no
+`lang:` from the flag; only its resolved `\ref` text follows the language. Lint rules (and
+external rulepacks) see the document as written, with no `lang:`.
 
 Format caveats worth knowing up front: **DOCX** now honours `--toc`, `--numbering` and
 `--page-breaks` (previously it emitted a TOC unconditionally and ignored the other two), but
@@ -735,6 +752,11 @@ The fifth, `export`, writes DOCX, PDF or HTML for a file on disk with the same p
 ```json
 { "command": "doclang", "args": ["mcp", "--root", "/path/to/docs"] }
 ```
+
+`--default-lang` (same values and rules as `build --default-lang`) sets the language of
+documents that declare no `lang:` for `get_ast` (the `\ref` text), `preview` and `export`.
+It is a server option, not a tool input: whoever starts the server knows the user's language
+(an editor passes its interface language), and every tool then agrees on it.
 
 | Input | |
 |---|---|

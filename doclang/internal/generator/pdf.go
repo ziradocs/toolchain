@@ -210,7 +210,9 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 		return err
 	}
 
-	htmlContent := renderer.GenerateDocumentHTML(doc, renderOpts, ctx)
+	// El /Lang del PDF sale del `<html lang>`: el idioma de --default-lang
+	// llega por el front matter de una copia (ver withRenderLang).
+	htmlContent := renderer.GenerateDocumentHTML(withRenderLang(doc, opts.DefaultLang), renderOpts, ctx)
 	if err := unavailable.err(); err != nil {
 		return err
 	}

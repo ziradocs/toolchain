@@ -270,6 +270,11 @@ func (m *MarkdownGenerator) Generate(doc *ast.AST, outputFile string, opts Gener
 		if doc.FrontMatter.Date != "" {
 			fmt.Fprintf(&md, "date: %s\n", doc.FrontMatter.Date)
 		}
+		// Solo el lang: que el autor declaró. --default-lang
+		// (GeneratorOptions.DefaultLang) es un valor por defecto del entorno
+		// (la extensión y la plataforma siempre mandan uno, aunque sea "es"),
+		// no un cambio del documento: el Markdown regenerado no gana una
+		// línea lang: que nadie escribió.
 		if doc.FrontMatter.Lang != "" {
 			fmt.Fprintf(&md, "lang: %s\n", yamlQuotedScalar(doc.FrontMatter.Lang))
 		}

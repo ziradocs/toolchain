@@ -33,7 +33,10 @@ type previewError struct {
 // (solo HTML), doclang también genera pdf/docx, pero ambos son binarios que
 // requieren Chromium o un archivo de salida — no tiene sentido "previsualizar"
 // ninguno de los dos como texto en una tool call.
-func registerPreviewTool(server *sdkmcp.Server, logger util.Logger) {
+//
+// defaultLang es el --default-lang de `doclang mcp`: el idioma de un
+// documento que no declara lang: (ver generator.RenderHTMLPreviewWithLang).
+func registerPreviewTool(server *sdkmcp.Server, logger util.Logger, defaultLang string) {
 	sdkmcp.AddTool(server, &sdkmcp.Tool{
 		Name:        "preview",
 		Description: "Parse DocLang source content and return a self-contained HTML preview (CSS embedded), without writing any file to disk.",
@@ -47,7 +50,7 @@ func registerPreviewTool(server *sdkmcp.Server, logger util.Logger) {
 			return res, out, resErr
 		}
 
-		astNode, parseDiags, err := parseSource(logger, in.Source)
+		astNode, parseDiags, err := parseSource(logger, in.Source, defaultLang)
 		if err != nil || astNode == nil || hasErrorDiagnostic(parseDiags) {
 			out := previewError{Diagnostics: parseDiags}
 			if err != nil {
@@ -58,7 +61,7 @@ func registerPreviewTool(server *sdkmcp.Server, logger util.Logger) {
 		}
 
 		gen := generator.New(logger)
-		html := gen.RenderHTMLPreview(astNode, in.Theme)
+		html := gen.RenderHTMLPreviewWithLang(astNode, in.Theme, defaultLang)
 
 		// nil en vez de un string crudo: structuredContent se tipa como
 		// objeto en el spec de MCP (ver el mismo comentario en

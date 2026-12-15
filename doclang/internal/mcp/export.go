@@ -128,6 +128,8 @@ type exportConfig struct {
 	// allowRemoteImages es Options.AllowRemoteImages: sin él, la opción
 	// allowRemoteImages del cliente se ignora.
 	allowRemoteImages bool
+	// defaultLang es Options.DefaultLang.
+	defaultLang string
 }
 
 // registerExportTool registra el tool "export": escribe DOCX, PDF o HTML de
@@ -334,6 +336,7 @@ func generateExport(ctx context.Context, logger util.Logger, cfg exportConfig, i
 		SourceDir:    baseDir,
 		ThemeName:    in.Theme,
 		ThemeTrusted: false, // input de un cliente MCP, aunque ya validado
+		DefaultLang:  cfg.defaultLang,
 	})
 	if err != nil {
 		var diagErr *pipeline.DiagnosticsError

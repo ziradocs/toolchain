@@ -61,8 +61,10 @@ type DOCXGenerator struct {
 	sourceDir string
 	// ctx es GeneratorOptions.Ctx de la generación en curso; ver runCtx.
 	ctx context.Context
-	// lang es el lang: del front matter; decide el idioma de los marcadores
-	// de contenido no disponible (docx_unavailable.go).
+	// lang es el lang: del front matter o, si no lo declara, --default-lang
+	// (documentLang); decide el idioma de los marcadores de contenido no
+	// disponible (docx_unavailable.go), de las etiquetas Figura/Tabla, del
+	// título del índice y el idioma que declara el DOCX.
 	lang string
 	// inlineImageMaxWidthIn, si es > 0, es el ancho máximo de una imagen
 	// inline mientras se escribe una celda de tabla: el de su columna menos
@@ -220,9 +222,8 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	}
 	defer func() { _ = os.RemoveAll(tempDir) }()
 	g.tempDir = tempDir
-	if astDoc.FrontMatter != nil {
-		g.lang = astDoc.FrontMatter.Lang
-	}
+	// El lang: del front matter o, sin él, --default-lang (ver documentLang).
+	g.lang = documentLang(astDoc, opts.DefaultLang)
 
 	themeName := resolveDOCXThemeName(astDoc, opts)
 	g.logger.Info("DOCX", "Using theme: %s", themeName)
@@ -270,8 +271,7 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 		}
 		_ = doc.SetMetadata(meta)
 	}
-	if astDoc.FrontMatter != nil {
-
+	if g.lang != "" {
 		// Idioma de revisión del documento (issue #62/#63 prerequisito): sin
 		// esto, un .doclang con `lang: fr` producía un .docx sin idioma
 		// declarado — Word usa el idioma del sistema para ortografía/lectura
@@ -290,11 +290,13 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 		// hacer sin un campo de idioma por-run (issue #63, aparte); para un
 		// documento de un solo script no cambia nada — Word solo aplica el
 		// slot que corresponde al script real presente.
-		if astDoc.FrontMatter.Lang != "" {
-			lang := astDoc.FrontMatter.Lang
-			if err := doc.SetLanguage(&domain.Language{Val: lang, EastAsia: lang, Bidi: lang}); err != nil {
-				g.logger.Warn("DOCX: failed to set document language %q: %v", lang, err)
-			}
+		//
+		// g.lang es el lang: del front matter o, si no lo declara,
+		// --default-lang (documentLang): sin ninguno de los dos el documento
+		// sigue sin idioma declarado, como siempre.
+		lang := g.lang
+		if err := doc.SetLanguage(&domain.Language{Val: lang, EastAsia: lang, Bidi: lang}); err != nil {
+			g.logger.Warn("DOCX: failed to set document language %q: %v", lang, err)
 		}
 	}
 
@@ -328,11 +330,7 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	// ningún efecto en DOCX).
 	if opts.TOC {
 		tocEntries := g.collectHeadings(astDoc, opts.Numbering)
-		lang := ""
-		if astDoc.FrontMatter != nil {
-			lang = astDoc.FrontMatter.Lang
-		}
-		if err := g.renderTOC(doc, tocEntries, lang); err != nil {
+		if err := g.renderTOC(doc, tocEntries, g.lang); err != nil {
 			return fmt.Errorf("error rendering TOC: %w", err)
 		}
 	}

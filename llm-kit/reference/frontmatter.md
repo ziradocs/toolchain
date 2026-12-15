@@ -21,6 +21,12 @@ To title a build without editing the source, use `doclang build --title
 a frontmatter: it sets the title wherever `title:` would, wins over a
 frontmatter `title:`, and turns nothing else on.
 
+A DocLang document without `lang:` is built as Spanish (`<html lang="es">`,
+"Figura 1"). `doclang build --default-lang en` (or `doclang mcp
+--default-lang en`) sets the language of such documents without editing
+them, not even in Markdown output, which gets no `lang:` from the flag; a
+frontmatter `lang:` wins over the flag.
+
 ## Recognized fields (the only ones that do anything)
 
 ```yaml
