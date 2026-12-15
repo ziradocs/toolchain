@@ -94,6 +94,20 @@ type DOCXGenerator struct {
 	// docx_hyperlinks.go).
 	anchorLinks   []docxAnchorLink
 	anchorTargets []docxAnchorTarget
+	// tocEntries son las entradas del índice escrito, que finishDOCXPackage
+	// reparte en un párrafo por entrada (ver renderTOC); nil sin índice.
+	tocEntries []TOCEntry
+	// tocBreakAfter pide el salto de página después del índice (ver
+	// renderTOC y addTOCPageBreak).
+	tocBreakAfter bool
+	// styleSizes es el tamaño (medios puntos) que applyDocumentStyles dio a
+	// cada estilo; finishDOCXPackage lo escribe cuando docxgo lo omite (ver
+	// restoreDefaultSizes).
+	styleSizes map[string]int
+	// styleLines es el interlineado mínimo (twips) de cada estilo que lo
+	// lleva (los niveles del índice); finishDOCXPackage lo escribe, porque
+	// docxgo no escribe el interlineado de un estilo.
+	styleLines map[string]int
 }
 
 // runCtx es el contexto de la generación en curso, o Background fuera de
@@ -259,8 +273,11 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 
 	// Crear documento con docxgo v2
 	doc := docx.NewDocument()
+	// Los márgenes del tema van antes de medir la caja de texto, a la que
+	// se ajustan las figuras.
+	g.applyPageMargins(doc)
 	g.contentWidthIn, g.contentHeightIn = docxContentBoxInches(doc)
-	g.applyHeadingStyleWeights(doc)
+	g.applyDocumentStyles(doc)
 
 	// Configurar metadata. El dc:title sigue la misma regla que el <title>
 	// del HTML y el /Title del PDF (ver DocumentTitle).
@@ -328,9 +345,11 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	// Renderizar TOC (opts.TOC, issue #115 follow-up: antes se emitía
 	// incondicionalmente, así que `--toc=false`/`toc: false` no tenían
 	// ningún efecto en DOCX).
+	g.tocEntries = nil
+	g.tocBreakAfter = false
 	if opts.TOC {
-		tocEntries := g.collectHeadings(astDoc, opts.Numbering)
-		if err := g.renderTOC(doc, tocEntries, g.lang); err != nil {
+		tocEntries := docxTOCEntriesToDepth(g.collectHeadings(astDoc, opts.Numbering), docxTOCDepth(opts.TOCDepth))
+		if err := g.renderTOC(doc, tocEntries, g.lang, g.style.TOCBreakAfter && len(astDoc.ContentBlocks) > 0); err != nil {
 			return fmt.Errorf("error rendering TOC: %w", err)
 		}
 	}
@@ -386,8 +405,19 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	// asigna al guardar (ver docx_hyperlinks.go).
 	g.resolveAnchorLinks(doc)
 
-	// Guardar documento
-	if err := doc.SaveAs(outputFile); err != nil {
+	// Guardar documento. docxgo arma el paquete en memoria y
+	// finishDOCXPackage le agrega lo que docxgo no escribe (interlineado
+	// por defecto, índice por niveles, tabla de fuentes y fuentes
+	// incrustadas; ver docx_package.go) antes de escribirlo.
+	var buf bytes.Buffer
+	if _, err := doc.WriteTo(&buf); err != nil {
+		return fmt.Errorf("failed to save DOCX: %w", err)
+	}
+	pkg, err := g.finishDOCXPackage(buf.Bytes())
+	if err != nil {
+		return fmt.Errorf("failed to save DOCX: %w", err)
+	}
+	if err := os.WriteFile(outputFile, pkg, 0o666); err != nil {
 		return fmt.Errorf("failed to save DOCX: %w", err)
 	}
 
@@ -528,7 +558,7 @@ func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatt
 	case plan.hoistedBlock >= 0:
 		// Sigue siendo el Heading1 de su sección (el panel de navegación y
 		// el TOC lo leen), con el tamaño y el peso del título.
-		if err := g.renderHeadingParagraph(doc, plan.headingText, plan.headingAnchor, g.style.TitleSize, g.style.TitleBold, 0, g.parseTwips(g.style.H1SpaceAfter)/2); err != nil {
+		if err := g.renderHeadingParagraph(doc, plan.headingText, plan.headingAnchor, g.style.TitleSize, cssTitleLineHeight, g.style.TitleBold, 0, g.parseTwips(g.style.H1SpaceAfter)/2); err != nil {
 			return err
 		}
 	case plan.omitTitle:
@@ -542,6 +572,9 @@ func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatt
 		}
 		if err := p.SetSpacingAfter(g.parseTwips(g.style.H1SpaceAfter) / 2); err != nil {
 			return fmt.Errorf("invalid spacing after: %w", err)
+		}
+		if err := g.setHeadingLineSpacing(p, cssTitleLineHeight, g.style.TitleSize); err != nil {
+			return err
 		}
 		// Markdown en línea y {{variables}}, como el <p class="doc-title">
 		// del HTML (BlockTitleHTML); los saltos de línea de un valor son un
@@ -649,6 +682,7 @@ func (g *DOCXGenerator) renderHeaderFooter(doc domain.Document, hf *ast.HeaderFo
 		if err := renderHeaderFooterZones(header, hf.Header.Text, variables); err != nil {
 			return fmt.Errorf("failed to render header text: %w", err)
 		}
+		g.setRunsFont(header.Paragraphs(), domain.StyleIDHeader)
 	}
 
 	if hf.Footer != nil && hf.Footer.Enabled {
@@ -664,9 +698,42 @@ func (g *DOCXGenerator) renderHeaderFooter(doc domain.Document, hf *ast.HeaderFo
 				return fmt.Errorf("failed to render footer page numbers: %w", err)
 			}
 		}
+		g.setRunsFont(footer.Paragraphs(), domain.StyleIDFooter)
 	}
 
 	return nil
+}
+
+// setRunsFont pone la fuente del cuerpo y el tamaño del encabezado y el pie
+// del PDF (docxChromeHalfPoints) en cada run de paragraphs: el texto del
+// encabezado, del pie y de la numeración va en la fuente del tema, como el
+// resto del documento (antes sus runs no llevaban fuente y Word ponía la
+// suya), y al tamaño del PDF (sin tamaño propio tomaban el del cuerpo).
+//
+// Cada párrafo lleva además el estilo styleID (Header o Footer, a ese mismo
+// tamaño en applyDocumentStyles): el código de un campo (PAGE, NUMPAGES) no
+// lleva tamaño propio y toma el del estilo de su párrafo, y es el que Word le
+// da al resultado al actualizarlo.
+func (g *DOCXGenerator) setRunsFont(paragraphs []domain.Paragraph, styleID string) {
+	size := docxChromeHalfPoints()
+	for _, p := range paragraphs {
+		_ = p.SetStyle(styleID)
+		for _, r := range p.Runs() {
+			_ = r.SetFont(domain.Font{Name: g.style.FontFamily})
+			_ = r.SetSize(size)
+		}
+	}
+}
+
+// docxChromeHalfPoints es el tamaño del encabezado y el pie en medios
+// puntos: el del PDF (pdfChromeFontSize, 10px = 7.5pt), que no depende del
+// tema.
+func docxChromeHalfPoints() int {
+	pt, ok := cssFontSizePt(pdfChromeFontSize, cssRootFontPt)
+	if !ok {
+		return docxHalfPoints(7.5)
+	}
+	return docxHalfPoints(pt)
 }
 
 // renderWatermark rasteriza cfg (issue #179) a un PNG a tamaño de página
@@ -1192,8 +1259,46 @@ func (g *DOCXGenerator) headingEntriesOf(elem ast.Element) []TOCEntry {
 	return entries
 }
 
-// renderTOC renderiza la tabla de contenidos (placeholder por ahora, TOC real después)
-func (g *DOCXGenerator) renderTOC(doc domain.Document, entries []TOCEntry, lang string) error {
+// docxTOCDepth es el nivel más profundo del índice: el de --toc-depth/
+// toc.depth, que el pipeline siempre pasa (3 por defecto). 0 es un llamador
+// de librería que no lo fijó y toma el mismo 3.
+func docxTOCDepth(depth int) int {
+	if depth <= 0 {
+		return 3
+	}
+	return min(depth, 6)
+}
+
+// docxTOCEntriesToDepth deja las entradas del índice hasta el nivel depth,
+// las mismas que el índice del HTML y del PDF (extractSubsections en core:
+// el título de la sección es el nivel 1 y depth es el encabezado más
+// profundo). Antes el DOCX listaba hasta h4 con cualquier profundidad.
+func docxTOCEntriesToDepth(entries []TOCEntry, depth int) []TOCEntry {
+	out := entries[:0:0]
+	for _, e := range entries {
+		if e.Level <= depth {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// renderTOC escribe el índice: su título y un campo TOC de Word cuyo
+// resultado guardado son las entradas, un párrafo por entrada con el estilo
+// TOC1 a TOC6 de su nivel (sangría, peso y color por nivel, como el índice
+// del PDF). Word lo reconstruye con esos mismos estilos al actualizarlo.
+//
+// docxgo escribe el resultado de un campo dentro de un solo párrafo, así que
+// aquí el campo lleva las entradas separadas por saltos de línea y
+// finishDOCXPackage las reparte en un párrafo cada una (expandTOCField, con
+// g.tocEntries).
+//
+// breakAfter (DOCXStyle.TOCBreakAfter: sí por defecto, o lo que diga
+// --doclang-toc-break-after) hace que la primera sección empiece en una
+// hoja nueva: finishDOCXPackage le pone
+// w:pageBreakBefore al primer párrafo después del índice (ver
+// addTOCPageBreak).
+func (g *DOCXGenerator) renderTOC(doc domain.Document, entries []TOCEntry, lang string, breakAfter bool) error {
 	if len(entries) == 0 {
 		return nil
 	}
@@ -1201,6 +1306,8 @@ func (g *DOCXGenerator) renderTOC(doc domain.Document, entries []TOCEntry, lang 
 	// Un solo título, en el idioma del documento (ver docxTOCTitle). Antes
 	// salía "Tabla de Contenidos" y, debajo, el resultado provisional del
 	// campo de docxgo, "Table of Contents": dos títulos, uno en inglés.
+	// Como el h2 del índice del HTML: 1.25em, seminegrita, en la fuente de
+	// los títulos y el color de --doclang-toc-title-color.
 	p, err := doc.AddParagraph()
 	if err != nil {
 		return err
@@ -1217,11 +1324,11 @@ func (g *DOCXGenerator) renderTOC(doc domain.Document, entries []TOCEntry, lang 
 		return err
 	}
 	_ = r.SetText(docxTOCTitle(lang))
-	if err := r.SetSize(g.parseSize(g.style.H2Size)); err != nil {
+	if err := r.SetSize(docxHalfPoints(cssTOCTitleSize * g.style.BodySizePt)); err != nil {
 		return fmt.Errorf("invalid font size: %w", err)
 	}
-	_ = r.SetColor(g.parseColor(g.style.H2Color))
-	_ = r.SetFont(domain.Font{Name: g.style.FontFamily})
+	_ = r.SetColor(g.parseColor(g.style.TOCTitleColor))
+	_ = r.SetFont(domain.Font{Name: g.style.HeadingFontFamily})
 	_ = r.SetBold(true)
 
 	// Campo de TOC real (Word generará el TOC automáticamente)
@@ -1241,35 +1348,28 @@ func (g *DOCXGenerator) renderTOC(doc domain.Document, entries []TOCEntry, lang 
 	// vendido) NO lee las claves "o"/"h"/"z"/"u" que este código tenía
 	// antes (los caracteres del switch de Word) — lee "levels" para el
 	// \o, y \h/\z/\u salen SIEMPRE hardcodeados sin importar qué se pase.
-	// Un mapa con clave "o" es un no-op silencioso: el field generado
-	// siempre terminaba con el default "1-3" de la librería, sin importar
-	// qué dijera este mapa — confirmado corriendo el generador real y
-	// grepeando el \o del document.xml resultante. "levels" es la única
-	// clave que buildTOCCode efectivamente consulta.
+	// "levels" es la única clave que buildTOCCode efectivamente consulta.
 	//
-	// El valor en sí, "1-4": H1-H3 mapean 1:1 a outline 1-3, pero Level 4
-	// Y TAMBIÉN 5/6 (degradados a StyleIDHeading4 en renderHeading, sin
-	// estilo H5/H6 propio) usan el estilo Heading4 = outline 4. Si se
-	// quedara en el default "1-3" de la librería, Word ocultaría esos
-	// headings del TOC real en cuanto el usuario lo actualice (clic
-	// derecho → Actualizar campo, o F9) o abra el documento, aunque el
-	// placeholder estático (collectHeadings) sí los liste — las dos
-	// vistas del TOC divergirían entre sí.
+	// El valor: los niveles del índice estático (docxTOCEntriesToDepth),
+	// para que Word, al actualizar el campo, liste lo mismo. Cada nivel de
+	// título tiene su estilo, de Heading1 a Heading6 (renderHeading).
+	levels := 1
+	for _, e := range entries {
+		levels = max(levels, min(e.Level, 6))
+	}
 	tocSwitches := map[string]string{
-		"levels": "1-4",
+		"levels": fmt.Sprintf("1-%d", levels),
 	}
 	tocField := docx.NewTOCField(tocSwitches)
 
-	// Resultado provisional del campo: las entradas, una por línea y con
-	// sangría por nivel, hasta que Word reconstruya el campo (por defecto
-	// sigue sucio, así que Word ofrece actualizarlo al abrir; con
-	// SkipFieldUpdateOnOpen no se marca y Word abre sin preguntar; en ambos
-	// casos F9 o "Actualizar campo" lo reconstruyen). Antes las
-	// entradas iban en párrafos sueltos DESPUÉS del campo, así que al
-	// actualizarlo en Word quedaban duplicadas debajo del TOC real.
+	// Resultado provisional del campo: las entradas, una por línea, hasta
+	// que finishDOCXPackage las reparte en párrafos (ver arriba). Por
+	// defecto el campo sigue sucio, así que Word ofrece actualizarlo al
+	// abrir; con SkipFieldUpdateOnOpen no se marca y Word abre sin
+	// preguntar; en ambos casos F9 o "Actualizar campo" lo reconstruyen.
 	lines := make([]string, len(entries))
 	for i, entry := range entries {
-		lines[i] = strings.Repeat("    ", max(entry.Level-1, 0)) + entry.Title
+		lines[i] = entry.Title
 	}
 	if f, ok := tocField.(interface{ SetResult(string) }); ok {
 		f.SetResult(strings.Join(lines, "\n"))
@@ -1283,12 +1383,18 @@ func (g *DOCXGenerator) renderTOC(doc domain.Document, entries []TOCEntry, lang 
 		return fmt.Errorf("invalid font size: %w", err)
 	}
 	_ = tocRun.SetFont(domain.Font{Name: g.style.FontFamily})
-	_ = tocRun.SetColor(g.parseColor(g.style.TextColor))
+	_ = tocRun.SetColor(g.parseColor(g.style.TOCLinkColor))
 
 	if err := tocRun.AddField(tocField); err != nil {
 		return err
 	}
+	g.tocEntries = entries
 	g.logger.Info("DOCX", "📑 TOC field added - Word rebuilds it on open (or press F9)")
+
+	g.tocBreakAfter = breakAfter
+	if breakAfter {
+		return nil
+	}
 
 	// Espacio después del TOC
 	spacer, err := doc.AddParagraph()
@@ -1310,49 +1416,17 @@ func sectionHeadingText(title string, num int) string {
 	return title
 }
 
-// applyHeadingStyleWeights quita la negrita de los estilos Heading1 a
-// Heading4 de docxgo cuando el tema pide un nivel sin negrita. Esos estilos
-// nacen en negrita y run.SetBold(false) no escribe nada en el run, así que
-// el run heredaba la negrita del estilo. Sin negrita en el estilo, cada run
-// del encabezado la trae explícita (SetBold(true)) o no la tiene. Heading1
-// lo comparten h1 y el título elevado al bloque de título; Heading4, h4 y
-// los niveles 5 y 6. Con todos los niveles en negrita (los temas de
-// fábrica) los estilos no se tocan.
-func (g *DOCXGenerator) applyHeadingStyleWeights(doc domain.Document) {
-	for _, h := range []struct {
-		id   string
-		bold bool
-	}{
-		{domain.StyleIDHeading1, g.style.H1Bold && g.style.TitleBold},
-		{domain.StyleIDHeading2, g.style.H2Bold},
-		{domain.StyleIDHeading3, g.style.H3Bold},
-		{domain.StyleIDHeading4, g.style.H4Bold},
-	} {
-		if h.bold {
-			continue
-		}
-		st, err := doc.StyleManager().GetStyle(h.id)
-		if err != nil {
-			g.logger.Warn("DOCX: style %s not found: %v", h.id, err)
-			continue
-		}
-		if ps, ok := st.(domain.ParagraphStyle); ok {
-			_ = ps.SetBold(false)
-		}
-	}
-}
-
 // renderSectionHeading escribe el encabezado de una sección como Heading1
 // nativo de Word: es lo que lee el panel de navegación y el campo TOC.
 // anchor es su id en el HTML, el destino de un link #anchor.
 func (g *DOCXGenerator) renderSectionHeading(doc domain.Document, text, anchor string) error {
-	return g.renderHeadingParagraph(doc, text, anchor, g.style.H1Size, g.style.H1Bold, g.parseTwips(g.style.H1SpaceBefore), g.parseTwips(g.style.H1SpaceAfter))
+	return g.renderHeadingParagraph(doc, text, anchor, g.style.H1Size, cssH1LineHeight, g.style.H1Bold, g.parseTwips(g.style.H1SpaceBefore), g.parseTwips(g.style.H1SpaceAfter))
 }
 
 // renderHeadingParagraph es renderSectionHeading con el tamaño, la negrita y
 // el espacio antes y después dados: el encabezado elevado al bloque de título
 // lleva el tamaño y el peso del título.
-func (g *DOCXGenerator) renderHeadingParagraph(doc domain.Document, text, anchor, size string, bold bool, before, after int) error {
+func (g *DOCXGenerator) renderHeadingParagraph(doc domain.Document, text, anchor, size string, lineHeight float64, bold bool, before, after int) error {
 	p, err := doc.AddParagraph()
 	if err != nil {
 		return err
@@ -1366,6 +1440,9 @@ func (g *DOCXGenerator) renderHeadingParagraph(doc domain.Document, text, anchor
 	if err := p.SetSpacingAfter(after); err != nil {
 		return fmt.Errorf("invalid spacing after: %w", err)
 	}
+	if err := g.setHeadingLineSpacing(p, lineHeight, size); err != nil {
+		return err
+	}
 
 	r, err := p.AddRun()
 	if err != nil {
@@ -1376,10 +1453,24 @@ func (g *DOCXGenerator) renderHeadingParagraph(doc domain.Document, text, anchor
 		return fmt.Errorf("invalid font size: %w", err)
 	}
 	_ = r.SetColor(g.parseColor(g.style.H1Color))
-	_ = r.SetFont(domain.Font{Name: g.style.FontFamily})
+	_ = r.SetFont(domain.Font{Name: g.style.HeadingFontFamily})
 	_ = r.SetBold(bold)
 
 	// TODO: Agregar bookmark para TOC
+	return nil
+}
+
+// setHeadingLineSpacing da a un título el interlineado de su nivel en el CSS
+// (lineHeight, en veces su tamaño size en medios puntos) como mínimo: sin
+// esto heredaba el del cuerpo, que es más abierto.
+func (g *DOCXGenerator) setHeadingLineSpacing(p domain.Paragraph, lineHeight float64, size string) error {
+	pt := float64(g.parseSize(size)) / 2
+	if pt <= 0 {
+		return nil
+	}
+	if err := p.SetLineSpacing(domain.LineSpacing{Rule: domain.LineSpacingAtLeast, Value: docxLineTwips(lineHeight, pt)}); err != nil {
+		return fmt.Errorf("invalid line spacing: %w", err)
+	}
 	return nil
 }
 
@@ -1647,6 +1738,7 @@ func (g *DOCXGenerator) renderHeadingWithImageAlts(doc domain.Document, text str
 	var size, color string
 	var bold bool
 	var spaceBefore, spaceAfter string
+	lineHeight := cssH4LineHeight // h4, y los niveles 5 y 6 con su estilo
 
 	switch level {
 	case 1:
@@ -1657,6 +1749,7 @@ func (g *DOCXGenerator) renderHeadingWithImageAlts(doc domain.Document, text str
 		// fuera del título de sección), así que ahora se usa.
 		styleID = string(domain.StyleIDHeading1)
 		size = g.style.H1Size
+		lineHeight = cssH1LineHeight
 		color = g.style.H1Color
 		bold = g.style.H1Bold
 		spaceBefore = g.style.H1SpaceBefore
@@ -1664,6 +1757,7 @@ func (g *DOCXGenerator) renderHeadingWithImageAlts(doc domain.Document, text str
 	case 2:
 		styleID = string(domain.StyleIDHeading2)
 		size = g.style.H2Size
+		lineHeight = cssH2LineHeight
 		color = g.style.H2Color
 		bold = g.style.H2Bold
 		spaceBefore = g.style.H2SpaceBefore
@@ -1671,6 +1765,7 @@ func (g *DOCXGenerator) renderHeadingWithImageAlts(doc domain.Document, text str
 	case 3:
 		styleID = string(domain.StyleIDHeading3)
 		size = g.style.H3Size
+		lineHeight = cssH3LineHeight
 		color = g.style.H3Color
 		bold = g.style.H3Bold
 		spaceBefore = g.style.H3SpaceBefore
@@ -1684,13 +1779,14 @@ func (g *DOCXGenerator) renderHeadingWithImageAlts(doc domain.Document, text str
 		spaceAfter = g.style.H4SpaceAfter
 	default:
 		// level 5/6 (Level tope en 6, ver document_flex.go's parseSubsectionHeader):
-		// docx_styles.go no define un H5/H6 propio en ningún tema. Antes de
-		// wirear Level, un <h5>/<h6>/`#####` nunca matcheaba ninguno de los
-		// regexes (solo existían para h2/h3/h4) y siempre caía a párrafo
-		// normal, perdiendo la semántica de heading por completo. Degradar
-		// al estilo de H4 (el más profundo definido) preserva al menos esa
-		// semántica en vez de un styleID vacío con tamaño/color en cero.
-		styleID = string(domain.StyleIDHeading4)
+		// docx_styles.go no define un H5/H6 propio en ningún tema, así que
+		// llevan el formato de H4 (el más profundo definido), pero con su
+		// propio estilo, Heading5 o Heading6 (niveles de esquema 4 y 5): el
+		// índice y el panel de navegación de Word los ponen debajo de un h4.
+		styleID = string(domain.StyleIDHeading5)
+		if level >= 6 {
+			styleID = string(domain.StyleIDHeading6)
+		}
 		size = g.style.H4Size
 		color = g.style.H4Color
 		bold = g.style.H4Bold
@@ -1704,6 +1800,9 @@ func (g *DOCXGenerator) renderHeadingWithImageAlts(doc domain.Document, text str
 	}
 	if err := p.SetSpacingAfter(g.parseTwips(spaceAfter)); err != nil {
 		return fmt.Errorf("invalid spacing after: %w", err)
+	}
+	if err := g.setHeadingLineSpacing(p, lineHeight, size); err != nil {
+		return err
 	}
 
 	if err := g.renderHeadingInline(p, text, imageAlts, size, color, bold); err != nil {
@@ -1826,7 +1925,7 @@ func (g *DOCXGenerator) renderHeadingInline(p domain.Paragraph, html string, ima
 			return fmt.Errorf("invalid font size: %w", err)
 		}
 		_ = r.SetColor(g.parseColor(color))
-		_ = r.SetFont(domain.Font{Name: g.style.FontFamily})
+		_ = r.SetFont(domain.Font{Name: g.style.HeadingFontFamily})
 		if top.bold {
 			_ = r.SetBold(true)
 		}
@@ -2851,6 +2950,10 @@ func (g *DOCXGenerator) renderCodeLines(doc domain.Document, content string) err
 		}
 		if err := p.SetShading(bg); err != nil {
 			return fmt.Errorf("invalid code block shading: %w", err)
+		}
+		// El line-height de pre en el CSS (1.5) sobre el tamaño del código.
+		if err := p.SetLineSpacing(domain.LineSpacing{Rule: domain.LineSpacingAtLeast, Value: docxLineTwips(cssCodeLineHeight, float64(g.parseSize(g.style.FontSizeCode))/2)}); err != nil {
+			return fmt.Errorf("invalid line spacing: %w", err)
 		}
 		if keepTogether && i < len(lines)-1 {
 			if err := p.SetKeepNext(true); err != nil {

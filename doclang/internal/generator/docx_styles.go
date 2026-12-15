@@ -71,6 +71,40 @@ type DOCXStyle struct {
 	QuoteColor       string
 	QuoteBg          string
 
+	// Tipografía, márgenes e índice del tema (applyThemeTypography; los
+	// valores de arriba de un tema embebido son el punto de partida).
+	//
+	// BodySizePt y los *SizePt son los tamaños sin redondear a medios
+	// puntos, para calcular de ellos los interlineados.
+	BodySizePt  float64
+	TitleSizePt float64
+	H1SizePt    float64
+	H2SizePt    float64
+	H3SizePt    float64
+	H4SizePt    float64
+	// HeadingFontFamily es la fuente de los títulos (--doclang-font-heading
+	// o, sin ella, la del cuerpo).
+	HeadingFontFamily string
+	// Las pilas CSS completas de cada fuente, para describirlas en
+	// fontTable.xml (docx_fonts.go).
+	BodyFontStack    string
+	HeadingFontStack string
+	CodeFontStack    string
+	// BodyLineTwips es el interlineado mínimo del cuerpo en twips
+	// (lineRule="atLeast", ver docxLineTwips); 0 es el sencillo de Word.
+	BodyLineTwips int
+	// PageMargins son los márgenes de la hoja en twips: arriba, derecha,
+	// abajo, izquierda. Ceros: los de docxgo.
+	PageMargins [4]int
+	// Colores del índice: su título, el primer nivel y los demás.
+	TOCTitleColor string
+	TOCLinkColor  string
+	TOCSubColor   string
+	// TOCBreakAfter es el salto de página después del índice: sin
+	// --doclang-toc-break-after, sí; con ella, solo con page, always, left,
+	// right, recto o verso.
+	TOCBreakAfter bool
+
 	// Avisos (bloques especiales), uno por tipo. Un tipo desconocido usa
 	// el de info.
 	CalloutInfo    DOCXCallout
@@ -394,10 +428,15 @@ func GetStyleForTheme(themeName string, logger util.Logger) DOCXStyle {
 	}
 }
 
-// callout son los colores del aviso de tipo kind (un tipo desconocido usa
-// los de info).
+// callout son los colores del aviso de tipo kind (un details es neutro y
+// un tipo desconocido usa los de info).
 func (s DOCXStyle) callout(kind string) DOCXCallout {
 	switch kind {
+	case "details":
+		// Un details no tiene colores propios en el CSS: .alert sin regla
+		// de tipo, con la barra en el color del texto (currentColor), sin
+		// fondo y el texto del cuerpo.
+		return DOCXCallout{Bar: s.TextColor, Label: s.TextColor}
 	case "warning":
 		return s.CalloutWarning
 	case "danger":

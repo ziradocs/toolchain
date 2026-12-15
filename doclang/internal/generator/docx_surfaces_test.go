@@ -532,7 +532,7 @@ func TestDOCXTable_LongWordsDoNotSplit(t *testing.T) {
 	if len(widths) != 5 {
 		t.Fatalf("want 5 grid columns, got %v", widths)
 	}
-	half, _ := strconv.Atoi(GetStyleForTheme("professional", newTestLogger()).FontSizeBase)
+	half, _ := strconv.Atoi(resolveDOCXStyle("professional", GeneratorOptions{Theme: "professional"}, newTestLogger()).FontSizeBase)
 	for col, word := range map[int]string{2: "Administración", 4: "Pendiente"} {
 		if need := docxWordMinWidth(word, half, docxBodyCharEm); widths[col] < need {
 			t.Errorf("column %d is %d twips, narrower than %q (%d)", col, widths[col], word, need)

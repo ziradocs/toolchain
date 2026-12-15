@@ -19,9 +19,11 @@ import (
 // Los temas embebidos (professional, academic, technical, page-view) tienen un
 // DOCXStyle cableado en docx_styles.go. Un tema externo (JSON cargado por
 // themes/document/loader.go) solo trae variables CSS --doclang-*; aquí se
-// traducen a un DOCXStyle partiendo de professional. Tamaños y espaciados no
-// se derivan del tema: salen de professional. Las negritas del título y de
-// h1 a h4 salen de los pesos del tema (docxBoldFromWeight).
+// traducen sus colores y fuentes a un DOCXStyle partiendo de professional.
+// La tipografía (tamaños, interlineado, pesos, fuente de los títulos) y los
+// márgenes salen de las variables del tema, con los respaldos del CSS, en
+// docx_typography.go; los espaciados antes y después de cada bloque, de
+// professional.
 //
 // Los valores terminan interpolados en XML de Word, así que nada pasa sin
 // sanearse: los colores solo se aceptan como #rgb o #rrggbb, las fuentes
@@ -310,23 +312,8 @@ func styleFromThemeVariables(vars map[string]string, logger util.Logger) DOCXSty
 		}
 	}
 
-	// Pesos del título y de h1 a h4 (docxBoldFromWeight).
-	for _, w := range []struct {
-		dst  *bool
-		name string
-	}{
-		{&style.TitleBold, "--doclang-title-weight"},
-		{&style.H1Bold, "--doclang-h1-weight"},
-		{&style.H2Bold, "--doclang-h2-weight"},
-		{&style.H3Bold, "--doclang-h3-weight"},
-		{&style.H4Bold, "--doclang-h4-weight"},
-	} {
-		if v, ok := vars[w.name]; ok {
-			if bold, ok := docxBoldFromWeight(w.name, v); ok {
-				*w.dst = bold
-			}
-		}
-	}
+	// Los pesos del título y de h1 a h4, los tamaños y la fuente de los
+	// títulos los pone applyThemeTypography, también para los embebidos.
 
 	// Cita: barra y texto, con o sin fondo. --doclang-blockquote-* es lo que
 	// lee el CSS del documento; --doclang-quote-* lo que definen los temas
@@ -435,11 +422,18 @@ func themeSurface(vars map[string]string, bg, fg, bar *string, keep []string, bg
 
 // resolveDOCXStyle elige el estilo: variables del tema para un tema externo,
 // el estilo cableado por nombre para los embebidos.
+//
+// La tipografía, los márgenes y los colores del índice salen en los dos casos
+// de las variables del tema, como en su PDF (applyThemeTypography).
 func resolveDOCXStyle(themeName string, opts GeneratorOptions, logger util.Logger) DOCXStyle {
+	var style DOCXStyle
 	if usesThemeVariables(opts) {
-		return styleFromThemeVariables(opts.ThemeVariables, logger)
+		style = styleFromThemeVariables(opts.ThemeVariables, logger)
+	} else {
+		style = GetStyleForTheme(themeName, logger)
 	}
-	return GetStyleForTheme(themeName, logger)
+	applyThemeTypography(&style, themeTypographyVars(themeName, opts), logger)
+	return style
 }
 
 // usesThemeVariables dice si el DOCX se estiliza desde las variables del tema.

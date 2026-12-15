@@ -255,7 +255,11 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 // pdfChromeStyle es el estilo del <div> raíz de un header/footer de
 // Chromium: tres zonas repartidas con flex (mismo criterio visual que las
 // tres zonas de HTML/page-view, ver core/renderer/document_html.go).
-const pdfChromeStyle = `font-size:10px; width:100%; padding:0 10mm; box-sizing:border-box; display:flex; justify-content:space-between;`
+const pdfChromeStyle = `font-size:` + pdfChromeFontSize + `; width:100%; padding:0 10mm; box-sizing:border-box; display:flex; justify-content:space-between;`
+
+// pdfChromeFontSize es el tamaño de la letra del encabezado y el pie del
+// PDF. El DOCX usa el mismo (docxChromeHalfPoints).
+const pdfChromeFontSize = "10px"
 
 // pdfBlankChromeTemplate es el HeaderTemplate/FooterTemplate que se usa
 // cuando ese lado no debe imprimir nada VISIBLE, pero DisplayHeaderFooter
@@ -279,7 +283,7 @@ const pdfBlankChromeTemplate = `<span></span>`
 // propio default.
 func buildPDFHeaderTemplate(header *ast.HeaderConfig, docTitle string, variables map[string]interface{}) string {
 	if header == nil {
-		return fmt.Sprintf(`<div style="font-size:10px; text-align:center; width:100%%;">%s</div>`, renderer.EscapeHTML(docTitle))
+		return fmt.Sprintf(`<div style="font-size:%s; text-align:center; width:100%%;">%s</div>`, pdfChromeFontSize, renderer.EscapeHTML(docTitle))
 	}
 	if html := pdfChromeZonesHTML(header.Text, nil, variables); html != "" {
 		return html
@@ -292,7 +296,7 @@ func buildPDFHeaderTemplate(header *ast.HeaderConfig, docTitle string, variables
 // Chromium reconoce (pageNumber/totalPages) — ver pdfPageNumberHTML.
 func buildPDFFooterTemplate(footer *ast.FooterConfig, variables map[string]interface{}) string {
 	if footer == nil {
-		return `<div style="font-size:10px; text-align:center; width:100%;"><span class="pageNumber"></span> / <span class="totalPages"></span></div>`
+		return `<div style="font-size:` + pdfChromeFontSize + `; text-align:center; width:100%;"><span class="pageNumber"></span> / <span class="totalPages"></span></div>`
 	}
 	if html := pdfChromeZonesHTML(footer.Text, footer.PageNumbers, variables); html != "" {
 		return html

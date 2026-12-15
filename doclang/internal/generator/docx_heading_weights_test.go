@@ -253,7 +253,7 @@ func TestDOCXExternalTheme_RejectedOrEmptyWeight(t *testing.T) {
 	vars["--doclang-h1-weight"] = "700; } h1 { color: red"
 	vars["--doclang-h2-weight"] = ""
 	vars["--doclang-h3-weight"] = "600px"
-	style := styleFromThemeVariables(vars, newTestLogger())
+	style := resolveDOCXStyle("mi-tema-externo", externalOpts(vars), newTestLogger())
 	if !style.TitleBold || !style.H1Bold {
 		t.Errorf("TitleBold=%v H1Bold=%v, want true, true", style.TitleBold, style.H1Bold)
 	}
@@ -274,7 +274,7 @@ func TestDOCXExternalTheme_KeywordAndImportantWeight(t *testing.T) {
 	vars["--doclang-h2-weight"] = "unset"
 	vars["--doclang-h3-weight"] = "300 !important"
 	vars["--doclang-h4-weight"] = "900 !important"
-	style := styleFromThemeVariables(vars, newTestLogger())
+	style := resolveDOCXStyle("mi-tema-externo", externalOpts(vars), newTestLogger())
 	if !style.TitleBold || !style.H1Bold || !style.H2Bold {
 		t.Errorf("TitleBold=%v H1Bold=%v H2Bold=%v, want true (respaldo)", style.TitleBold, style.H1Bold, style.H2Bold)
 	}

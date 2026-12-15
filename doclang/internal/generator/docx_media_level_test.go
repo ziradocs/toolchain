@@ -216,11 +216,18 @@ func TestDOCXGenerator_RenderText_UsesLevelInsteadOfRegex(t *testing.T) {
 			wantPStyle: "Heading3",
 		},
 		{
-			name:       "level 5 degrades explicitly to Heading4 (no H5 style data exists in docx_styles.go)",
+			name:       "level 5 gets Heading5 (outline level 4), with the H4 formatting",
 			level:      5,
 			content:    `<h5 id="deep">Deep</h5>`,
 			wantText:   "Deep",
-			wantPStyle: "Heading4",
+			wantPStyle: "Heading5",
+		},
+		{
+			name:       "level 6 gets Heading6 (outline level 5), with the H4 formatting",
+			level:      6,
+			content:    `<h6 id="deeper">Deeper</h6>`,
+			wantText:   "Deeper",
+			wantPStyle: "Heading6",
 		},
 	}
 

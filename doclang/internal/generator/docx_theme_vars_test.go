@@ -24,12 +24,15 @@ var embeddedDOCXThemes = []string{"professional", "academic", "technical", "page
 // calculadas con el rediseño del DOCX (avisos y citas en bloque, regla bajo
 // el encabezado de tabla, paleta de professional) y recalculadas al agregar
 // TitleBold (true en los cuatro) y TableBottomRule ("" en los cuatro): el
-// golden del document.xml no cambió.
+// golden del document.xml no cambió. Recalculadas otra vez cuando el DOCX
+// tomó la tipografía y los márgenes del tema (docx_typography.go) y al
+// agregar TOCBreakAfter (true en los cuatro: ninguno define
+// --doclang-toc-break-after).
 var embeddedStyleFingerprints = map[string]string{
-	"professional": "f0572bbd1635b116b0e1ec062414163a1fa1d7b4fe22190d3365483472df459e",
-	"academic":     "3aae7b0888abc09c55a83c7eddb5fcff9e60d6aa07018b1bcf27e7b24a03d92b",
-	"technical":    "7456a9bb31fc9bd8de07a9d398e9707e89cdf01ccb524bfe14587fdfc9ecb851",
-	"page-view":    "074c38c65b41ba7bc8e839aac0c50a9e9cfd7a56a6f343fb10d0b3599516fc49",
+	"professional": "41f8c128bdaa9194a74c6d7478505fd9627ffa80a05d55bc9c1d135ca03b88eb",
+	"academic":     "339fb4a10cd6584b6fa0626b4f514a3f6bce25caeb67250c2ab709449fd88a10",
+	"technical":    "9779d932796dbea7afabd7f384fab4e0c6ff5a040927a364a9af1807de8f35be",
+	"page-view":    "ca79ad4c09bf2e2f58f72fd8c667df83c03ed56137898f49866b0110d44f54c2",
 }
 
 func styleFingerprint(s DOCXStyle) string {
@@ -41,8 +44,13 @@ func styleFingerprint(s DOCXStyle) string {
 // regenerado con el rediseño del DOCX tras revisar su diff, y otra vez cuando
 // los avisos y las citas pasaron a ancho fijo: el único cambio fue
 // w:tblLayout fixed en las cinco cajas; la tabla de datos de la muestra
-// sigue en autoajuste), con o sin las variables del tema en las opciones (el
-// pipeline las pasa siempre).
+// sigue en autoajuste), y cuando el DOCX tomó la tipografía y los márgenes
+// del tema: la caja de texto (9412 twips en professional, 9054 en los otros
+// tres), el tamaño de los títulos y del cuerpo de professional (10.5pt) y el
+// interlineado mínimo de títulos y código; y cuando el encabezado y el pie
+// quedaron dentro del margen de la hoja (w:header y w:footer a 576 twips en
+// academic, technical y page-view). Con o sin las variables del tema en las
+// opciones (el pipeline las pasa siempre).
 func TestDOCXEmbeddedThemes_Unchanged(t *testing.T) {
 	for _, name := range embeddedDOCXThemes {
 		theme := document.GetTheme(name)
