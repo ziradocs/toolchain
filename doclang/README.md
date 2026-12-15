@@ -110,10 +110,12 @@ heading.
 an underscore is an error, also with `--lint-only`). A `lang:` in the front matter wins over
 it. Without the flag a document with no `lang:` is Spanish, as always. With it, the value sets
 `<html lang>` in HTML and PDF (and the PDF's `/Lang`), the figure, table and equation labels
-and the `\ref` text (`Figure 2` / `Figura 2`), the "not available" markers, and the language
-the DOCX declares and its table of contents title. It is a default of the environment, not a
-change to the document: Markdown output never gets a `lang:` from it (only a `lang:` written
-in the source is kept), although its `\ref` text follows the language. Labels exist in
+of HTML, PDF and DOCX, the `\ref` text (`Figure 2` / `Figura 2`) in every format, the "not
+available" markers, and the language the DOCX declares and its table of contents title. In
+Markdown output only the `\ref` text follows it: the equation captions (`*Ecuación N*`) and
+the "Table of Contents" title are fixed, as they are with a front matter `lang:`. It is a
+default of the environment, not a change to the document: Markdown output never gets a
+`lang:` from it (only a `lang:` written in the source is kept). Labels exist in
 English and Spanish only: another language (`fr`) keeps the Spanish labels, as a front matter
 `lang: fr` does, and the DOCX table of contents title is translated for es, en, pt, fr, de,
 it, ca and nl. The AST (what `--filter` receives) gets no
