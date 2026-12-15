@@ -349,14 +349,20 @@ func applyThemeTypography(s *DOCXStyle, vars map[string]string, logger util.Logg
 	s.TOCLinkColor = readable("--doclang-toc-link-color", tocLinkLiteral)
 	s.TOCSubColor = readable("--doclang-toc-subsection-color", tocSubsectionLiteral)
 
-	// Salto después del índice: el break-after de .toc al imprimir, auto sin
-	// la variable. Los valores que fuerzan una hoja nueva dan el salto; Word
-	// no distingue la hoja par de la impar en un salto de párrafo.
-	s.TOCBreakAfter = false
-	if v, ok := themeCSSValue(vars, "--doclang-toc-break-after"); ok {
-		switch strings.ToLower(v) {
-		case "page", "always", "left", "right", "recto", "verso":
-			s.TOCBreakAfter = true
+	// Salto después del índice. Sin la variable, el DOCX sí corta la hoja
+	// (un valor por defecto solo de Word: en el PDF, sin ella, break-after
+	// de .toc queda en auto y no corta). Con la variable manda su valor, como
+	// en el PDF: los que fuerzan una hoja nueva dan el salto (Word no
+	// distingue la hoja par de la impar en un salto de párrafo) y cualquier
+	// otro (auto, avoid, o uno que el CSS descarta) lo quita.
+	s.TOCBreakAfter = true
+	if _, set := vars["--doclang-toc-break-after"]; set {
+		s.TOCBreakAfter = false
+		if v, ok := themeCSSValue(vars, "--doclang-toc-break-after"); ok {
+			switch strings.ToLower(v) {
+			case "page", "always", "left", "right", "recto", "verso":
+				s.TOCBreakAfter = true
+			}
 		}
 	}
 }

@@ -403,14 +403,14 @@ func TestDOCXTOC_LevelsHierarchyAndSpacing(t *testing.T) {
 			}
 		}
 
-		// Sin --doclang-toc-break-after (ningún tema embebido lo pone), no hay
-		// salto entre el índice y la primera sección, como en el PDF.
+		// Sin --doclang-toc-break-after (ningún tema embebido lo pone), el
+		// DOCX corta la hoja entre el índice y la primera sección.
 		heading := strings.Index(doc, `<w:pStyle w:val="Heading1">`)
 		if heading < end {
 			t.Fatalf("depth %d: no Heading1 after the TOC", c.depth)
 		}
-		if n := docxBreaksIn(doc[end : heading+strings.Index(doc[heading:], "</w:p>")]); n != 0 {
-			t.Errorf("depth %d: want no page break after the TOC, got %d", c.depth, n)
+		if n := docxBreaksIn(doc[end : heading+strings.Index(doc[heading:], "</w:p>")]); n != 1 {
+			t.Errorf("depth %d: want one page break after the TOC, got %d", c.depth, n)
 		}
 	}
 }
@@ -837,10 +837,12 @@ func professionalWith(extra map[string]string) map[string]string {
 	return vars
 }
 
-// TestDOCXTOC_BreakAfter: --doclang-toc-break-after decide el salto después
-// del índice, como en el PDF. El salto es un w:pageBreakBefore en el primer
-// párrafo después del índice, no un párrafo aparte, y con PageBreaks (salto
-// entre secciones) sigue habiendo uno solo, sin hoja en blanco.
+// TestDOCXTOC_BreakAfter: sin --doclang-toc-break-after el DOCX corta la hoja
+// después del índice (un valor por defecto solo de Word); con la variable
+// manda su valor, como en el PDF: page o always cortan, auto o avoid no. El
+// salto es un w:pageBreakBefore en el primer párrafo después del índice, no
+// un párrafo aparte, y con PageBreaks (salto entre secciones) sigue habiendo
+// uno solo, sin hoja en blanco.
 func TestDOCXTOC_BreakAfter(t *testing.T) {
 	// Con título y la primera sección igual al título, sin contenido: la
 	// sección elevada no escribe nada y, con PageBreaks, su salto queda
@@ -853,11 +855,14 @@ func TestDOCXTOC_BreakAfter(t *testing.T) {
 		pageBreaks bool
 		want       int
 	}{
-		{"sin variable", tipografiaSource, "", false, 0},
-		{"sin variable, page breaks", tipografiaSource, "", true, 0},
+		{"sin variable", tipografiaSource, "", false, 1},
+		{"sin variable, page breaks", tipografiaSource, "", true, 1},
+		{"sin variable, sección elevada y page breaks", hoisted, "", true, 1},
 		{"page", tipografiaSource, "page", false, 1},
 		{"always", tipografiaSource, "always", false, 1},
+		{"auto", tipografiaSource, "auto", false, 0},
 		{"avoid", tipografiaSource, "avoid", false, 0},
+		{"auto, page breaks", tipografiaSource, "auto", true, 0},
 		{"page, page breaks", tipografiaSource, "page", true, 1},
 		{"page, sección elevada y page breaks", hoisted, "page", true, 1},
 	} {

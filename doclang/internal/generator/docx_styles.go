@@ -100,8 +100,9 @@ type DOCXStyle struct {
 	TOCTitleColor string
 	TOCLinkColor  string
 	TOCSubColor   string
-	// TOCBreakAfter es el salto de página después del índice
-	// (--doclang-toc-break-after: page, always, left, right, recto o verso).
+	// TOCBreakAfter es el salto de página después del índice: sin
+	// --doclang-toc-break-after, sí; con ella, solo con page, always, left,
+	// right, recto o verso.
 	TOCBreakAfter bool
 
 	// Avisos (bloques especiales), uno por tipo. Un tipo desconocido usa

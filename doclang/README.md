@@ -589,7 +589,7 @@ DOCX reads these:
 | Headings h1 to h4 | `--doclang-font-heading` (else the body font); sizes `--doclang-h1-size` to `--doclang-h4-size` (`2.5em`, `2em`, `1.5em`, `1.2em` of the body); `--doclang-h1-color` to `--doclang-h4-color`; bold from `--doclang-h1-weight` to `--doclang-h4-weight` |
 | Title | `--doclang-font-heading`, `--doclang-title-size` (`2.5em`), bold from `--doclang-title-weight` (its color is `--doclang-h1-color`) |
 | Page margins | `--doclang-print-page-margin` (else `0.4in`, the PDF's), plus `--doclang-print-padding` (`15mm`) on the left and right; a padding in `em` is relative to the body size, `rem` to 12pt and `%` to the width inside the page margins, as in the print CSS |
-| Table of contents | `--doclang-toc-title-color`, `--doclang-toc-link-color`, `--doclang-toc-subsection-color`; `--doclang-toc-break-after` (`page`, `always`, `left`, `right`, `recto` or `verso`) starts the first section on a new page |
+| Table of contents | `--doclang-toc-title-color`, `--doclang-toc-link-color`, `--doclang-toc-subsection-color`; `--doclang-toc-break-after`: unset, DOCX starts the first section on a new page; `page`, `always`, `left`, `right`, `recto` or `verso` do too, and any other value (`auto`, `avoid`) keeps it on the same page, as in the PDF |
 | Text, light text, links | `--doclang-text-color`, `--doclang-text-light`, `--doclang-link-color` |
 | Code block | `--doclang-code-bg`, `--doclang-code-color` |
 | Inline code | `--doclang-code-inline-color` |
@@ -656,8 +656,9 @@ in DOCX. A `::: details` block is neutral: bar and text in the text color, no ba
 
 The table of contents lists the same levels as the PDF's (`toc.depth`, 3 by default), one
 paragraph per entry in Word's TOC 1 to TOC 6 styles: indented 1.3em per level, the first level in
-bold. As in the PDF, a page break after it only comes from `--doclang-toc-break-after`, which no
-embedded theme sets. The header and footer sit inside the page margins. The font table names every font the
+bold. In Word a page break separates it from the first section unless the theme sets
+`--doclang-toc-break-after` to a value that does not force one (`auto`, `avoid`). This default is
+Word-only: the PDF breaks after the table of contents only when the theme asks for it. The header and footer sit inside the page margins. The font table names every font the
 document uses, with its family, pitch and an alternate name from its CSS stack, so Word can pick a
 similar substitute; `--embed-fonts` also embeds them. Embedded themes keep their colors (except
 `professional`, which has the approved palette) and take the same block structure.

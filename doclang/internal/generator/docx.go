@@ -1293,8 +1293,9 @@ func docxTOCEntriesToDepth(entries []TOCEntry, depth int) []TOCEntry {
 // finishDOCXPackage las reparte en un párrafo cada una (expandTOCField, con
 // g.tocEntries).
 //
-// breakAfter (--doclang-toc-break-after, como el PDF) hace que la primera
-// sección empiece en una hoja nueva: finishDOCXPackage le pone
+// breakAfter (DOCXStyle.TOCBreakAfter: sí por defecto, o lo que diga
+// --doclang-toc-break-after) hace que la primera sección empiece en una
+// hoja nueva: finishDOCXPackage le pone
 // w:pageBreakBefore al primer párrafo después del índice (ver
 // addTOCPageBreak).
 func (g *DOCXGenerator) renderTOC(doc domain.Document, entries []TOCEntry, lang string, breakAfter bool) error {
