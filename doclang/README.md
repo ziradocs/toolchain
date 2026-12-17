@@ -110,18 +110,18 @@ heading.
 ³ `--default-lang` takes a BCP 47 tag (`en`, `en-US`, `pt-br`, `zh-cn`; case doesn't matter,
 an underscore is an error, also with `--lint-only`). A `lang:` in the front matter wins over
 it. Without the flag a document with no `lang:` is Spanish, as always. With it, the value sets
-`<html lang>` in HTML and PDF (and the PDF's `/Lang`), the figure, table and equation labels
-of HTML, PDF and DOCX, the `\ref` text (`Figure 2` / `Figura 2`) in every format, the "not
-available" markers, and the language the DOCX declares and its table of contents title. In
-Markdown output only the `\ref` text follows it: the equation captions (`*Ecuación N*`) and
+`<html lang>` in HTML and PDF (and the PDF's `/Lang`), the language DOCX declares, the `\ref`
+text (`Figure 2` / `Figura 2`) in every format, and the "not available" markers. The HTML and PDF
+table of contents labels and the DOCX table of contents title support `es`, `en`, `pt`, `fr`, `de`,
+`it`, `ca` and `nl`. Figure, table and equation labels in HTML, PDF and DOCX support `es` and `en`.
+Both sets match the primary language subtag (`pt` in `pt-BR`) and use Spanish when they have no
+match.
+In Markdown output only the `\ref` text follows it: the equation captions (`*Ecuación N*`) and
 the "Table of Contents" title are fixed, as they are with a front matter `lang:`. It is a
 default of the environment, not a change to the document: Markdown output never gets a
-`lang:` from it (only a `lang:` written in the source is kept). Labels exist in
-English and Spanish only: another language (`fr`) keeps the Spanish labels, as a front matter
-`lang: fr` does, and the DOCX table of contents title is translated for es, en, pt, fr, de,
-it, ca and nl. The AST (what `--filter` receives) gets no
-`lang:` from the flag; only its resolved `\ref` text follows the language. Lint rules (and
-external rulepacks) see the document as written, with no `lang:`.
+`lang:` from it (only a `lang:` written in the source is kept). The AST (what `--filter` receives)
+gets no `lang:` from the flag; only its resolved `\ref` text follows the language. Lint rules
+(and external rulepacks) see the document as written, with no `lang:`.
 
 Format caveats worth knowing up front: **DOCX** now honours `--toc`, `--numbering` and
 `--page-breaks` (previously it emitted a TOC unconditionally and ignored the other two), but
