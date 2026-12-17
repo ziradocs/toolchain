@@ -6,6 +6,7 @@ package generator
 import (
 	"fmt"
 
+	"github.com/mmonterroca/docxgo/v2/domain"
 	"go.ziradocs.com/core/v2/util"
 )
 
@@ -93,6 +94,8 @@ type DOCXStyle struct {
 	// BodyLineTwips es el interlineado mínimo del cuerpo en twips
 	// (lineRule="atLeast", ver docxLineTwips); 0 es el sencillo de Word.
 	BodyLineTwips int
+	// PageSize son las dimensiones de la hoja en twips.
+	PageSize domain.PageSize
 	// PageMargins son los márgenes de la hoja en twips: arriba, derecha,
 	// abajo, izquierda. Ceros: los de docxgo.
 	PageMargins [4]int

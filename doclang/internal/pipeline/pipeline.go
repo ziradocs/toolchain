@@ -595,7 +595,7 @@ func Generate(log util.Logger, p *Prepared, inputFile string, opts GenerateOptio
 		SkipFieldUpdateOnOpen: opts.SkipFieldUpdateOnOpen,
 		DefaultLang:           p.DefaultLang,
 		EmbedFonts:            opts.EmbedFonts,
-		Page:                  pageConfig,         // page: front matter (size/margins), PDF only — see resolvePDFOptions
+		Page:                  pageConfig,         // PDF uses size/margins, DOCX uses size
 		HeaderFooter:          headerFooterConfig, // header:/footer:/layout_defaults: front matter (issue #117)
 		Watermark:             watermarkConfig,    // watermark: front matter (issue #179)
 		PlantUMLMode:          renderMode,

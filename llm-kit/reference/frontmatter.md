@@ -39,7 +39,7 @@ theme: "modern-blue"   # CLI --theme flag overrides this if both are given
 theme_mode: dark        # light | dark — force the theme scheme instead of the system preference
 numbering: true        # true | false (DocLang only, see below) — opt out of section auto-numbering
 toc: true              # true | false | {enabled: bool, depth: int} (DocLang only, see below)
-page:                  # {size: "A4", margins: "2cm"} (DocLang only, PDF format only, see below)
+page:                  # {size: "A4", margins: "2cm"} (DocLang PDF and DOCX, see below)
 variables:             # arbitrary key/value map, used for {{variable}} substitution
   company: "Acme Inc"
 header:                # optional rich header config (see below)
@@ -141,22 +141,20 @@ be in this list too — see below, all three are now recognized.)
   `depth`) degrades to a `FRONT005` warning instead of failing the build —
   see `core/parser/frontmatter.go`.
 
-### `page` (DocLang only, PDF format only)
+### `page` (DocLang PDF and DOCX)
 
 - Valid values: a bare paper size string (`page: A4`, shorthand for
   `{size: A4}`), or a map with `size`/`margins`.
-- `size`: a recognized paper size name (`A4`, `Letter`, `Legal`, `A3`,
-  `A5`, `Tabloid`, case-insensitive). Only affects `doclang build --format
-  pdf` — HTML, Markdown, and DOCX output ignore this key entirely (DOCX
-  doesn't set page geometry at all; HTML's page-view width comes from the
-  theme's own CSS, not from `page:`).
-- `margins`: a single length (fills all four sides) or a map with
-  `top`/`right`/`bottom`/`left`. Recognized units: `cm`, `mm`, `in`, `pt`,
-  `px`. An undeclared side falls back to the PDF default (0.4in).
-- An unrecognized `size` or margin value degrades to a `FRONT006` warning
-  at parse time and is conserved verbatim in the AST; at PDF-generation
-  time DocLang falls back to the default (A4, 0.4in margins) with another
-  warning, rather than failing the build.
+- `size` sets the paper size for PDF and DOCX. Recognized names are `A4`,
+  `Letter` (8.5 × 11 in), `Legal`, `A3`, `A5`, and `Tabloid` (case-insensitive).
+  Both formats default to A4. HTML's page-view width comes from the theme's CSS.
+- `margins` applies to PDF. It accepts a single length for all four sides or
+  a map with `top`, `right`, `bottom`, and `left`. Recognized units are `cm`,
+  `mm`, `in`, `pt`, and `px`. An undeclared side takes the theme or PDF
+  default (0.4 in). DOCX gets its margins from the theme.
+- An unrecognized `size` or margin value triggers a `FRONT006` warning and stays
+  in the AST. PDF and DOCX keep A4 for an unrecognized size. PDF keeps the
+  resolved theme or default margin for an unrecognized margin value.
 
 ### `lint_policy` (both CLIs)
 
@@ -416,20 +414,13 @@ and DOCX each hit a real limit of their own underlying library:
   editable text watermark. Instead, the resolved watermark (tiled and
   rotated, exactly like HTML/PDF) is **rasterized to a PNG** at 150 DPI
   sized to the document's actual page dimensions
-  (`section.PageSize()`, not `page:` front matter — see below), embedded
+  (`section.PageSize()` after setting `page.size`), embedded
   as a floating image anchored in the header with `BehindText: true`, the
   same mechanism Word's own watermark feature uses internally. The
   tradeoff: the text renders in the embedded Go Regular font, not the
   document's theme font, and it's a bitmap, not editable/selectable text
   in Word — real opacity and rotation are preserved exactly, since they're
   baked into the pixels.
-- **DOCX page size caveat.** The PNG is sized from `section.PageSize()`
-  (docxgo's own page geometry, currently always its A4 default — `docx.go`
-  never calls `SetPageSize` or reads `page:` front matter at all), not
-  from the `page:` namespace above. If a future change wires `page:` into
-  the DOCX backend's actual page size, the watermark PNG sizing needs to
-  move with it; until then, sizing from `page:` instead of the real page
-  geometry would produce a mis-scaled watermark the moment they disagree.
 - **Markdown.** No page concept exists, so `watermark:` is round-tripped
   back into the front matter verbatim (a build → re-parse cycle doesn't
   lose it) but nothing is rendered from it — same treatment as

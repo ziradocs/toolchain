@@ -276,9 +276,9 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 
 	// Crear documento con docxgo v2
 	doc := docx.NewDocument()
-	// Los márgenes del tema van antes de medir la caja de texto, a la que
-	// se ajustan las figuras.
-	g.applyPageMargins(doc)
+	if err := g.applyPageGeometry(doc); err != nil {
+		return err
+	}
 	g.contentWidthIn, g.contentHeightIn = docxContentBoxInches(doc)
 	g.applyDocumentStyles(doc)
 
@@ -751,11 +751,8 @@ func docxChromeHalfPoints() int {
 // renderer.RenderWatermarkPNG), no de la del tema — limitación
 // documentada en llm-kit/reference/frontmatter.md, no un descuido.
 //
-// El tamaño sale de section.PageSize() (twips), NUNCA de `page:` front
-// matter: este backend no llama SetPageSize ni lee esa clave en ningún
-// otro lado (ver el comentario de GeneratorOptions.Watermark), así que
-// dimensionar desde `page:` en vez de la geometría real produciría un
-// watermark mal escalado en cuanto ambas difieran.
+// El tamaño sale de section.PageSize() (twips), la misma geometría
+// que usa Word y que se resuelve al crear el documento.
 func (g *DOCXGenerator) renderWatermark(doc domain.Document, cfg *ast.WatermarkConfig, variables map[string]interface{}) error {
 	rw, ok := renderer.ResolveWatermark(cfg, variables)
 	if !ok {

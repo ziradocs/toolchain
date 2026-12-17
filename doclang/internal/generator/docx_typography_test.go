@@ -21,6 +21,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mmonterroca/docxgo/v2/domain"
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/parser"
 	"go.ziradocs.com/core/v2/renderer"
@@ -1104,7 +1105,7 @@ func TestThemeDOCXMargins_RelativePadding(t *testing.T) {
 	margins := func(padding string, bodyPt float64) [4]int {
 		vars := maps.Clone(base)
 		vars["--doclang-print-padding"] = padding
-		return themeDOCXMargins(vars, bodyPt, util.NewNoop())
+		return themeDOCXMargins(vars, bodyPt, domain.PageSizeA4, util.NewNoop())
 	}
 	// 2em de 12pt = 24pt = 480 twips, más el margen de 720.
 	if got := margins("2em", 12); got[1] != 1200 || got[3] != 1200 || got[0] != 720 {

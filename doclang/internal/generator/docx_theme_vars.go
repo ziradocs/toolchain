@@ -432,6 +432,7 @@ func resolveDOCXStyle(themeName string, opts GeneratorOptions, logger util.Logge
 	} else {
 		style = GetStyleForTheme(themeName, logger)
 	}
+	style.PageSize = resolveDOCXPageSize(opts.Page, logger)
 	applyThemeTypography(&style, themeTypographyVars(themeName, opts), logger)
 	return style
 }
