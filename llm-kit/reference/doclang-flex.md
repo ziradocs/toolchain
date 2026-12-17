@@ -77,7 +77,7 @@ keys, so it has zero effect on the build. This is exactly the trap
 `frontmatter.md` warns about: nothing distinguishes "key that doesn't
 exist" from "key that exists and does nothing." (`toc:` and `page:` used
 to be in this same "ignored" list too — front matter presence now turns
-TOC on by default and `page:` feeds PDF page geometry; see
+TOC on by default and `page:` sets the paper size in PDF and DOCX; see
 `frontmatter.md`. `header:`/`footer:`/`layout_defaults:` are parsed and
 consumed by every doclang output format — see the "doclang-specific
 limitations" note under `frontmatter.md`'s `header`/`footer`/

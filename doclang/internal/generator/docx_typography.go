@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/mmonterroca/docxgo/v2/domain"
+	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/renderer"
 	"go.ziradocs.com/core/v2/util"
 	"go.ziradocs.com/doclang/v2/themes/document"
@@ -333,7 +334,7 @@ func applyThemeTypography(s *DOCXStyle, vars map[string]string, logger util.Logg
 		}
 	}
 
-	s.PageMargins = themeDOCXMargins(vars, body, logger)
+	s.PageMargins = themeDOCXMargins(vars, body, s.PageSize, logger)
 
 	// Índice: los colores de .toc, si se leen sobre el papel como texto.
 	readable := func(name, literal string) string {
@@ -367,9 +368,20 @@ func applyThemeTypography(s *DOCXStyle, vars map[string]string, logger util.Logg
 	}
 }
 
-// docxPaperIn es el papel del DOCX en pulgadas: A4, el de docxgo (el DOCX no
-// lee page.size; ver GeneratorOptions.Page).
-var docxPaperIn = [2]float64{11906.0 / twipsPerInch, 16838.0 / twipsPerInch}
+func resolveDOCXPageSize(page *ast.PageConfig, logger util.Logger) domain.PageSize {
+	if page == nil || page.Size == "" {
+		return domain.PageSizeA4
+	}
+	w, h, ok := util.PaperSizeInches(page.Size)
+	if !ok {
+		logger.Warn("DOCX: page.size %q is not a recognized paper size (e.g. A4, Letter, Legal) — keeping A4", page.Size)
+		return domain.PageSizeA4
+	}
+	return domain.PageSize{
+		Width:  int(math.Round(w * twipsPerInch)),
+		Height: int(math.Round(h * twipsPerInch)),
+	}
+}
 
 // themeDOCXMargins son los márgenes de la hoja en twips (arriba, derecha,
 // abajo, izquierda): los del PDF (--doclang-print-page-margin o el margen por
@@ -382,11 +394,19 @@ var docxPaperIn = [2]float64{11906.0 / twipsPerInch, 16838.0 / twipsPerInch}
 // contra la letra de body (bodyPt, el --doclang-print-font-size), rem contra
 // la de la raíz y % contra el ancho de la caja que contiene a body (el papel
 // menos los márgenes de la hoja), también arriba y abajo.
-func themeDOCXMargins(vars map[string]string, bodyPt float64, logger util.Logger) [4]int {
-	paperW, paperH := docxPaperIn[0], docxPaperIn[1]
+func themeDOCXMargins(vars map[string]string, bodyPt float64, paper domain.PageSize, logger util.Logger) [4]int {
+	paperW := float64(paper.Width) / twipsPerInch
+	paperH := float64(paper.Height) / twipsPerInch
 	m := [4]float64{cssDefaultPageMarginIn, cssDefaultPageMarginIn, cssDefaultPageMarginIn, cssDefaultPageMarginIn}
 	if tm, ok := themePageMargins(vars, paperW, paperH, logger); ok {
-		m = tm
+		// Word mide en twips enteros. Tras redondear cada lado, la hoja
+		// todavía debe tener espacio para el contenido.
+		rounded := docxMarginTwips(tm)
+		if rounded[1]+rounded[3] < paper.Width && rounded[0]+rounded[2] < paper.Height {
+			m = tm
+		} else {
+			logger.Warn("DOCX: %s deja la hoja sin área de contenido al redondear a twips", themePageMarginVariable)
+		}
 	}
 	pad, _ := parseMarginShorthand(cssDefaultPrintPadding)
 	if v, ok := themeCSSValue(vars, "--doclang-print-padding"); ok {
@@ -402,6 +422,10 @@ func themeDOCXMargins(vars map[string]string, bodyPt float64, logger util.Logger
 		m[1] += pad[1]
 		m[3] += pad[3]
 	}
+	return docxMarginTwips(m)
+}
+
+func docxMarginTwips(m [4]float64) [4]int {
 	var out [4]int
 	for i, v := range m {
 		out[i] = int(math.Round(v * twipsPerInch))
@@ -444,19 +468,20 @@ func parsePaddingShorthand(raw string, fontPt, widthIn float64) ([4]float64, err
 	return parseMarginShorthand(strings.Join(lengths, " "))
 }
 
-// applyPageMargins pone los márgenes del tema (DOCXStyle.PageMargins) en la
-// sección del documento. El encabezado y el pie quedan a su distancia de
-// docxgo (media pulgada) del borde o, con un margen más chico, a la del
-// margen: dentro del margen, como el encabezado y el pie del PDF.
-func (g *DOCXGenerator) applyPageMargins(doc domain.Document) {
+// applyPageGeometry configura la sección antes de calcular la caja de texto.
+// El encabezado y el pie quedan a media pulgada del borde o, si el margen
+// es menor, a la distancia del margen.
+func (g *DOCXGenerator) applyPageGeometry(doc domain.Document) error {
+	section, err := doc.DefaultSection()
+	if err != nil {
+		return fmt.Errorf("failed to get default section: %w", err)
+	}
+	if err := section.SetPageSize(g.style.PageSize); err != nil {
+		return fmt.Errorf("failed to set DOCX page size: %w", err)
+	}
 	m := g.style.PageMargins
 	if m == [4]int{} {
-		return
-	}
-	section, err := doc.DefaultSection()
-	if err != nil || section == nil {
-		g.logger.Warn("DOCX: no se pudieron poner los márgenes del tema: %v", err)
-		return
+		return nil
 	}
 	margins := section.Margins()
 	margins.Top, margins.Right, margins.Bottom, margins.Left = m[0], m[1], m[2], m[3]
@@ -465,6 +490,7 @@ func (g *DOCXGenerator) applyPageMargins(doc domain.Document) {
 	if err := section.SetMargins(margins); err != nil {
 		g.logger.Warn("DOCX: no se pudieron poner los márgenes del tema: %v", err)
 	}
+	return nil
 }
 
 // applyDocumentStyles lleva la tipografía del tema a styles.xml: la fuente y

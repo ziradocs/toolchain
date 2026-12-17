@@ -75,9 +75,8 @@ type GeneratorOptions struct {
 	Title string
 	// Page is the parsed `page:` front matter namespace (size/margins,
 	// author-facing strings verbatim — see core/util/length.go). nil means
-	// the document has no opinion. Consumed only by the PDF generator today
-	// (see resolvePDFOptions in page.go) — HTML/Markdown/DOCX don't set
-	// page geometry (see the plan's "Fuera de alcance" section for why).
+	// the document has no opinion. PDF uses both size and margins. DOCX
+	// uses size and takes its margins from the theme.
 	Page *ast.PageConfig
 	// HeaderFooter is the parsed `header:`/`footer:`/`layout_defaults:`
 	// front matter namespace (issue #117). nil means the document has no

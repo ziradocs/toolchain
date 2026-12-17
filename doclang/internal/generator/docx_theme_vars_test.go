@@ -27,12 +27,12 @@ var embeddedDOCXThemes = []string{"professional", "academic", "technical", "page
 // golden del document.xml no cambió. Recalculadas otra vez cuando el DOCX
 // tomó la tipografía y los márgenes del tema (docx_typography.go) y al
 // agregar TOCBreakAfter (true en los cuatro: ninguno define
-// --doclang-toc-break-after).
+// --doclang-toc-break-after) y PageSize (A4 en los cuatro).
 var embeddedStyleFingerprints = map[string]string{
-	"professional": "41f8c128bdaa9194a74c6d7478505fd9627ffa80a05d55bc9c1d135ca03b88eb",
-	"academic":     "339fb4a10cd6584b6fa0626b4f514a3f6bce25caeb67250c2ab709449fd88a10",
-	"technical":    "9779d932796dbea7afabd7f384fab4e0c6ff5a040927a364a9af1807de8f35be",
-	"page-view":    "ca79ad4c09bf2e2f58f72fd8c667df83c03ed56137898f49866b0110d44f54c2",
+	"professional": "920f4345b2ec34223d6116c8b7e08609bcfba9d71db1c3ed1e1166001bd83fab",
+	"academic":     "0e088d3d6f327de53f4df4e29888446983697f79fd61efccd2a2c0b97f801f3f",
+	"technical":    "033f9df545194994da4801a84c1490d0a82d374aeb1bb23949350603eab807c9",
+	"page-view":    "f425f66024ebe337d3451bf6749a0ff99ec6cabc9c4dc2cded493daf34d9294b",
 }
 
 func styleFingerprint(s DOCXStyle) string {
