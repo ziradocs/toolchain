@@ -199,10 +199,22 @@ func TestAnchorID_Slugifies(t *testing.T) {
 }
 
 func TestLabels_DefaultsToSpanish(t *testing.T) {
-	for _, lang := range []string{"", "fr", "pt-BR"} {
+	for _, lang := range []string{"", "es-MX", "ja-JP"} {
 		got := Labels(lang)
 		if got[KindFigure] != "Figura" || got[KindTable] != "Tabla" || got[KindEquation] != "Ecuación" {
 			t.Errorf("Labels(%q) = %+v, want los labels en español (fallback)", lang, got)
+		}
+	}
+}
+
+func TestLabels_UsesOtherSupportedLanguages(t *testing.T) {
+	for lang, want := range map[string][3]string{
+		"fr-CA": {"Figure", "Tableau", "Équation"},
+		"pt-BR": {"Figura", "Tabela", "Equação"},
+	} {
+		got := Labels(lang)
+		if got[KindFigure] != want[0] || got[KindTable] != want[1] || got[KindEquation] != want[2] {
+			t.Errorf("Labels(%q) = %+v, want %v", lang, got, want)
 		}
 	}
 }

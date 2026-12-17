@@ -105,3 +105,18 @@ func TestOfflineCaptureFailures_NoInternalErrorInBody(t *testing.T) {
 		t.Errorf("want one warning per unconfigured renderer, got %v", spy.warnings)
 	}
 }
+
+func TestGeneratedMediaMarkersFollowLanguage(t *testing.T) {
+	media := ast.NewMediaElement(diagnostics.NewPosition(1, 1), "video", "")
+	for _, tc := range []struct {
+		source, want string
+	}{
+		{"", "vidéo : source manquante"},
+		{"invalid:media", "vidéo : source bloquée pour des raisons de sécurité"},
+	} {
+		media.Source = tc.source
+		if got := RenderElementToHTML(media, nil, &RenderContext{Lang: "fr"}); !strings.Contains(got, tc.want) {
+			t.Errorf("HTML missing %q: %s", tc.want, got)
+		}
+	}
+}

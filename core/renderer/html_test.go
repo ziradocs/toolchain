@@ -217,7 +217,7 @@ func TestRenderMediaElement_BlocksDangerousSource(t *testing.T) {
 	if !strings.Contains(got, "media-error") {
 		t.Errorf("expected a media-error fallback for a blocked source, got: %s", got)
 	}
-	if !strings.Contains(got, "blocked for security") {
+	if !strings.Contains(got, "video bloqueado por seguridad") {
 		t.Errorf("expected the security-block message for a dangerous scheme, got: %s", got)
 	}
 }
@@ -235,8 +235,8 @@ func TestRenderMediaElement_EmptySourceGetsDistinctMessage(t *testing.T) {
 	if !strings.Contains(got, "media-error") {
 		t.Errorf("expected a media-error fallback for an empty source, got: %s", got)
 	}
-	if strings.Contains(got, "blocked for security") {
-		t.Errorf("empty source must not be reported as a security block: %s", got)
+	if !strings.Contains(got, "video sin fuente") {
+		t.Errorf("empty source must have its own message: %s", got)
 	}
 }
 
