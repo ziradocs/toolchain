@@ -30,6 +30,7 @@ import (
 	"github.com/mmonterroca/pptxgo/pptx"
 	"go.ziradocs.com/core/v2/a11y"
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/labels"
 	"go.ziradocs.com/core/v2/renderer"
 	"go.ziradocs.com/core/v2/renderer/chromium"
 	"go.ziradocs.com/core/v2/util"
@@ -144,7 +145,7 @@ func (g *Generator) generatePPTX(astNode *ast.AST, outputDir string, opts Genera
 	// no uno por diagrama.
 	kroki := &pptxKrokiContext{}
 	defer kroki.cleanup()
-	rich := &pptxRichContext{}
+	rich := &pptxRichContext{lang: deckLang(astNode)}
 	defer rich.cleanup()
 
 	variables := map[string]interface{}(nil)
@@ -224,7 +225,7 @@ func (g *Generator) pptxAddSlide(p *pptx.Presentation, block *ast.ContentBlock, 
 			// mutar el AST, que puede reutilizarse por los demás renderers.
 			background := *image
 			background.Caption = ""
-			_ = g.pptxAddImage(s, &background, 0, opts)
+			_ = g.pptxAddImage(s, &background, 0, opts, rich.lang)
 		}
 	}
 
@@ -677,7 +678,7 @@ func (g *Generator) pptxAddElement(s *pptx.Slide, elem ast.Element, cursorY int,
 	case *ast.TextElement:
 		if images := pptxImageOnlyParagraph(e); images != nil {
 			for _, img := range images {
-				cursorY = g.pptxAddImage(s, img, cursorY, opts)
+				cursorY = g.pptxAddImage(s, img, cursorY, opts, rich.lang)
 			}
 			return cursorY
 		}
@@ -687,27 +688,27 @@ func (g *Generator) pptxAddElement(s *pptx.Slide, elem ast.Element, cursorY int,
 	case *ast.TableElement:
 		return g.pptxAddTable(s, e, cursorY)
 	case *ast.ImageElement:
-		return g.pptxAddImage(s, e, cursorY, opts)
+		return g.pptxAddImage(s, e, cursorY, opts, rich.lang)
 	case *ast.QuoteElement:
 		return g.pptxAddQuote(s, e, cursorY)
 	case *ast.ChecklistElement:
 		return g.pptxAddChecklist(s, e, cursorY)
 	case *ast.QuizElement:
-		return g.pptxAddQuiz(s, e, cursorY)
+		return g.pptxAddQuiz(s, e, cursorY, rich.lang)
 	case *ast.PollElement:
-		return g.pptxAddPoll(s, e, cursorY)
+		return g.pptxAddPoll(s, e, cursorY, rich.lang)
 	case *ast.MetricElement:
 		return g.pptxAddMetric(s, e, cursorY)
 	case *ast.CodeElement:
 		return g.pptxAddCode(s, e, cursorY)
 	case *ast.ChartElement:
-		return g.pptxAddChart(s, e, cursorY, opts)
+		return g.pptxAddChart(s, e, cursorY, opts, rich.lang)
 	case *ast.MermaidElement:
 		content := renderer.ApplyMermaidTheme(renderer.PrepareMermaidContent(e.Content, e.DiagramType), resolveDiagramThemeColors(opts))
-		return g.pptxAddDiagram(s, "mermaid", content, e.Title, cursorY, opts, kroki)
+		return g.pptxAddDiagram(s, "mermaid", content, e.Title, cursorY, opts, kroki, rich.lang)
 	case *ast.PlantUMLElement:
 		content := renderer.ApplyPlantUMLTheme(renderer.SanitizePlantUMLContent(e.Content), resolveDiagramThemeColors(opts))
-		return g.pptxAddDiagram(s, "plantuml", content, e.Title, cursorY, opts, kroki)
+		return g.pptxAddDiagram(s, "plantuml", content, e.Title, cursorY, opts, kroki, rich.lang)
 	case *ast.MapElement:
 		return g.pptxAddMap(s, e, cursorY, opts, variables, rich)
 	case *ast.MathElement:
@@ -1208,7 +1209,7 @@ func (g *Generator) pptxAddChecklist(s *pptx.Slide, e *ast.ChecklistElement, cur
 // lleva un ✓ y la explicación va debajo. Es la misma decisión que el HTML
 // estático de core — un quiz que no se puede responder tiene que al menos
 // enseñar la respuesta.
-func (g *Generator) pptxAddQuiz(s *pptx.Slide, e *ast.QuizElement, cursorY int) int {
+func (g *Generator) pptxAddQuiz(s *pptx.Slide, e *ast.QuizElement, cursorY int, lang string) int {
 	lines := pptxEstimateLines(e.Question) + len(e.Options)
 	if e.Responses != nil {
 		lines++
@@ -1234,7 +1235,7 @@ func (g *Generator) pptxAddQuiz(s *pptx.Slide, e *ast.QuizElement, cursorY int) 
 		}
 		pptxApplyInline(tb.AddParagraph(), marker+option+pptxResultSuffix(e.Results, i))
 	}
-	if label := renderer.QuizPollResponsesLabel(e.Responses); label != "" {
+	if label := labels.ForLanguage(lang).ResponseCount(e.Responses); label != "" {
 		tb.AddParagraph().Text(label).Italic()
 	}
 	if e.Explanation != "" {
@@ -1246,7 +1247,7 @@ func (g *Generator) pptxAddQuiz(s *pptx.Slide, e *ast.QuizElement, cursorY int) 
 	return cursorY + height + pptxParaGapEMU
 }
 
-func (g *Generator) pptxAddPoll(s *pptx.Slide, e *ast.PollElement, cursorY int) int {
+func (g *Generator) pptxAddPoll(s *pptx.Slide, e *ast.PollElement, cursorY int, lang string) int {
 	lines := pptxEstimateLines(e.Question) + len(e.Options)
 	if e.Responses != nil {
 		lines++
@@ -1265,7 +1266,7 @@ func (g *Generator) pptxAddPoll(s *pptx.Slide, e *ast.PollElement, cursorY int) 
 	for i, option := range e.Options {
 		pptxApplyInline(tb.AddParagraph(), fmt.Sprintf("%d. %s", i+1, option)+pptxResultSuffix(e.Results, i))
 	}
-	if label := renderer.QuizPollResponsesLabel(e.Responses); label != "" {
+	if label := labels.ForLanguage(lang).ResponseCount(e.Responses); label != "" {
 		tb.AddParagraph().Text(label).Italic()
 	}
 
@@ -1381,7 +1382,8 @@ func (g *Generator) pptxAddCode(s *pptx.Slide, e *ast.CodeElement, cursorY int) 
 // mapeado, en modo JSON, o con un bloque options: de Chart.js— cambiaría esa
 // garantía por un elemento; se omiten con warning, igual que antes, en vez de
 // arrastrar una dependencia de navegador a este formato.
-func (g *Generator) pptxAddChart(s *pptx.Slide, e *ast.ChartElement, cursorY int, opts GeneratorOptions) int {
+func (g *Generator) pptxAddChart(s *pptx.Slide, e *ast.ChartElement, cursorY int, opts GeneratorOptions, lang string) int {
+	note := labels.ForLanguage(lang).Unavailable.Chart
 	width, height := renderer.ChartDimensions(e)
 
 	// Un bloque options: NO descalifica el chart acá, a diferencia de lo que
@@ -1395,14 +1397,14 @@ func (g *Generator) pptxAddChart(s *pptx.Slide, e *ast.ChartElement, cursorY int
 	data, ok, err := renderer.RenderChartNativePNGWithColors(target, width, height, resolveChartCategoricalColors(opts))
 	if !ok {
 		g.logger.Warn("PPTX: chart type %q no tiene render nativo (tipo no mapeado o modo JSON), omitido — --format pptx no usa Chromium", e.ChartType)
-		return g.pptxAddText(s, fmt.Sprintf("[Chart not rendered: %s]", e.ChartType), cursorY)
+		return g.pptxAddUnavailable(s, note, e.ChartType, cursorY)
 	}
 	if len(droppedOptions) > 0 {
 		g.logger.Warn("PPTX: el chart %q se dibujó de forma aproximada — de options: %s el renderer nativo solo aplica el título (--format pptx no usa Chromium, que es quien las honra completas en HTML/PDF)", e.ChartType, strings.Join(droppedOptions, ", "))
 	}
 	if err != nil {
 		g.logger.Warn("PPTX: falló el render nativo del chart %q: %v", e.ChartType, err)
-		return g.pptxAddText(s, fmt.Sprintf("[Chart failed to render: %s]", e.ChartType), cursorY)
+		return g.pptxAddUnavailable(s, note, e.ChartType, cursorY)
 	}
 
 	// Ancho fijo con alto derivado del aspect ratio que pidió el chart, para
@@ -1462,6 +1464,7 @@ func (k *pptxKrokiContext) cleanup() {
 // formato sigue siendo browser-free por defecto: solo se intenta cuando el
 // operador pidió un render offline explícito.
 type pptxRichContext struct {
+	lang      string
 	renderer  *chromium.ChromiumRenderer
 	attempted bool
 	err       error
@@ -1489,14 +1492,22 @@ func pptxRichRenderingEnabled(opts GeneratorOptions) bool {
 	return renderer.IsOfflineRenderMode(opts.RenderMode)
 }
 
+// pptxAddUnavailable leaves a localized marker when a figure cannot be drawn.
+func (g *Generator) pptxAddUnavailable(s *pptx.Slide, note, detail string, cursorY int) int {
+	if detail != "" {
+		note += ": " + detail
+	}
+	return g.pptxAddText(s, "["+note+"]", cursorY)
+}
+
 // pptxAddRasterPNG coloca un PNG conservando el aspect ratio y reservando el
 // caption antes de ajustar la imagen. Lo comparten mapas, fórmulas y diagramas
 // que ya llegaron rasterizados por Kroki.
-func (g *Generator) pptxAddRasterPNG(s *pptx.Slide, data []byte, title string, cursorY int) int {
+func (g *Generator) pptxAddRasterPNG(s *pptx.Slide, data []byte, title, unavailable string, cursorY int) int {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		g.logger.Warn("PPTX: renderer returned a non-image response: %v", err)
-		return g.pptxAddText(s, "[Rich element failed to render]", cursorY)
+		return g.pptxAddUnavailable(s, unavailable, "", cursorY)
 	}
 
 	drawWidth := pptxChartWidthEMU
@@ -1519,9 +1530,10 @@ func (g *Generator) pptxAddRasterPNG(s *pptx.Slide, data []byte, title string, c
 }
 
 func (g *Generator) pptxAddMap(s *pptx.Slide, elem *ast.MapElement, cursorY int, opts GeneratorOptions, variables map[string]interface{}, rich *pptxRichContext) int {
+	note := labels.ForLanguage(rich.lang).Unavailable.Map
 	if !pptxRichRenderingEnabled(opts) {
 		g.logger.Warn("PPTX: map element skipped — pass --render-mode offline-inline (or offline-assets) to rasterize it during the build")
-		return g.pptxAddText(s, "[Map not rendered]", cursorY)
+		return g.pptxAddUnavailable(s, note, "", cursorY)
 	}
 
 	config := renderer.BuildMapConfig(elem, variables)
@@ -1532,38 +1544,39 @@ func (g *Generator) pptxAddMap(s *pptx.Slide, elem *ast.MapElement, cursorY int,
 	title := renderer.ProcessVariables(elem.Title, pptxFlatVariables(variables))
 	data, err := renderer.RenderMapNativePNG(context.Background(), config, 1200, 800)
 	if err == nil {
-		return g.pptxAddRasterPNG(s, data, title, cursorY)
+		return g.pptxAddRasterPNG(s, data, title, note, cursorY)
 	}
 	g.logger.Warn("PPTX: native map render failed, trying Chromium: %v", err)
 
 	cr, chromiumErr := rich.chromium(g.logger, opts)
 	if chromiumErr != nil {
 		g.logger.Warn("PPTX: map skipped because Chromium is unavailable: %v", chromiumErr)
-		return g.pptxAddText(s, "[Map not rendered]", cursorY)
+		return g.pptxAddUnavailable(s, note, "", cursorY)
 	}
 	data, err = cr.RenderMapToPNG(context.Background(), config, 1200, 800)
 	if err != nil {
 		g.logger.Warn("PPTX: map render failed: %v", err)
-		return g.pptxAddText(s, "[Map failed to render]", cursorY)
+		return g.pptxAddUnavailable(s, note, "", cursorY)
 	}
-	return g.pptxAddRasterPNG(s, data, title, cursorY)
+	return g.pptxAddRasterPNG(s, data, title, note, cursorY)
 }
 
 func (g *Generator) pptxAddMath(s *pptx.Slide, elem *ast.MathElement, cursorY int, opts GeneratorOptions, rich *pptxRichContext) int {
+	note := labels.ForLanguage(rich.lang).Unavailable.Equation
 	if !pptxRichRenderingEnabled(opts) {
 		g.logger.Warn("PPTX: math element skipped — pass --render-mode offline-inline (or offline-assets) to rasterize it during the build")
-		return g.pptxAddText(s, "[Math not rendered]", cursorY)
+		return g.pptxAddUnavailable(s, note, "", cursorY)
 	}
 
 	cr, err := rich.chromium(g.logger, opts)
 	if err != nil {
 		g.logger.Warn("PPTX: math skipped because Chromium is unavailable: %v", err)
-		return g.pptxAddText(s, "[Math not rendered]", cursorY)
+		return g.pptxAddUnavailable(s, note, "", cursorY)
 	}
 	data, err := cr.RenderMathToPNGWithTheme(context.Background(), elem.Content, 1600, 400, resolveDiagramThemeColors(opts))
 	if err != nil {
 		g.logger.Warn("PPTX: math render failed: %v", err)
-		return g.pptxAddText(s, "[Math failed to render]", cursorY)
+		return g.pptxAddUnavailable(s, note, "", cursorY)
 	}
 	title := elem.Caption
 	if elem.Label != "" && elem.Number > 0 {
@@ -1573,7 +1586,7 @@ func (g *Generator) pptxAddMath(s *pptx.Slide, elem *ast.MathElement, cursorY in
 			title = fmt.Sprintf("(%d)", elem.Number)
 		}
 	}
-	return g.pptxAddRasterPNG(s, data, title, cursorY)
+	return g.pptxAddRasterPNG(s, data, title, note, cursorY)
 }
 
 // pptxAddDiagram renderiza un diagrama mermaid/plantuml vía Kroki (formato
@@ -1589,29 +1602,30 @@ func (g *Generator) pptxAddMath(s *pptx.Slide, elem *ast.MathElement, cursorY in
 // red) en uno que hace peticiones HTTP salientes sin que el operador lo
 // haya pedido explícitamente sería peor que omitir el diagrama —
 // warning-y-skip es la política, decidida en el propio issue #144.
-func (g *Generator) pptxAddDiagram(s *pptx.Slide, diagramType, content, title string, cursorY int, opts GeneratorOptions, kroki *pptxKrokiContext) int {
+func (g *Generator) pptxAddDiagram(s *pptx.Slide, diagramType, content, title string, cursorY int, opts GeneratorOptions, kroki *pptxKrokiContext, lang string) int {
+	note := labels.ForLanguage(lang).Unavailable.Diagram
 	if opts.DiagramBackend != "kroki" {
 		g.logger.Warn("PPTX: %s diagram skipped — --format pptx no usa Chromium, pasa --diagram-backend kroki (+ opcionalmente --kroki-server) para incluirlo", diagramType)
-		return g.pptxAddText(s, fmt.Sprintf("[Diagram not rendered: %s]", diagramType), cursorY)
+		return g.pptxAddUnavailable(s, note, diagramType, cursorY)
 	}
 
 	dir, err := kroki.dir()
 	if err != nil {
 		g.logger.Warn("PPTX: failed to create temp dir for kroki fetch: %v", err)
-		return g.pptxAddText(s, fmt.Sprintf("[Diagram not rendered: %s]", diagramType), cursorY)
+		return g.pptxAddUnavailable(s, note, diagramType, cursorY)
 	}
 
 	fetcher := chromium.NewKrokiFetcher(opts.KrokiServer, diagramType, "png", dir)
 	relPath, err := fetcher.FetchAndSave(context.Background(), content, dir)
 	if err != nil {
 		g.logger.Warn("PPTX: kroki fetch failed for %s diagram: %v", diagramType, err)
-		return g.pptxAddText(s, fmt.Sprintf("[Diagram failed to render: %s]", diagramType), cursorY)
+		return g.pptxAddUnavailable(s, note, diagramType, cursorY)
 	}
 
 	data, err := os.ReadFile(filepath.Join(dir, relPath))
 	if err != nil {
 		g.logger.Warn("PPTX: failed to read rendered %s diagram: %v", diagramType, err)
-		return g.pptxAddText(s, fmt.Sprintf("[Diagram not rendered: %s]", diagramType), cursorY)
+		return g.pptxAddUnavailable(s, note, diagramType, cursorY)
 	}
 
 	// Mismo criterio de escalado que pptxAddChart: ancho fijo, alto
@@ -1627,7 +1641,7 @@ func (g *Generator) pptxAddDiagram(s *pptx.Slide, diagramType, content, title st
 	cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(data))
 	if cfgErr != nil {
 		g.logger.Warn("PPTX: kroki devolvió una respuesta que no es una imagen decodificable para el diagrama %s: %v", diagramType, cfgErr)
-		return g.pptxAddText(s, fmt.Sprintf("[Diagram failed to render: %s]", diagramType), cursorY)
+		return g.pptxAddUnavailable(s, note, diagramType, cursorY)
 	}
 	drawWidth := pptxChartWidthEMU
 	drawHeight := pptxDefaultImageEMU
@@ -2153,10 +2167,11 @@ func (g *Generator) pptxAddTable(s *pptx.Slide, e *ast.TableElement, cursorY int
 // ".." podría embeber un archivo local arbitrario del disco del operador
 // en el .pptx generado. Una URL remota (http/https) o una lectura fallida
 // degrada a un placeholder de texto en vez de abortar el build completo.
-func (g *Generator) pptxAddImage(s *pptx.Slide, e *ast.ImageElement, cursorY int, opts GeneratorOptions) int {
+func (g *Generator) pptxAddImage(s *pptx.Slide, e *ast.ImageElement, cursorY int, opts GeneratorOptions, lang string) int {
+	note := labels.ForLanguage(lang).Unavailable.Image
 	if strings.HasPrefix(e.Source, "http://") || strings.HasPrefix(e.Source, "https://") {
 		g.logger.Warn("PPTX: remote image source not supported in v0, skipped: %s", e.Source)
-		return g.pptxAddText(s, fmt.Sprintf("[Image not embedded: %s]", e.Source), cursorY)
+		return g.pptxAddUnavailable(s, note, e.Source, cursorY)
 	}
 
 	// e.Source es una URL: "mi%20carpeta/a.png" es el archivo
@@ -2169,7 +2184,7 @@ func (g *Generator) pptxAddImage(s *pptx.Slide, e *ast.ImageElement, cursorY int
 		confined, err := util.ResolveConfinedPath(opts.AssetRoot, imagePath)
 		if err != nil {
 			g.logger.Warn("PPTX: image source blocked (outside asset root): %s: %v", imagePath, err)
-			return g.pptxAddText(s, fmt.Sprintf("[Image blocked: %s]", imagePath), cursorY)
+			return g.pptxAddUnavailable(s, note, imagePath, cursorY)
 		}
 		imagePath = confined
 	}
@@ -2177,7 +2192,7 @@ func (g *Generator) pptxAddImage(s *pptx.Slide, e *ast.ImageElement, cursorY int
 	data, err := os.ReadFile(imagePath)
 	if err != nil {
 		g.logger.Warn("PPTX: failed to read image %s: %v", imagePath, err)
-		return g.pptxAddText(s, fmt.Sprintf("[Image not found: %s]", e.Source), cursorY)
+		return g.pptxAddUnavailable(s, note, e.Source, cursorY)
 	}
 
 	width := pptxContentWidthEMU / 2

@@ -141,7 +141,7 @@ func TestMarkdownLegacyListsQuotesAndCallouts(t *testing.T) {
 	}
 	block := ast.NewSpecialBlockElement(pos, "info", "uno\n- a\n  - b")
 	block.Title = "T"
-	if got := m.renderElement(block); got != "> **INFO: T**\n> uno\n> - a\n>   - b\n" {
+	if got := m.renderElement(block); got != "> **INFORMACIÓN: T**\n> uno\n> - a\n>   - b\n" {
 		t.Fatalf("callout:\n%s", got)
 	}
 }

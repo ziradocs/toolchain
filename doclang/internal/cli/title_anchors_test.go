@@ -131,11 +131,11 @@ func TestMarkdownFallbackAnchorsWithoutLinksMatchMain(t *testing.T) {
 		want      string
 	}{
 		{"front matter", "---\ntitle: Отчёт\n---\n\n" + body, nil,
-			"---\ntitle: Отчёт\n---\n\n# Отчёт\n\n## Table of Contents\n\n- [Введение](#введение)\n- [1. Результаты](#результаты)\n\n## Введение\n\nТекст.\n\n### Цели\n\n\nТекст.\n\n## 1. Результаты\n\nТекст.\n\n"},
+			"---\ntitle: Отчёт\n---\n\n# Отчёт\n\n## Tabla de Contenidos\n\n- [Введение](#введение)\n- [1. Результаты](#результаты)\n\n## Введение\n\nТекст.\n\n### Цели\n\n\nТекст.\n\n## 1. Результаты\n\nТекст.\n\n"},
 		{"sin front matter", body, nil,
 			"# Введение\n\nТекст.\n\n## Цели\n\n\nТекст.\n\n# Результаты\n\nТекст.\n\n"},
 		{"sin front matter con --toc", body, []string{"--toc"},
-			"# Table of Contents\n\n- [Введение](#введение)\n- [Результаты](#результаты)\n\n# Введение\n\nТекст.\n\n## Цели\n\n\nТекст.\n\n# Результаты\n\nТекст.\n\n"},
+			"# Tabla de Contenidos\n\n- [Введение](#введение)\n- [Результаты](#результаты)\n\n# Введение\n\nТекст.\n\n## Цели\n\n\nТекст.\n\n# Результаты\n\nТекст.\n\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := string(mustTitleBuild(t, tc.src, "markdown", tc.args...)); got != tc.want {

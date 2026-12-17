@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/labels"
 	"go.ziradocs.com/core/v2/renderer"
 	"go.ziradocs.com/core/v2/util"
 )
@@ -18,6 +19,7 @@ import (
 // MarkdownGenerator genera documentos Markdown
 type MarkdownGenerator struct {
 	logger util.Logger
+	lang   string
 	// headingOffset se setea al inicio de Generate — ver su doc comment ahí.
 	// Cero para un MarkdownGenerator recién construido (fuera de Generate,
 	// como en la mayoría de los tests de este archivo, que llaman
@@ -241,7 +243,7 @@ func (m *MarkdownGenerator) Generate(doc *ast.AST, outputFile string, opts Gener
 
 	// headingOffset (issue #52): 1 cuando el título del documento se emite
 	// como "#" más abajo, 0 en caso contrario — así una sección (y el
-	// encabezado "Table of Contents") siempre renderiza exactamente un
+	// encabezado del índice) siempre renderiza exactamente un
 	// nivel por debajo del título del documento, y cada heading anidado
 	// (renderElement, más abajo) exactamente un nivel por debajo de SU
 	// propia sección, en vez de colisionar con ella al mismo "##" (el
@@ -251,6 +253,8 @@ func (m *MarkdownGenerator) Generate(doc *ast.AST, outputFile string, opts Gener
 	// creado a mano fuera de Generate).
 	m.locate = opts
 	m.headingOffset = 0
+	m.lang = documentLang(doc, opts.DefaultLang)
+	tocTitle := labels.ForLanguage(m.lang).ContentsTitle
 	if declaredTitle(doc.FrontMatter) {
 		m.headingOffset = 1
 	}
@@ -330,7 +334,7 @@ func (m *MarkdownGenerator) Generate(doc *ast.AST, outputFile string, opts Gener
 		headings = append(headings, markdownHeading{text: doc.FrontMatter.Title, section: -1})
 	}
 	if opts.TOC {
-		headings = append(headings, markdownHeading{text: "Table of Contents", section: -1})
+		headings = append(headings, markdownHeading{text: tocTitle, section: -1})
 	}
 	logger := m.logger
 	m.logger = util.NewNoop()
@@ -375,7 +379,7 @@ func (m *MarkdownGenerator) Generate(doc *ast.AST, outputFile string, opts Gener
 
 	// Table of contents
 	if opts.TOC {
-		fmt.Fprintf(&md, "%s Table of Contents\n\n", sectionHashes)
+		fmt.Fprintf(&md, "%s %s\n\n", sectionHashes, tocTitle)
 		sectionNum := 1
 		for i, block := range doc.ContentBlocks {
 			title, numbered := block.SectionTitle()
@@ -543,7 +547,7 @@ func (m *MarkdownGenerator) renderElement(element ast.Element) string {
 		return fmt.Sprintf("![%s](%s)\n", elem.Alt, dest)
 
 	case *ast.MediaElement:
-		return renderMediaElementMarkdown(elem)
+		return renderMediaElementMarkdown(elem, labels.ForLanguage(m.lang).Media)
 
 	case *ast.TableElement:
 		var md strings.Builder
@@ -600,8 +604,9 @@ func (m *MarkdownGenerator) renderElement(element ast.Element) string {
 		// explicación. Una etiqueta es contenido nuestro, así que envolverla es
 		// seguro; el texto del autor se copia tal cual.
 		var md strings.Builder
+		text := labels.ForLanguage(m.lang)
 		if elem.Question != "" {
-			fmt.Fprintf(&md, "**Pregunta:** %s\n\n", elem.Question)
+			fmt.Fprintf(&md, "**%s:** %s\n\n", text.Question, elem.Question)
 		}
 		for i, option := range elem.Options {
 			marker := ""
@@ -610,26 +615,27 @@ func (m *MarkdownGenerator) renderElement(element ast.Element) string {
 			}
 			fmt.Fprintf(&md, "%d. %s%s%s\n", i+1, option, quizPollResultSuffix(elem.Results, i), marker)
 		}
-		if label := renderer.QuizPollResponsesLabel(elem.Responses); label != "" {
+		if label := text.ResponseCount(elem.Responses); label != "" {
 			fmt.Fprintf(&md, "\n*%s*\n", label)
 		}
 		if elem.Answer >= 0 && elem.Answer < len(elem.Options) {
-			fmt.Fprintf(&md, "\n**Respuesta:** %s\n", elem.Options[elem.Answer])
+			fmt.Fprintf(&md, "\n**%s:** %s\n", text.Answer, elem.Options[elem.Answer])
 		}
 		if elem.Explanation != "" {
-			fmt.Fprintf(&md, "\n**Explicación:** %s\n", elem.Explanation)
+			fmt.Fprintf(&md, "\n**%s:** %s\n", text.Explanation, elem.Explanation)
 		}
 		return md.String()
 
 	case *ast.PollElement:
 		var md strings.Builder
+		text := labels.ForLanguage(m.lang)
 		if elem.Question != "" {
-			fmt.Fprintf(&md, "**Pregunta:** %s\n\n", elem.Question)
+			fmt.Fprintf(&md, "**%s:** %s\n\n", text.Question, elem.Question)
 		}
 		for i, option := range elem.Options {
 			fmt.Fprintf(&md, "%d. %s%s\n", i+1, option, quizPollResultSuffix(elem.Results, i))
 		}
-		if label := renderer.QuizPollResponsesLabel(elem.Responses); label != "" {
+		if label := text.ResponseCount(elem.Responses); label != "" {
 			fmt.Fprintf(&md, "\n*%s*\n", label)
 		}
 		return md.String()
@@ -674,11 +680,12 @@ func (m *MarkdownGenerator) renderElement(element ast.Element) string {
 		// ImageElement antepone "Figura N" (ver ese case arriba).
 		var md strings.Builder
 		fmt.Fprintf(&md, "$$\n%s\n$$\n", elem.Content)
+		equation := labels.ForLanguage(m.lang).Equation
 		switch {
 		case elem.Label != "" && elem.Number > 0 && elem.Caption != "":
-			fmt.Fprintf(&md, "*Ecuación %d: %s*\n", elem.Number, elem.Caption)
+			fmt.Fprintf(&md, "*%s %d: %s*\n", equation, elem.Number, elem.Caption)
 		case elem.Label != "" && elem.Number > 0:
-			fmt.Fprintf(&md, "*Ecuación %d*\n", elem.Number)
+			fmt.Fprintf(&md, "*%s %d*\n", equation, elem.Number)
 		case elem.Caption != "":
 			fmt.Fprintf(&md, "*%s*\n", elem.Caption)
 		}
@@ -688,15 +695,16 @@ func (m *MarkdownGenerator) renderElement(element ast.Element) string {
 		// Markdown no tiene tabs: emitir los N bloques secuencialmente
 		// conserva todo el contenido (hoy se pierden los N, cae al
 		// default). Mismo fallback de label que docx.go's renderCodeGroup:
-		// Label -> Language -> "Code N".
+		// Etiqueta declarada, lenguaje del código o etiqueta localizada.
 		var md strings.Builder
+		code := labels.ForLanguage(m.lang).Code
 		for i, block := range elem.CodeBlocks {
 			label := block.Label
 			if label == "" {
 				label = block.Language
 			}
 			if label == "" {
-				label = fmt.Sprintf("Code %d", i+1)
+				label = fmt.Sprintf("%s %d", code, i+1)
 			}
 			fmt.Fprintf(&md, "**%s**\n\n", label)
 			f := markdownCodeFence(block.Content)
@@ -705,11 +713,11 @@ func (m *MarkdownGenerator) renderElement(element ast.Element) string {
 		return md.String()
 
 	case *ast.MapElement:
-		return renderMapElementMarkdown(elem)
+		return renderMapElementMarkdown(elem, labels.ForLanguage(m.lang))
 
 	case *ast.ChartElement:
 		// Represent chart as code block
-		return fmt.Sprintf("```chart:%s\n[Chart data would be here]\n```\n", elem.ChartType)
+		return fmt.Sprintf("```chart:%s\n[%s]\n```\n", elem.ChartType, labels.ForLanguage(m.lang).ChartPlaceholder)
 
 	case *ast.DirectiveNode:
 		// Una @directiva (@notes, @timer, …) es metadata de autoría de
@@ -725,7 +733,11 @@ func (m *MarkdownGenerator) renderElement(element ast.Element) string {
 
 	case *ast.SpecialBlockElement:
 		var md strings.Builder
-		fmt.Fprintf(&md, "> **%s: %s**\n", strings.ToUpper(elem.BlockType), elem.Title)
+		label := labels.ForLanguage(m.lang).Callout.Title(elem.BlockType)
+		if label == "" {
+			label = elem.BlockType
+		}
+		fmt.Fprintf(&md, "> **%s: %s**\n", strings.ToUpper(label), elem.Title)
 		md.WriteString(markdownQuoteLines(elem.Content))
 		return md.String()
 
@@ -775,21 +787,20 @@ func (m *MarkdownGenerator) renderElement(element ast.Element) string {
 // missing data, not a rejected dangerous scheme, and conflating the two
 // would mislead the author into thinking something was blocked when
 // nothing was ever provided.
-func renderMediaElementMarkdown(elem *ast.MediaElement) string {
-	label := "video"
+func renderMediaElementMarkdown(elem *ast.MediaElement, text labels.MediaLabels) string {
+	label := text.Type(elem.MediaType)
 	icon := "🎬"
 	if elem.MediaType == "audio" {
-		label = "audio"
 		icon = "🎵"
 	}
 
 	source := strings.TrimSpace(elem.Source)
 	if source == "" {
-		return fmt.Sprintf("*[%s sin fuente]*\n", label)
+		return fmt.Sprintf("*[%s]*\n", fmt.Sprintf(text.MissingSource, label))
 	}
 	safeSource := renderer.ValidateURLScheme(source)
 	if safeSource == "" {
-		return fmt.Sprintf("*[%s bloqueado por seguridad]*\n", label)
+		return fmt.Sprintf("*[%s]*\n", fmt.Sprintf(text.BlockedSource, label))
 	}
 	out := fmt.Sprintf("[%s %s: %s](%s)\n", icon, label, safeSource, safeSource)
 	if elem.Caption != "" {
@@ -1047,7 +1058,7 @@ func writeBorderConfigYAML(md *strings.Builder, border *ast.BorderConfig, indent
 // markers ARE expressable and are what the author actually wrote; losing
 // them entirely (the previous default: behavior) is worse than degrading to
 // a table, same rationale as renderMediaElementMarkdown above.
-func renderMapElementMarkdown(elem *ast.MapElement) string {
+func renderMapElementMarkdown(elem *ast.MapElement, text labels.Labels) string {
 	var md strings.Builder
 	// escapeMarkdownInline (no solo normalizeMarkdownLine): Title/MapType
 	// se interpolan dentro del wrapper *[mapa: ... — ...]* — sin escapar
@@ -1056,16 +1067,16 @@ func renderMapElementMarkdown(elem *ast.MapElement) string {
 	// (hallazgo de code-review sobre PR #55).
 	mapType := escapeMarkdownInline(elem.MapType)
 	if elem.Title != "" {
-		fmt.Fprintf(&md, "*[mapa: %s — %s]*\n", mapType, escapeMarkdownInline(elem.Title))
+		fmt.Fprintf(&md, "*[%s: %s — %s]*\n", text.Map, mapType, escapeMarkdownInline(elem.Title))
 	} else {
-		fmt.Fprintf(&md, "*[mapa: %s]*\n", mapType)
+		fmt.Fprintf(&md, "*[%s: %s]*\n", text.Map, mapType)
 	}
 
 	if len(elem.Markers) == 0 {
 		return md.String()
 	}
 
-	md.WriteString("\n| Label | Lat | Lng | Value |\n")
+	fmt.Fprintf(&md, "\n| %s | Lat | Lng | %s |\n", text.MapMarker, text.MapValue)
 	md.WriteString("| --- | --- | --- | --- |\n")
 	for _, marker := range elem.Markers {
 		fmt.Fprintf(&md, "| %s | %g | %g | %g |\n", escapeMarkdownInline(marker.Label), marker.Lat, marker.Lng, marker.Value)

@@ -284,8 +284,8 @@ func TestBuild_DefaultLangWithoutFrontMatter(t *testing.T) {
 	if strings.HasPrefix(md, "---") || strings.Contains(md, "lang:") {
 		t.Errorf("markdown of a document without front matter gained a front matter:\n%s", md)
 	}
-	if !strings.Contains(md, "[Equation 1]") {
-		t.Errorf("markdown: \\ref text not in English:\n%s", md)
+	if !strings.Contains(md, "[Equation 1]") || !strings.Contains(md, "*Equation 1") {
+		t.Errorf("markdown: \\ref and caption must agree on the English label:\n%s", md)
 	}
 }
 
@@ -304,12 +304,55 @@ func TestBuild_DefaultLangWithoutOwnLabels(t *testing.T) {
 
 func TestBuild_DefaultLangFrenchTOC(t *testing.T) {
 	html := langMustBuild(t, defaultLangStrict, "html", "--default-lang", "fr", "--toc")
-	if !strings.Contains(html, `<html lang="fr"`) || !strings.Contains(html, "Sommaire") {
-		t.Error("fr: HTML missing the French index panel or declared language")
+	if !strings.Contains(html, `<html lang="fr"`) || !strings.Contains(html, "Sommaire") || !strings.Contains(html, "Tableau 1: ") {
+		t.Error("fr: HTML missing the French index panel, table label or declared language")
 	}
 	docx := langMustBuild(t, defaultLangStrict, "docx", "--default-lang", "fr", "--toc")
 	if !strings.Contains(docx, "Table des matières") || !strings.Contains(docx, `w:val="fr"`) {
 		t.Error("fr: DOCX missing the French TOC title or declared language")
+	}
+}
+
+func TestBuild_MarkdownFixedLabelsFollowDocumentLanguage(t *testing.T) {
+	const body = `
+# Notes 日本語
+
+<<quiz>>
+question: "¿Qué dice **el autor**?"
+options: ["Opción A", "Opción B"]
+answer: 0
+explanation: "Café 日本語"
+responses: 0
+<<end>>
+
+<<poll>>
+question: "Encuesta"
+options: ["A", "B"]
+responses: 1
+<<end>>
+
+<<poll>>
+question: "Selección"
+options: ["C", "D"]
+responses: 2
+<<end>>
+`
+	for _, tc := range []struct {
+		lang string
+		want []string
+	}{
+		{"fr-CA", []string{"Table des matières", "**Question:**", "**Réponse:**", "**Explication:**", "*0 réponse*", "*1 réponse*", "*2 réponses*"}},
+		{"ja-JP", []string{"Tabla de Contenidos", "**Pregunta:**", "**Respuesta:**", "**Explicación:**", "*0 respuestas*", "*1 respuesta*", "*2 respuestas*"}},
+	} {
+		t.Run(tc.lang, func(t *testing.T) {
+			source := "---\nlang: " + tc.lang + "\n---\n" + body
+			md := langMustBuild(t, source, "markdown", "--default-lang", "en", "--toc")
+			for _, want := range append(tc.want, "¿Qué dice **el autor**?", "Opción A", "Café 日本語") {
+				if !strings.Contains(md, want) {
+					t.Errorf("Markdown missing %q:\n%s", want, md)
+				}
+			}
+		})
 	}
 }
 

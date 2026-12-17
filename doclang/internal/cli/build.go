@@ -276,11 +276,10 @@ Examples:
 	cmd.Flags().StringVar(&title, "title", "", fmt.Sprintf("Document title, whatever the source declares. It goes where a front matter title: goes: the <title> and page-view header in HTML, the title and running header in PDF, the title property and title paragraph in DOCX, and {{title}} in the body, the header and the footer, read the same way as a front matter title:. Turns nothing else on (no TOC or numbering for a file without front matter) and leaves the parsed document as is. One line: line breaks and control characters become spaces, bidi controls are removed. Empty, invisible-only or over %d characters is an error. Not valid with --format markdown. Heading ids are assigned with the source's title and not reassigned: a section whose title contains {{title}} takes the id of the flag's value, so another heading whose id matched the source's title gets a suffix (with title: Notas, ## Notas becomes #notas-2, and a link to #notas no longer reaches it), and a later section whose id matches the flag's value loses it (with --title Otra, a later # Otra becomes #otra-2, and a link to #otra reaches the {{title}} section) (see the README)", pipeline.MaxTitleRunes))
 	cmd.Flags().StringVar(&defaultLang, "default-lang", "", "Language of a document that declares no lang: in its front matter, as a BCP 47 tag (en, en-US, pt-br, zh-cn). "+
 		"A lang: in the front matter wins over it. Without it such a document is treated as Spanish (es), as always. "+
-		"It sets the <html lang> of HTML and PDF (and the PDF's /Lang), the language DOCX declares, the \\ref text (Figure 2 / Figura 2) in every format, and the \"not available\" markers. "+
-		"The HTML and PDF table of contents labels and the DOCX table of contents title support es, en, pt, fr, de, it, ca and nl. "+
-		"Figure, table and equation labels in HTML, PDF and DOCX support es and en. Both sets match the primary language subtag (pt in pt-BR) and use Spanish when they have no match. "+
-		"In markdown output only the \\ref text follows it: the equation captions and the table of contents title stay as they are, as with a lang: in the front matter, and it never writes a lang: (only a lang: written in the source is kept). "+
-		"The AST (what --filter receives) gets no lang: from it; only its resolved \\ref text follows the language")
+		"It sets the <html lang> of HTML and PDF (and the PDF's /Lang) and the language DOCX declares. "+
+		"Generated labels such as the table of contents, cross-references, equation captions and quiz and poll response counts support es, en, pt, fr, de, it, ca and nl. They match the primary language subtag (pt in pt-BR) and fall back to Spanish. "+
+		"Markdown output includes a lang: field only when the source declares one. "+
+		"The flag leaves the AST language field unchanged for filters. Its resolved \\ref text follows the language")
 	cmd.Flags().StringVar(&logLevel, "log-level", "info", "Log level (debug, info, warn, error)")
 
 	// Rendering mode (applies globally to all interactive elements)

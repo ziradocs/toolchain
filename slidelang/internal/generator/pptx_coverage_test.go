@@ -232,7 +232,7 @@ func TestPPTX_ChartElementIsRasterizedNatively(t *testing.T) {
 	if strings.Contains(xml, "chart-marker-title") {
 		t.Error("the chart title was emitted as a caption as well as inside the PNG — it is drawn twice")
 	}
-	if strings.Contains(xml, "[Chart not rendered") || strings.Contains(xml, "[Chart failed") {
+	if strings.Contains(xml, "[Gráfica no disponible") {
 		t.Error("the chart fell back to a text placeholder instead of rendering natively")
 	}
 }
@@ -326,7 +326,7 @@ func TestPPTX_ChartWithOptionsStillRenders(t *testing.T) {
 	}
 
 	xml := zipEntryContent(t, outputPath, "ppt/slides/slide1.xml")
-	if strings.Contains(xml, "[Chart not rendered") {
+	if strings.Contains(xml, "[Gráfica no disponible") {
 		t.Error("the chart degraded to a placeholder instead of being drawn approximately")
 	}
 
@@ -416,7 +416,7 @@ func TestPPTX_UnmappedChartTypeStillFallsBackToPlaceholder(t *testing.T) {
 
 	xml := buildPPTXWithElements(t, "chartradar", c)
 
-	if !strings.Contains(xml, "[Chart not rendered") {
+	if !strings.Contains(xml, "[Gráfica no disponible") {
 		t.Error("a chart type with no native mapping should degrade to a visible placeholder, not vanish")
 	}
 }
@@ -465,10 +465,10 @@ func TestPPTX_MapAndMath_RequireExplicitOfflineRender(t *testing.T) {
 	}
 
 	xml := zipEntryContent(t, filepath.Join(dir, "map-math.pptx"), "ppt/slides/slide1.xml")
-	if !strings.Contains(xml, "[Map not rendered]") {
+	if !strings.Contains(xml, "[Mapa no disponible]") {
 		t.Errorf("expected the map placeholder, slide1.xml: %s", xml)
 	}
-	if !strings.Contains(xml, "[Math not rendered]") {
+	if !strings.Contains(xml, "[Ecuación no disponible]") {
 		t.Errorf("expected the math placeholder, slide1.xml: %s", xml)
 	}
 }

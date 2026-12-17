@@ -28,6 +28,19 @@ import (
 // texto alternativo) si lo lleva.
 var docPrPattern = regexp.MustCompile(`<wp:docPr\b[^>]*>`)
 
+func TestDOCXGeneratedFigureAltFollowsLanguage(t *testing.T) {
+	g := DOCXGenerator{lang: "fr-CA"}
+	for kind, want := range map[docxUnavailableKind]string{
+		docxUnavailableMap:     "Carte: Dépôt",
+		docxUnavailableChart:   "Graphique: Dépôt",
+		docxUnavailableDiagram: "Diagramme: Dépôt",
+	} {
+		if got := g.docxFigureAlt(kind, "Dépôt"); got != want {
+			t.Errorf("figure %d: got %q, want %q", kind, got, want)
+		}
+	}
+}
+
 // docPrDescr es el atributo descr de un <wp:docPr>.
 var docPrDescr = regexp.MustCompile(`\sdescr="([^"]*)"`)
 

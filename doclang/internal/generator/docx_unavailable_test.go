@@ -13,8 +13,7 @@ import (
 	"go.ziradocs.com/core/v2/renderer"
 )
 
-// TestDocxUnavailableNote: misma regla de idioma que los marcadores de
-// HTML/PDF: "en" con cualquier subetiqueta es inglés y lo demás, español.
+// TestDocxUnavailableNote uses the same translations and fallback as HTML/PDF.
 func TestDocxUnavailableNote(t *testing.T) {
 	for _, tc := range []struct {
 		kind     docxUnavailableKind
@@ -24,7 +23,8 @@ func TestDocxUnavailableNote(t *testing.T) {
 		{docxUnavailableMap, "en-GB", "Map not available"},
 		{docxUnavailableChart, "es", "Gráfica no disponible"},
 		{docxUnavailableChart, "EN", "Chart not available"},
-		{docxUnavailableDiagram, "fr", "Diagrama no disponible"},
+		{docxUnavailableDiagram, "fr", "Diagramme indisponible"},
+		{docxUnavailableDiagram, "ja-JP", "Diagrama no disponible"},
 		{docxUnavailableDiagram, "en_US", "Diagram not available"},
 		{docxUnavailableEquation, "", "Ecuación no disponible"},
 		{docxUnavailableEquation, "en", "Equation not available"},
@@ -46,6 +46,7 @@ func TestDOCX_PlaceholdersFollowDocumentLang(t *testing.T) {
 	for lang, want := range map[string][]string{
 		"es": {"[Diagrama no disponible]", "[Ecuación no disponible]", "[Imagen no disponible: Logo]", "[video sin fuente]"},
 		"en": {"[Diagram not available]", "[Equation not available]", "[Image not available: Logo]", "[video without a source]"},
+		"fr": {"[Diagramme indisponible]", "[Équation indisponible]", "[Image indisponible: Logo]", "[vidéo : source manquante]"},
 	} {
 		pos := diagnostics.NewPosition(1, 1)
 		doc := astWithElements(
