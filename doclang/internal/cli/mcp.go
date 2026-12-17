@@ -25,10 +25,11 @@ import (
 //	{ "command": "doclang", "args": ["mcp", "--root", "/path/to/docs"] }
 func NewMCPCommand() *cobra.Command {
 	var (
-		root              string
-		chromiumPath      string
-		allowRemoteImages bool
-		defaultLang       string
+		root               string
+		chromiumPath       string
+		allowRemoteImages  bool
+		defaultLang        string
+		updateFieldsOnOpen bool
 	)
 	cmd := &cobra.Command{
 		Use:   "mcp",
@@ -51,10 +52,11 @@ Example client config:
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			server, err := mcp.NewServerWithOptions(util.NewNoop(), mcp.Options{
-				Root:              root,
-				ChromiumPath:      chromiumPath,
-				AllowRemoteImages: allowRemoteImages,
-				DefaultLang:       defaultLang,
+				Root:                  root,
+				ChromiumPath:          chromiumPath,
+				AllowRemoteImages:     allowRemoteImages,
+				DefaultLang:           defaultLang,
+				SkipFieldUpdateOnOpen: !updateFieldsOnOpen,
 			})
 			if err != nil {
 				return err
@@ -92,6 +94,7 @@ Example client config:
 	cmd.Flags().StringVar(&root, "root", "", "Directory the export tool is confined to: it reads and writes only inside it (default: the current directory)")
 	cmd.Flags().BoolVar(&allowRemoteImages, "allow-remote-images", false, "Honour the export option allowRemoteImages, which lets a PDF export fetch the document's http(s) images on this machine. Off by default: the option is set by the client, so without this flag it is ignored with a warning")
 	cmd.Flags().StringVar(&defaultLang, "default-lang", "", "Language of a document that declares no lang: in its front matter, as a BCP 47 tag (en, en-US, pt-br, zh-cn), for get_ast, preview and export: the same as doclang build --default-lang. A lang: in the front matter wins over it. Without it such a document is treated as Spanish (es), as always. Set by whoever starts the server (for example, with the user's interface language), not by each tool call")
+	cmd.Flags().BoolVar(&updateFieldsOnOpen, "update-fields-on-open", true, "DOCX export only: mark the table of contents and footer page number fields for Word to update on open, as in doclang build. With false Word opens without asking, and the table of contents has no page numbers until updated by hand")
 	cmd.Flags().StringVar(&chromiumPath, "chromium-path", "", "Custom path to the Chromium/Chrome/Edge executable used by export (default: auto-detect)")
 	return cmd
 }

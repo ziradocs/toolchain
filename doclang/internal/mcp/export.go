@@ -129,7 +129,8 @@ type exportConfig struct {
 	// allowRemoteImages del cliente se ignora.
 	allowRemoteImages bool
 	// defaultLang es Options.DefaultLang.
-	defaultLang string
+	defaultLang           string
+	skipFieldUpdateOnOpen bool
 }
 
 // registerExportTool registra el tool "export": escribe DOCX, PDF o HTML de
@@ -370,22 +371,23 @@ func generateExport(ctx context.Context, logger util.Logger, cfg exportConfig, i
 		genLog.Warn("allowRemoteImages ignored: the server was not started with --allow-remote-images, so remote images stay blocked")
 	}
 	if err := pipeline.Generate(genLog, prepared, inputName, pipeline.GenerateOptions{
-		Ctx:               ctx,
-		Format:            format,
-		OutputFile:        tmpPath,
-		TOC:               in.TOC,
-		Title:             exportTitle(in.Title),
-		RenderMode:        exportRenderMode,
-		ImageFormat:       "png",
-		WebPQuality:       85,
-		PlantUMLFormat:    "svg",
-		DiagramBackend:    "chromium",
-		ChromiumPath:      cfg.chromiumPath,
-		InstallChromium:   false, // nunca se descarga nada desde el MCP
-		AssetRoot:         cfg.root.dir,
-		SourceDir:         baseDir, // junto al archivo o en baseDir, confinado a --root
-		AllowRemoteImages: allowRemote,
-		ExpandedLines:     true, // generatorDiagnostics las lleva a su archivo
+		Ctx:                   ctx,
+		Format:                format,
+		OutputFile:            tmpPath,
+		TOC:                   in.TOC,
+		Title:                 exportTitle(in.Title),
+		RenderMode:            exportRenderMode,
+		ImageFormat:           "png",
+		WebPQuality:           85,
+		PlantUMLFormat:        "svg",
+		DiagramBackend:        "chromium",
+		ChromiumPath:          cfg.chromiumPath,
+		InstallChromium:       false, // nunca se descarga nada desde el MCP
+		AssetRoot:             cfg.root.dir,
+		SourceDir:             baseDir, // junto al archivo o en baseDir, confinado a --root
+		AllowRemoteImages:     allowRemote,
+		ExpandedLines:         true, // generatorDiagnostics las lleva a su archivo
+		SkipFieldUpdateOnOpen: cfg.skipFieldUpdateOnOpen,
 	}); err != nil {
 		return nil, &exportError{Error: err.Error(), Diagnostics: append(prepared.Diagnostics(), generatorDiagnostics(genLog, prepared)...)}
 	}

@@ -48,7 +48,12 @@ func buildDOCXParts(t *testing.T, extraArgs ...string) map[string]string {
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("build failed: %v", err)
 	}
-	r, err := zip.OpenReader(filepath.Join(outDir, "doc.docx"))
+	return readDOCXParts(t, filepath.Join(outDir, "doc.docx"))
+}
+
+func readDOCXParts(t *testing.T, path string) map[string]string {
+	t.Helper()
+	r, err := zip.OpenReader(path)
 	if err != nil {
 		t.Fatal(err)
 	}

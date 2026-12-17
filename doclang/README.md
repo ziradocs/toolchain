@@ -774,6 +774,12 @@ documents that declare no `lang:` for `get_ast` (the `\ref` text), `preview` and
 It is a server option, not a tool input: whoever starts the server knows the user's language
 (an editor passes its interface language), and every tool then agrees on it.
 
+With `--update-fields-on-open=false`, DOCX exports leave the table of contents and footer
+page number fields unmarked for update on open. The footer still numbers the pages.
+The table of contents shows headings without page numbers until you update the field
+in Word. The default (`true`) marks these fields for update, as in `doclang build`.
+The flag applies only to DOCX exports.
+
 | Input | |
 |---|---|
 | `path` | `.md`, `.markdown` or `.doclang` file, relative to the root or absolute inside it |
