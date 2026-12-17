@@ -110,10 +110,9 @@ type DocumentTitleBlock struct {
 // elemento vía resolveRenderContext.
 func GenerateDocumentHTML(doc *ast.AST, opts DocumentHTMLOptions, ctx *RenderContext) string {
 	ctx = resolveRenderContext(ctx)
-	// ctx.Lang gobierna el texto de "Figura N"/"Tabla N" (ver su doc comment
-	// en context.go) — un caller que ya lo fijó explícitamente gana; si no,
-	// se deriva de FrontMatter.Lang, así los 9+ call sites que arman un
-	// RenderContext sin saber de xref no tienen que empezar a hacerlo.
+	// ctx.Lang gobierna las etiquetas del índice y el texto de "Figura N"/
+	// "Tabla N". El valor que fijó el caller gana. Si está vacío, se deriva
+	// de FrontMatter.Lang.
 	//
 	// La derivación NO muta el *RenderContext del caller (hallazgo de
 	// revisión independiente): antes escribía directo en ctx.Lang, y como
@@ -176,9 +175,15 @@ func GenerateDocumentHTML(doc *ast.AST, opts DocumentHTMLOptions, ctx *RenderCon
 		html.WriteString(WatermarkHTML(rw, "doclang-watermark-fixed"))
 	}
 
+	var tocLabels documentTOCLabels
+	var tocLangAttr string
+	if opts.TOC {
+		tocLabels, tocLangAttr = tocLabelsForLanguage(ctx.Lang, documentHTMLLanguage(doc))
+	}
+
 	// Interactive Viewer: Sidebar con TOC
 	if opts.InteractiveViewer && opts.TOC {
-		html.WriteString(generateViewerSidebar(doc, opts, variables))
+		html.WriteString(generateViewerSidebar(doc, opts, variables, tocLabels, tocLangAttr))
 	}
 
 	// Wrapper para contenido principal (necesario para layout con sidebar)
@@ -194,7 +199,7 @@ func GenerateDocumentHTML(doc *ast.AST, opts DocumentHTMLOptions, ctx *RenderCon
 
 	// Table of Contents estático (solo si NO hay viewer interactivo)
 	if opts.TOC && !opts.InteractiveViewer {
-		html.WriteString(generateDocumentTOC(doc, opts, variables))
+		html.WriteString(generateDocumentTOC(doc, opts, variables, tocLabels.title, tocLangAttr))
 	}
 
 	// Document Body
@@ -218,6 +223,13 @@ func GenerateDocumentHTML(doc *ast.AST, opts DocumentHTMLOptions, ctx *RenderCon
 	html.WriteString(generateDocumentFooter())
 
 	return html.String()
+}
+
+func documentHTMLLanguage(doc *ast.AST) string {
+	if doc.FrontMatter != nil && doc.FrontMatter.Lang != "" {
+		return doc.FrontMatter.Lang
+	}
+	return "es"
 }
 
 // declaredDocumentTitle es el `title:` del frontmatter, o "" si no hay o es de
@@ -257,10 +269,7 @@ func generateDocumentHeader(doc *ast.AST, opts DocumentHTMLOptions, cspNonce str
 	// declaran idioma. Escapado (no validado como BCP 47 — eso es
 	// responsabilidad de una regla de linter, ver a11y.IsValidLangTag) para
 	// que el valor no pueda romper el atributo.
-	lang := "es"
-	if doc.FrontMatter != nil && doc.FrontMatter.Lang != "" {
-		lang = EscapeHTMLAttribute(doc.FrontMatter.Lang)
-	}
+	lang := EscapeHTMLAttribute(documentHTMLLanguage(doc))
 
 	// theme_mode is an explicit document choice, so it takes precedence over
 	// the interactive viewer's saved preference. Only the two parser-accepted
@@ -2139,13 +2148,13 @@ func resolveSectionTitle(slide ast.ContentBlock) (title string, numbered bool) {
 }
 
 // generateDocumentTOC genera la tabla de contenidos
-func generateDocumentTOC(doc *ast.AST, opts DocumentHTMLOptions, variables map[string]interface{}) string {
+func generateDocumentTOC(doc *ast.AST, opts DocumentHTMLOptions, variables map[string]interface{}, title, langAttr string) string {
 	var toc strings.Builder
 
-	toc.WriteString(`<div class="toc">
-    <h2>Tabla de Contenidos</h2>
+	fmt.Fprintf(&toc, `<div class="toc">
+    <h2%s>%s</h2>
     <ul>
-`)
+`, langAttr, EscapeHTML(title))
 
 	sectionAnchors := documentSectionAnchors(doc, variables)
 	sectionNum := 1
@@ -3161,19 +3170,21 @@ func generateThemeVariables(vars map[string]string, logger util.Logger) string {
 // ========================================
 
 // generateViewerSidebar genera el sidebar interactivo con TOC
-func generateViewerSidebar(doc *ast.AST, opts DocumentHTMLOptions, variables map[string]interface{}) string {
+func generateViewerSidebar(doc *ast.AST, opts DocumentHTMLOptions, variables map[string]interface{}, labels documentTOCLabels, langAttr string) string {
 	var sidebar strings.Builder
 
-	sidebar.WriteString(`<aside class="doclang-sidebar" id="doclang-sidebar">
+	// Los anchors del autor se escriben en minúsculas. El id va en un span para
+	// que el visor no lo tome como un encabezado del cuerpo al desplazarse.
+	fmt.Fprintf(&sidebar, `<aside class="doclang-sidebar" id="doclang-sidebar">
     <div class="sidebar-header">
-        <h2 class="sidebar-title">Contenidos</h2>
-        <button type="button" class="sidebar-toggle" id="sidebar-toggle" aria-label="Toggle sidebar">
+        <h2 class="sidebar-title"><span id="doclang-TOC-title"%s>%s</span></h2>
+        <button type="button" class="sidebar-toggle" id="sidebar-toggle" aria-label="%s"%s>
             <span class="toggle-icon">☰</span>
         </button>
     </div>
 
-    <nav class="sidebar-toc" id="sidebar-toc">
-`)
+    <nav class="sidebar-toc" id="sidebar-toc" aria-labelledby="doclang-TOC-title">
+`, langAttr, EscapeHTML(labels.sidebarTitle), EscapeHTMLAttribute(labels.sidebarToggle), langAttr)
 
 	// Generate TOC items
 	sectionAnchors := documentSectionAnchors(doc, variables)
