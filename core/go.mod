@@ -1,6 +1,6 @@
 module go.ziradocs.com/core/v2
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/chromedp/cdproto v0.157.8
@@ -16,8 +16,8 @@ require (
 	github.com/santhosh-tekuri/jsonschema/v5 v5.3.1
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/image v0.47.0
-	golang.org/x/net v0.62.0
-	golang.org/x/text v0.43.0
+	golang.org/x/net v0.64.0
+	golang.org/x/text v0.44.0
 )
 
 require (
