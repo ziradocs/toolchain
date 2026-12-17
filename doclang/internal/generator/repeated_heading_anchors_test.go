@@ -258,7 +258,7 @@ func TestMarkdownSymbolOnlySectionMatchesMain(t *testing.T) {
 	if got := generateMarkdownFromSource(t, src, GeneratorOptions{}); got != "# Intro\n\nTexto.\n\n# 🚀\n\nTexto.\n\n" {
 		t.Errorf("sin TOC:\n%q", got)
 	}
-	want := "# Table of Contents\n\n- [Intro](#intro)\n- [🚀](#🚀)\n\n# Intro\n\nTexto.\n\n# 🚀\n\nTexto.\n\n"
+	want := "# Tabla de Contenidos\n\n- [Intro](#intro)\n- [🚀](#🚀)\n\n# Intro\n\nTexto.\n\n# 🚀\n\nTexto.\n\n"
 	if got := generateMarkdownFromSource(t, src, GeneratorOptions{TOC: true}); got != want {
 		t.Errorf("con TOC =\n%q\nwant (main)\n%q", got, want)
 	}

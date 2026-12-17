@@ -96,7 +96,7 @@ func TestPPTX_MermaidPlantUMLViaKroki_RasterizeWhenBackendConfigured(t *testing.
 	if strings.Contains(xml, "graph TD") || strings.Contains(xml, "A->B: hola") {
 		t.Error("diagram source leaked into the slide as literal text instead of being rasterized")
 	}
-	if strings.Contains(xml, "Diagram not rendered") || strings.Contains(xml, "Diagram failed to render") {
+	if strings.Contains(xml, "Diagrama no disponible") {
 		t.Errorf("placeholder text present even though the kroki backend was configured: %s", xml)
 	}
 	if picCount := strings.Count(xml, "<p:pic>"); picCount != 2 {
@@ -143,7 +143,7 @@ func TestPPTX_MermaidWithoutKrokiBackend_WarnsAndSkips(t *testing.T) {
 	if strings.Contains(xml, "graph TD") {
 		t.Error("mermaid source leaked into the slide as literal text")
 	}
-	if !strings.Contains(xml, "Diagram not rendered: mermaid") {
+	if !strings.Contains(xml, "[Diagrama no disponible: mermaid]") {
 		t.Errorf("expected the placeholder text, slide1.xml: %s", xml)
 	}
 	if !spy.sawSubstring("--diagram-backend kroki") {
@@ -180,7 +180,7 @@ func TestPPTX_KrokiServerError_DegradesToPlaceholder(t *testing.T) {
 	}
 
 	xml := zipEntryContent(t, filepath.Join(dir, "kroki-down.pptx"), "ppt/slides/slide1.xml")
-	if !strings.Contains(xml, "Diagram failed to render: mermaid") {
+	if !strings.Contains(xml, "[Diagrama no disponible: mermaid]") {
 		t.Errorf("expected the failure placeholder, slide1.xml: %s", xml)
 	}
 	// Omitir un diagrama no puede truncar el resto del slide.
@@ -246,7 +246,7 @@ func TestPPTX_KrokiNonImageResponse_DegradesToPlaceholder(t *testing.T) {
 
 	outputPath := filepath.Join(dir, "kroki-non-image.pptx")
 	xml := zipEntryContent(t, outputPath, "ppt/slides/slide1.xml")
-	if !strings.Contains(xml, "Diagram failed to render: mermaid") {
+	if !strings.Contains(xml, "[Diagrama no disponible: mermaid]") {
 		t.Errorf("expected the failure placeholder, slide1.xml: %s", xml)
 	}
 	if !strings.Contains(xml, "text-marker-after") {

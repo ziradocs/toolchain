@@ -110,18 +110,13 @@ heading.
 ³ `--default-lang` takes a BCP 47 tag (`en`, `en-US`, `pt-br`, `zh-cn`; case doesn't matter,
 an underscore is an error, also with `--lint-only`). A `lang:` in the front matter wins over
 it. Without the flag a document with no `lang:` is Spanish, as always. With it, the value sets
-`<html lang>` in HTML and PDF (and the PDF's `/Lang`), the language DOCX declares, the `\ref`
-text (`Figure 2` / `Figura 2`) in every format, and the "not available" markers. The HTML and PDF
-table of contents labels and the DOCX table of contents title support `es`, `en`, `pt`, `fr`, `de`,
-`it`, `ca` and `nl`. Figure, table and equation labels in HTML, PDF and DOCX support `es` and `en`.
-Both sets match the primary language subtag (`pt` in `pt-BR`) and use Spanish when they have no
-match.
-In Markdown output only the `\ref` text follows it: the equation captions (`*Ecuación N*`) and
-the "Table of Contents" title are fixed, as they are with a front matter `lang:`. It is a
-default of the environment, not a change to the document: Markdown output never gets a
-`lang:` from it (only a `lang:` written in the source is kept). The AST (what `--filter` receives)
-gets no `lang:` from the flag; only its resolved `\ref` text follows the language. Lint rules
-(and external rulepacks) see the document as written, with no `lang:`.
+`<html lang>` in HTML and PDF (and the PDF's `/Lang`) and the language DOCX declares. Generated
+labels such as the table of contents, cross-references, equation captions and quiz and poll
+response counts use the primary language subtag (`pt` in `pt-BR`). These labels support `es`,
+`en`, `pt`, `fr`, `de`, `it`, `ca` and `nl`, with Spanish as the fallback.
+Markdown writes a `lang:` field only when it appears in the source. The flag leaves the AST
+language field unchanged for filters and lint rules. Resolved `\ref` text follows the effective
+language.
 
 Format caveats worth knowing up front: **DOCX** now honours `--toc`, `--numbering` and
 `--page-breaks` (previously it emitted a TOC unconditionally and ignored the other two), but

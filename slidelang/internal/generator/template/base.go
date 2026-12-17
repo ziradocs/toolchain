@@ -715,7 +715,7 @@ func (tb *TemplateBuilder) GetElementTemplate() string {
                      {{if not .SkipLazyLoad}}loading="lazy"{{end}}
                      {{if .ImageFocus}}style="object-position: {{.ImageFocus}};"{{end}}>
                 {{else}}
-                <div {{if .HasLabelAnchor}}id="{{.LabelAnchor}}" {{end}}class="slidelang-image-blocked" role="img" aria-label="{{.Alt}}" style="padding:1em;text-align:center;color:#a94442;background:#f2dede;border:1px solid #ebccd1;border-radius:4px;">Image blocked for security</div>
+                <div {{if .HasLabelAnchor}}id="{{.LabelAnchor}}" {{end}}class="slidelang-image-blocked" role="img" aria-label="{{.Alt}}" style="padding:1em;text-align:center;color:#a94442;background:#f2dede;border:1px solid #ebccd1;border-radius:4px;"><span{{with .UnavailableLabelLang}} lang="{{.}}"{{end}}>{{.UnavailableLabel}}</span></div>
                 {{end}}
                 {{if .Caption}}<div class="caption">{{.Caption}}</div>{{end}}
             </div>
@@ -803,7 +803,7 @@ func (tb *TemplateBuilder) GetElementTemplate() string {
                     {{end}}
                     {{if .Caption}}<figcaption>{{.Caption}}</figcaption></figure>{{end}}
                 {{else}}
-                <div class="slidelang-media-blocked" role="note" style="padding:1em;text-align:center;color:#a94442;background:#f2dede;border:1px solid #ebccd1;border-radius:4px;">Media blocked or missing source</div>
+                <div class="slidelang-media-blocked" role="note"{{with .UnavailableLabelLang}} lang="{{.}}"{{end}} style="padding:1em;text-align:center;color:#a94442;background:#f2dede;border:1px solid #ebccd1;border-radius:4px;">{{.UnavailableLabel}}</div>
                 {{end}}
             </div>
         {{else if eq .Type "code_group"}}
@@ -857,7 +857,7 @@ func (tb *TemplateBuilder) GetElementTemplate() string {
                      id="slidelang-element-mermaid-{{.SlideIndex}}-{{.ElementID}}"
                      data-diagram-type="{{.DiagramType}}"
                      role="img"
-                     {{if .Title}}aria-labelledby="slidelang-element-mermaid-title-{{.SlideIndex}}-{{.ElementID}}"{{else}}aria-label="Diagrama {{.DiagramType}}"{{end}}>{{.PreRenderedHTML}}</div>
+                     {{if .Title}}aria-labelledby="slidelang-element-mermaid-title-{{.SlideIndex}}-{{.ElementID}}"{{else}}aria-label="{{.FigureLabel}}"{{with .FigureLabelLang}} lang="{{.}}"{{end}}{{end}}>{{.PreRenderedHTML}}</div>
             </div>
         {{else if eq .Type "plantuml"}}
             <div class="slidelang-element slidelang-plantuml {{range .CSSClasses}}slidelang-{{.}} {{end}}"
@@ -868,9 +868,9 @@ func (tb *TemplateBuilder) GetElementTemplate() string {
                 <div class="slidelang-plantuml-container"
                      id="slidelang-element-plantuml-{{.SlideIndex}}-{{.ElementID}}"
                      role="img"
-                     {{if .Title}}aria-labelledby="slidelang-element-plantuml-title-{{.SlideIndex}}-{{.ElementID}}"{{else}}aria-label="Diagrama {{.DiagramType}}"{{end}}>
+                     {{if .Title}}aria-labelledby="slidelang-element-plantuml-title-{{.SlideIndex}}-{{.ElementID}}"{{else}}aria-label="{{.FigureLabel}}"{{with .FigureLabelLang}} lang="{{.}}"{{end}}{{end}}>
                     {{if .PreRenderedHTML}}{{.PreRenderedHTML}}{{else}}<object type="image/svg+xml" data="{{.PlantUMLSVGURL}}" class="slidelang-plantuml-diagram">
-                        <img src="{{.PlantUMLPNGURL}}" alt="Diagrama PlantUML" class="slidelang-plantuml-fallback">
+                        <img src="{{.PlantUMLPNGURL}}" alt="{{.FigureLabel}}"{{with .FigureLabelLang}} lang="{{.}}"{{end}} class="slidelang-plantuml-fallback">
                     </object>{{end}}
                 </div>
             </div>
@@ -892,13 +892,13 @@ func (tb *TemplateBuilder) GetElementTemplate() string {
                 {{if .PreRenderedHTML}}<div class="slidelang-chart-container"
                      id="slidelang-element-chart-{{.SlideIndex}}-{{.ElementID}}"
                      role="img"
-                     {{if .Title}}aria-labelledby="slidelang-element-chart-title-{{.SlideIndex}}-{{.ElementID}}"{{else}}aria-label="Gráfico"{{end}}>{{.PreRenderedHTML}}</div>{{else}}<div class="slidelang-chart-container">
+                     {{if .Title}}aria-labelledby="slidelang-element-chart-title-{{.SlideIndex}}-{{.ElementID}}"{{else}}aria-label="{{.FigureLabel}}"{{with .FigureLabelLang}} lang="{{.}}"{{end}}{{end}}>{{.PreRenderedHTML}}</div>{{else}}<div class="slidelang-chart-container">
                     <canvas class="slidelang-chart-canvas"
                             id="slidelang-element-chart-{{.SlideIndex}}-{{.ElementID}}"
                             data-chart-type="{{.ChartType | chartJSType}}"
                             data-chart-original-type="{{.ChartType}}"
                             role="img"
-                            {{if .Title}}aria-labelledby="slidelang-element-chart-title-{{.SlideIndex}}-{{.ElementID}}"{{else}}aria-label="Gráfico"{{end}}></canvas>
+                            {{if .Title}}aria-labelledby="slidelang-element-chart-title-{{.SlideIndex}}-{{.ElementID}}"{{else}}aria-label="{{.FigureLabel}}"{{with .FigureLabelLang}} lang="{{.}}"{{end}}{{end}}></canvas>
                 </div>{{end}}
             </div>
         {{else if eq .Type "map"}}
@@ -911,7 +911,7 @@ func (tb *TemplateBuilder) GetElementTemplate() string {
                 <div class="map-container"
                      id="slidelang-element-map-{{.SlideIndex}}-{{.ElementID}}"
                      role="img"
-                     {{if .Title}}aria-labelledby="slidelang-element-map-title-{{.SlideIndex}}-{{.ElementID}}"{{else if .MapOptions.title}}aria-labelledby="slidelang-element-map-subtitle-{{.SlideIndex}}-{{.ElementID}}"{{else}}aria-label="Mapa"{{end}}>{{.PreRenderedHTML}}</div>
+                     {{if .Title}}aria-labelledby="slidelang-element-map-title-{{.SlideIndex}}-{{.ElementID}}"{{else if .MapOptions.title}}aria-labelledby="slidelang-element-map-subtitle-{{.SlideIndex}}-{{.ElementID}}"{{else}}aria-label="{{.FigureLabel}}"{{with .FigureLabelLang}} lang="{{.}}"{{end}}{{end}}>{{.PreRenderedHTML}}</div>
             </div>        {{else if eq .Type "quote"}}
             <div class="slidelang-element slidelang-quote {{range .CSSClasses}}slidelang-{{.}} {{end}}"
                  id="slidelang-element-quote-{{.SlideIndex}}-{{.ElementID}}"
@@ -941,7 +941,7 @@ func (tb *TemplateBuilder) GetElementTemplate() string {
                     <li><button type="button" class="option" data-index="{{$i}}"{{if eq $i $answer}} data-correct="true"{{end}}>{{$opt | markdownInline}}</button>{{with index $results $i}} <span class="result">{{.}}</span>{{end}}</li>
                     {{end}}
                 </ol>
-                {{if .QuizResponses}}<p class="responses">{{.QuizResponses}}</p>{{end}}
+                {{if .QuizResponses}}<p class="responses"{{with .QuizResponsesLang}} lang="{{.}}"{{end}}>{{.QuizResponses}}</p>{{end}}
                 {{if .QuizExplanation}}<p class="explanation" hidden>{{.QuizExplanation | markdownInline}}</p>{{end}}
             </div>        {{else if eq .Type "poll"}}
             <div class="slidelang-element slidelang-poll {{range .CSSClasses}}slidelang-{{.}} {{end}}"
@@ -955,7 +955,7 @@ func (tb *TemplateBuilder) GetElementTemplate() string {
                     <li><button type="button" class="poll-option" data-index="{{$i}}" aria-pressed="false">{{$opt | markdownInline}}</button>{{with index $results $i}} <span class="result">{{.}}</span>{{end}}</li>
                     {{end}}
                 </ol>
-                {{if .QuizResponses}}<p class="responses">{{.QuizResponses}}</p>{{end}}
+                {{if .QuizResponses}}<p class="responses"{{with .QuizResponsesLang}} lang="{{.}}"{{end}}>{{.QuizResponses}}</p>{{end}}
             </div>        {{else if eq .Type "metric"}}
             <section class="slidelang-element slidelang-metric" data-element-type="metric" data-trend="{{.MetricTrend}}">
                 {{if .MetricLabel}}<p class="metric-label">{{.MetricLabel | markdownInline}}</p>{{end}}

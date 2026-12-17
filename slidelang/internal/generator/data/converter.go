@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/labels"
 	"go.ziradocs.com/core/v2/layouts"
 	"go.ziradocs.com/core/v2/renderer"
 	"go.ziradocs.com/core/v2/util"
@@ -251,7 +252,9 @@ func renderOfflinePlantUML(content, renderMode string, ctx *renderer.RenderConte
 		if err != nil {
 			log.Warn("HTML: failed to fetch PlantUML diagram offline, falling back to the remote-URL diagram: %v", err)
 		} else {
-			result = htmltemplate.HTML(fmt.Sprintf(`<img src="%s" alt="PlantUML Diagram" class="slidelang-plantuml-diagram slidelang-plantuml-offline" type="image/svg+xml">`, assetPath))
+			text := labels.ForLanguage(ctx.Lang)
+			result = htmltemplate.HTML(fmt.Sprintf(`<img src="%s" alt="%s: PlantUML" lang="%s" class="slidelang-plantuml-diagram slidelang-plantuml-offline" type="image/svg+xml">`,
+				assetPath, html.EscapeString(text.Diagram), text.Language))
 		}
 	default:
 		svg, err := ctx.Fetcher.FetchDiagramInline(ctx.Ctx, content)
@@ -314,6 +317,18 @@ func PrepareTemplateDataWithOptions(astNode *ast.AST, themeName string, opts Tem
 		data.Date = astNode.FrontMatter.Date
 		data.Lang = astNode.FrontMatter.Lang
 		data.ThemeMode = frontMatterThemeMode(astNode.FrontMatter)
+	}
+	if ctx == nil {
+		ctx = renderer.NewDefaultRenderContext()
+	}
+	if ctx.Lang == "" && data.Lang != "" {
+		derived := *ctx
+		derived.Lang = data.Lang
+		ctx = &derived
+	}
+	htmlLang := labels.PrimaryLanguage(data.Lang)
+	if htmlLang == "" {
+		htmlLang = "es"
 	}
 
 	// Obtener variables del frontmatter
@@ -440,7 +455,7 @@ func PrepareTemplateDataWithOptions(astNode *ast.AST, themeName string, opts Tem
 				element = renderer.LegacyHeadingElement(heading)
 			}
 
-			elementData := convertElement(element, i, generateElementID(element, i, j), variables, offline, renderMode, ctx, log, mathOfflineCache, plantumlOfflineCache)
+			elementData := convertElement(element, i, generateElementID(element, i, j), variables, offline, renderMode, htmlLang, ctx, log, mathOfflineCache, plantumlOfflineCache)
 
 			// Adjuntar las clases acumuladas de cualquier directiva
 			// modificadora que precedió a este elemento (issue #72) — se
@@ -529,7 +544,7 @@ func PrepareTemplateDataWithOptions(astNode *ast.AST, themeName string, opts Tem
 // clases de una directiva modificadora, promover un ImageBleed a capa del
 // slide): eso lo decide cada caller segun si el elemento es de primer nivel
 // o esta dentro de una columna (ver convertColumns).
-func convertElement(element ast.Element, slideIndex int, elementID string, variables map[string]interface{}, offline bool, renderMode string, ctx *renderer.RenderContext, log util.Logger, mathOfflineCache, plantumlOfflineCache map[string]htmltemplate.HTML) ElementData {
+func convertElement(element ast.Element, slideIndex int, elementID string, variables map[string]interface{}, offline bool, renderMode, htmlLang string, ctx *renderer.RenderContext, log util.Logger, mathOfflineCache, plantumlOfflineCache map[string]htmltemplate.HTML) ElementData {
 	elementData := ElementData{
 		Type: string(element.GetType()),
 		// NUEVOS CAMPOS PARA VISUALIZADOR AVANZADO
@@ -537,6 +552,8 @@ func convertElement(element ast.Element, slideIndex int, elementID string, varia
 		SlideIndex: slideIndex,
 	}
 
+	var responses *int
+	text := labels.ForLanguage(ctx.Lang)
 	switch elem := element.(type) {
 	case *ast.TextElement:
 		if elem.IsRawHTML {
@@ -569,6 +586,9 @@ func convertElement(element ast.Element, slideIndex int, elementID string, varia
 		// "atacante" en un string plano), así que el template renderiza
 		// un aviso en vez de un <img> cuando Source == "".
 		elementData.Source = renderer.ValidateURLScheme(source)
+		if elementData.Source == "" {
+			elementData.UnavailableLabel = text.Unavailable.Image
+		}
 		// InlinedSource (issue #167): --format pdf inyecta el HTML
 		// final en about:blank, sin base URL contra la cual una
 		// <img src="ruta/relativa"> resuelva — TryInlineLocalImage
@@ -646,6 +666,14 @@ func convertElement(element ast.Element, slideIndex int, elementID string, varia
 		// de un <video>/<audio>.
 		source := ProcessVariables(elem.Source, variables)
 		elementData.Source = renderer.ValidateURLScheme(source)
+		if elementData.Source == "" {
+			mediaType := text.Media.Type(elem.MediaType)
+			if strings.TrimSpace(source) == "" {
+				elementData.UnavailableLabel = fmt.Sprintf(text.Media.MissingSource, mediaType)
+			} else {
+				elementData.UnavailableLabel = fmt.Sprintf(text.Media.BlockedSource, mediaType)
+			}
+		}
 		// InlinedSource (issue #181, el equivalente de #167 para
 		// <video>/<audio>): mismo razonamiento que ImageElement
 		// arriba — bajo offline-inline no hay base URL contra la
@@ -676,10 +704,12 @@ func convertElement(element ast.Element, slideIndex int, elementID string, varia
 	case *ast.CodeGroupElement:
 		elementData.CodeBlocks = ConvertCodeBlocksWithVariables(elem.CodeBlocks, variables)
 	case *ast.MermaidElement:
+		elementData.FigureLabel = text.Diagram + ": " + elem.DiagramType
 		elementData.DiagramType = elem.DiagramType
 		elementData.Content = renderer.PrepareMermaidContent(ProcessVariables(elem.Content, variables), elem.DiagramType)
 		elementData.Title = ProcessVariables(elem.Title, variables)
 	case *ast.PlantUMLElement:
+		elementData.FigureLabel = text.Diagram + ": PlantUML"
 		// Issue #38. Reusa el sanitizador + los encoders de URL
 		// exportados de core (los mismos que
 		// core/renderer/html.go's renderPlantUMLElement usa) en vez
@@ -717,6 +747,7 @@ func convertElement(element ast.Element, slideIndex int, elementID string, varia
 		elementData.MathNumber = elem.Number
 		elementData.Caption = ProcessVariables(elem.Caption, variables)
 	case *ast.ChartElement:
+		elementData.FigureLabel = text.Chart
 		elementData.ChartType = elem.ChartType
 		elementData.SeriesTypes = elem.SeriesTypes
 		elementData.ChartData = elem.Data
@@ -726,6 +757,7 @@ func convertElement(element ast.Element, slideIndex int, elementID string, varia
 		elementData.Title = ProcessVariables(elem.Title, variables)
 		elementData.IsJSONMode = elem.IsJSONMode
 	case *ast.MapElement:
+		elementData.FigureLabel = text.MapTitle()
 		elementData.MapType = elem.MapType
 		elementData.Markers = ConvertMapMarkersWithVariables(elem.Markers, variables)
 		elementData.Heatmap = elem.Heatmap
@@ -742,14 +774,14 @@ func convertElement(element ast.Element, slideIndex int, elementID string, varia
 		elementData.QuizAnswer = elem.Answer
 		elementData.QuizExplanation = ProcessVariables(elem.Explanation, variables)
 		elementData.QuizResults = quizResultLabels(elem.Results, len(elem.Options))
-		elementData.QuizResponses = renderer.QuizPollResponsesLabel(elem.Responses)
+		responses = elem.Responses
 
 	case *ast.PollElement:
 		elementData.Question = ProcessVariables(elem.Question, variables)
 		elementData.QuizOptions = processVariablesInSlice(elem.Options, variables)
 		elementData.QuizMultiple = elem.Multiple
 		elementData.QuizResults = quizResultLabels(elem.Results, len(elem.Options))
-		elementData.QuizResponses = renderer.QuizPollResponsesLabel(elem.Responses)
+		responses = elem.Responses
 	case *ast.MetricElement:
 		elementData.MetricLabel = ProcessVariables(elem.Label, variables)
 		elementData.MetricValue = ProcessVariables(elem.Value, variables)
@@ -761,7 +793,7 @@ func convertElement(element ast.Element, slideIndex int, elementID string, varia
 		elementData.ChecklistItems = ConvertChecklistItemsWithVariables(elem.Items, variables)
 	case *ast.GridElement:
 		elementData.Content = ProcessVariables(elem.Content, variables)
-		elementData.Columns = convertColumns(elem.Columns, slideIndex, elementID, variables, offline, renderMode, ctx, log, mathOfflineCache, plantumlOfflineCache)
+		elementData.Columns = convertColumns(elem.Columns, slideIndex, elementID, variables, offline, renderMode, htmlLang, ctx, log, mathOfflineCache, plantumlOfflineCache)
 	case *ast.ColumnElement:
 		elementData.Content = ProcessVariables(elem.Content, variables)
 	case *ast.DirectiveNode:
@@ -879,6 +911,18 @@ func convertElement(element ast.Element, slideIndex int, elementID string, varia
 	}
 
 	elementData.LabelAnchor, elementData.HasLabelAnchor = labelAnchor(element)
+	if responses != nil {
+		elementData.QuizResponses = text.ResponseCount(responses)
+		if text.Language != htmlLang {
+			elementData.QuizResponsesLang = text.Language
+		}
+	}
+	if elementData.FigureLabel != "" && text.Language != htmlLang {
+		elementData.FigureLabelLang = text.Language
+	}
+	if elementData.UnavailableLabel != "" && text.Language != htmlLang {
+		elementData.UnavailableLabelLang = text.Language
+	}
 	return elementData
 }
 
@@ -969,7 +1013,7 @@ func nestedElementID(gridElementID string, columnIndex, nestedIndex int) string 
 // en types.go), algo sin sentido dentro del ancho acotado de una columna de
 // grid. Queda en línea, como cualquier otra imagen — decisión explícita,
 // no un descuido.
-func convertColumns(columns []ast.ColumnElement, slideIndex int, gridElementID string, variables map[string]interface{}, offline bool, renderMode string, ctx *renderer.RenderContext, log util.Logger, mathOfflineCache, plantumlOfflineCache map[string]htmltemplate.HTML) []ColumnData {
+func convertColumns(columns []ast.ColumnElement, slideIndex int, gridElementID string, variables map[string]interface{}, offline bool, renderMode, htmlLang string, ctx *renderer.RenderContext, log util.Logger, mathOfflineCache, plantumlOfflineCache map[string]htmltemplate.HTML) []ColumnData {
 	var result []ColumnData
 	for colIndex, column := range columns {
 		columnData := ColumnData{
@@ -994,7 +1038,7 @@ func convertColumns(columns []ast.ColumnElement, slideIndex int, gridElementID s
 					nested = renderer.LegacyHeadingElement(heading)
 				}
 				nestedID := nestedElementID(gridElementID, colIndex, nestedIndex)
-				nestedData := convertElement(nested, slideIndex, nestedID, variables, offline, renderMode, ctx, log, mathOfflineCache, plantumlOfflineCache)
+				nestedData := convertElement(nested, slideIndex, nestedID, variables, offline, renderMode, htmlLang, ctx, log, mathOfflineCache, plantumlOfflineCache)
 				if len(pendingModifierClasses) > 0 {
 					nestedData.CSSClasses = append(nestedData.CSSClasses, pendingModifierClasses...)
 					pendingModifierClasses = nil

@@ -73,7 +73,7 @@ func TestMarkdownGeneratorGenerate(t *testing.T) {
 
 	checks := []string{
 		"title: Sample Document",
-		"## Table of Contents",
+		"## Tabla de Contenidos",
 		"- [1. Introduction](#introduction)",
 		"## 1. Introduction",
 		"```go",
@@ -81,7 +81,7 @@ func TestMarkdownGeneratorGenerate(t *testing.T) {
 		"| Col1 | Col2 |",
 		"- [x] Done",
 		"> Inspiring words",
-		"> **INFO: Heads up**",
+		"> **INFORMACIÓN: Heads up**",
 		"```mermaid",
 		"```chart:bar",
 		"\n---\n",
@@ -551,8 +551,8 @@ func TestMarkdownRenderElement_CodeGroup_LabelFallback(t *testing.T) {
 
 	out := gen.renderElement(cg)
 
-	if !strings.Contains(out, "**Code 1**") {
-		t.Errorf("expected the positional fallback label \"Code 1\", got:\n%s", out)
+	if !strings.Contains(out, "**Código 1**") {
+		t.Errorf("expected the positional fallback label \"Código 1\", got:\n%s", out)
 	}
 }
 

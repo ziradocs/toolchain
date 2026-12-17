@@ -284,14 +284,22 @@ func TestMarkdownBacktickInLinkTitleOrAttributeIsNotCode(t *testing.T) {
 	}
 }
 
-// El título de la tabla de contenido es un encabezado más para Pandoc: con
-// él, una sección `Table of Contents` queda table-of-contents-1 y se llevaría
-// el vínculo a #table-of-contents-1, así que declara su id.
+// El título generado cuenta como un encabezado para Pandoc. Si una sección
+// tiene el mismo título, debe conservar su ancla explícita.
 func TestMarkdownTOCHeadingCountsInPandocNumbering(t *testing.T) {
-	const src = "# Table of Contents\n\nVer [x](#table-of-contents-1).\n\n# Table of Contents 1\n\nDos.\n"
-	md := markdownMustContain(t, src, GeneratorOptions{TOC: true}, "# Table of Contents {#table-of-contents}\n", "# Table of Contents 1\n")
-	if strings.Count(md, "{#") != 1 {
-		t.Errorf("solo la primera sección declara su id:\n%s", md)
+	for _, tc := range []struct {
+		lang, title, anchor string
+	}{
+		{"", "Tabla de Contenidos", "tabla-de-contenidos"},
+		{"en-GB", "Table of Contents", "table-of-contents"},
+		{"de-DE", "Inhaltsverzeichnis", "inhaltsverzeichnis"},
+	} {
+		src := fmt.Sprintf("# %s\n\nVer [x](#%s-1).\n\n# %s 1\n\nDos.\n", tc.title, tc.anchor, tc.title)
+		md := markdownMustContain(t, src, GeneratorOptions{TOC: true, DefaultLang: tc.lang},
+			"# "+tc.title+" {#"+tc.anchor+"}\n", "# "+tc.title+" 1\n")
+		if strings.Count(md, "{#") != 1 {
+			t.Errorf("%q: solo la primera sección declara su id:\n%s", tc.lang, md)
+		}
 	}
 }
 

@@ -27,6 +27,7 @@ import (
 	"github.com/mmonterroca/docxgo/v2/domain"
 	"go.ziradocs.com/core/v2/a11y"
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/labels"
 	"go.ziradocs.com/core/v2/renderer"
 	"go.ziradocs.com/core/v2/renderer/chromium"
 	"go.ziradocs.com/core/v2/util"
@@ -429,32 +430,6 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 
 	g.logger.Info("DOCX", "✅ DOCX document generated successfully")
 	return nil
-}
-
-// docxTOCTitles: título de la tabla de contenidos por idioma (subetiqueta
-// primaria de `lang:`). Sin idioma, o con uno que no está acá, sale el de
-// siempre, que es también el que pinta el HTML ("Tabla de Contenidos" en
-// core/renderer/document_html.go).
-var docxTOCTitles = map[string]string{
-	"es": "Tabla de Contenidos",
-	"en": "Table of Contents",
-	"pt": "Sumário",
-	"fr": "Table des matières",
-	"de": "Inhaltsverzeichnis",
-	"it": "Indice",
-	"ca": "Índex",
-	"nl": "Inhoudsopgave",
-}
-
-func docxTOCTitle(lang string) string {
-	primary := strings.ToLower(strings.TrimSpace(lang))
-	if i := strings.IndexAny(primary, "-_"); i >= 0 {
-		primary = primary[:i]
-	}
-	if title, ok := docxTOCTitles[primary]; ok {
-		return title
-	}
-	return docxTOCTitles["es"]
 }
 
 // documentTitlePlan dice cómo sale el título del front matter cuando el
@@ -1306,7 +1281,7 @@ func (g *DOCXGenerator) renderTOC(doc domain.Document, entries []TOCEntry, lang 
 		return nil
 	}
 
-	// Un solo título, en el idioma del documento (ver docxTOCTitle). Antes
+	// Un solo título, tomado del catálogo de etiquetas. Antes
 	// salía "Tabla de Contenidos" y, debajo, el resultado provisional del
 	// campo de docxgo, "Table of Contents": dos títulos, uno en inglés.
 	// Como el h2 del índice del HTML: 1.25em, seminegrita, en la fuente de
@@ -1326,7 +1301,7 @@ func (g *DOCXGenerator) renderTOC(doc domain.Document, entries []TOCEntry, lang 
 	if err != nil {
 		return err
 	}
-	_ = r.SetText(docxTOCTitle(lang))
+	_ = r.SetText(labels.ForLanguage(lang).ContentsTitle)
 	if err := r.SetSize(docxHalfPoints(cssTOCTitleSize * g.style.BodySizePt)); err != nil {
 		return fmt.Errorf("invalid font size: %w", err)
 	}
@@ -4427,7 +4402,7 @@ func (g *DOCXGenerator) renderQuiz(doc domain.Document, elem *ast.QuizElement) e
 			return err
 		}
 	}
-	if label := renderer.QuizPollResponsesLabel(elem.Responses); label != "" {
+	if label := labels.ForLanguage(g.lang).ResponseCount(elem.Responses); label != "" {
 		if err := g.renderQuizPollLine(doc, "", label, false, true); err != nil {
 			return err
 		}
@@ -4447,7 +4422,7 @@ func (g *DOCXGenerator) renderPoll(doc domain.Document, elem *ast.PollElement) e
 			return err
 		}
 	}
-	if label := renderer.QuizPollResponsesLabel(elem.Responses); label != "" {
+	if label := labels.ForLanguage(g.lang).ResponseCount(elem.Responses); label != "" {
 		return g.renderQuizPollLine(doc, "", label, false, true)
 	}
 	return nil
@@ -4568,7 +4543,7 @@ func (g *DOCXGenerator) renderSpecialBlock(doc domain.Document, elem *ast.Specia
 	if !ownLine {
 		// Un tipo desconocido no tiene etiqueta: sale con los colores de
 		// info y su texto.
-		label.text = docxCalloutLabels[elem.BlockType]
+		label.text = labels.ForLanguage(g.lang).Callout.Title(elem.BlockType)
 		ownLine = !g.specialBlockStartsWithProse(elem)
 	}
 
@@ -4664,16 +4639,6 @@ func (g *DOCXGenerator) specialBlockStartsWithProse(elem *ast.SpecialBlockElemen
 		}
 	}
 	return false
-}
-
-// docxCalloutLabels es la etiqueta de un aviso sin título, la misma palabra
-// que antes seguía al emoji. Como antes, en español.
-var docxCalloutLabels = map[string]string{
-	"info":    "Información",
-	"warning": "Advertencia",
-	"danger":  "Peligro",
-	"success": "Éxito",
-	"tip":     "Consejo",
 }
 
 // docxCalloutLabel es el título o la etiqueta de un aviso y su color.
@@ -4803,6 +4768,7 @@ func (g *DOCXGenerator) renderSpecialBlockProse(doc domain.Document, lines []str
 // renderCodeGroup renderiza un grupo de código con múltiples pestañas/lenguajes
 func (g *DOCXGenerator) renderCodeGroup(doc domain.Document, elem *ast.CodeGroupElement) error {
 	// Renderizar cada bloque de código con su etiqueta
+	code := labels.ForLanguage(g.lang).Code
 	for i, block := range elem.CodeBlocks {
 		// Etiqueta del lenguaje/pestaña
 		labelPara, err := doc.AddParagraph()
@@ -4828,7 +4794,7 @@ func (g *DOCXGenerator) renderCodeGroup(doc domain.Document, elem *ast.CodeGroup
 			label = block.Language
 		}
 		if label == "" {
-			label = fmt.Sprintf("Code %d", i+1)
+			label = fmt.Sprintf("%s %d", code, i+1)
 		}
 
 		_ = labelRun.SetText(fmt.Sprintf("▸ %s", label))
@@ -5214,19 +5180,17 @@ func (g *DOCXGenerator) renderPlaceholder(doc domain.Document, text string) erro
 // string. Un source vacío se distingue de uno bloqueado con mensajes
 // distintos.
 func (g *DOCXGenerator) renderMedia(doc domain.Document, elem *ast.MediaElement) error {
-	label := "video"
-	if elem.MediaType == "audio" {
-		label = "audio"
-	}
+	text := labels.ForLanguage(g.lang).Media
+	label := text.Type(elem.MediaType)
 
 	source := strings.TrimSpace(elem.Source)
 	if source == "" {
-		return g.renderPlaceholder(doc, g.docxMediaText(label, "empty", ""))
+		return g.renderPlaceholder(doc, fmt.Sprintf(text.MissingSource, label))
 	}
 	safeSource := renderer.ValidateURLScheme(source)
 	if safeSource == "" {
 		g.logger.Warn("DOCX: Media source blocked (dangerous scheme): %s", source)
-		return g.renderPlaceholder(doc, g.docxMediaText(label, "blocked", ""))
+		return g.renderPlaceholder(doc, fmt.Sprintf(text.BlockedSource, label))
 	}
 
 	p, err := doc.AddParagraph()
@@ -5241,7 +5205,7 @@ func (g *DOCXGenerator) renderMedia(doc domain.Document, elem *ast.MediaElement)
 	if _, err := p.AddHyperlink(safeSource, displayText); err != nil {
 		g.logger.Warn("DOCX: Failed to insert media hyperlink %s: %v", safeSource, err)
 		g.unavailable.add("media", g.renderLine, source)
-		return g.renderPlaceholder(doc, g.docxMediaText(label, "unavailable", safeSource))
+		return g.renderPlaceholder(doc, fmt.Sprintf(text.UnavailableSource, label, safeSource))
 	}
 
 	// Pie de la figura (media-figure-v1): mismo estilo que el pie de una

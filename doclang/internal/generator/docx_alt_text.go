@@ -8,6 +8,7 @@ import (
 
 	"github.com/mmonterroca/docxgo/v2/domain"
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/labels"
 	"go.ziradocs.com/core/v2/renderer"
 )
 
@@ -47,17 +48,17 @@ func docxInlineImageTitle(dest string) string {
 // gráfica o mapa) sin título: el tipo de figura en el idioma del documento y,
 // si lo hay, su subtipo ("Diagrama: sequence", "Gráfica: bar").
 func (g *DOCXGenerator) docxFigureAlt(kind docxUnavailableKind, subtype string) string {
-	en := docxIsEnglish(g.lang)
+	text := labels.ForLanguage(g.lang)
 	var label string
 	switch kind {
 	case docxUnavailableMap:
-		label = map[bool]string{true: "Map", false: "Mapa"}[en]
+		label = text.MapTitle()
 	case docxUnavailableChart:
-		label = map[bool]string{true: "Chart", false: "Gráfica"}[en]
+		label = text.Chart
 	case docxUnavailableEquation:
-		label = map[bool]string{true: "Equation", false: "Ecuación"}[en]
+		label = text.Equation
 	default:
-		label = map[bool]string{true: "Diagram", false: "Diagrama"}[en]
+		label = text.Diagram
 	}
 	if subtype = strings.TrimSpace(subtype); subtype != "" {
 		return label + ": " + subtype

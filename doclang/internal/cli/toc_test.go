@@ -54,7 +54,7 @@ func buildHTML(t *testing.T, fixture string, extraArgs ...string) string {
 func TestBuild_FrontMatterTOCFalseSuppressesDefault(t *testing.T) {
 	content := buildMarkdown(t, tocFixture)
 
-	if strings.Contains(content, "## Table of Contents") {
+	if strings.Contains(content, "## Tabla de Contenidos") {
 		t.Fatalf("expected TOC to stay disabled per front matter, got a TOC section:\n%s", content)
 	}
 }
@@ -65,7 +65,7 @@ func TestBuild_FrontMatterTOCFalseSuppressesDefault(t *testing.T) {
 func TestBuild_ExplicitTOCFlagOverridesFrontMatterFalse(t *testing.T) {
 	content := buildMarkdown(t, tocFixture, "--toc")
 
-	if !strings.Contains(content, "## Table of Contents") {
+	if !strings.Contains(content, "## Tabla de Contenidos") {
 		t.Fatalf("expected --toc to override front matter's toc: false, got:\n%s", content)
 	}
 }
@@ -77,7 +77,7 @@ func TestBuild_ExplicitTOCFalseOverridesFrontMatterTrue(t *testing.T) {
 
 	content := buildMarkdown(t, fixture, "--toc=false")
 
-	if strings.Contains(content, "## Table of Contents") {
+	if strings.Contains(content, "## Tabla de Contenidos") {
 		t.Fatalf("expected --toc=false to override front matter's toc: true, got:\n%s", content)
 	}
 }
@@ -90,7 +90,7 @@ func TestBuild_NoFrontMatterTOCDefaultsToTrue(t *testing.T) {
 
 	content := buildMarkdown(t, fixture)
 
-	if !strings.Contains(content, "## Table of Contents") {
+	if !strings.Contains(content, "## Tabla de Contenidos") {
 		t.Fatalf("expected TOC to default to on when front matter doesn't declare it, got:\n%s", content)
 	}
 }
