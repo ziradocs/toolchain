@@ -14,6 +14,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/labels"
 	"go.ziradocs.com/core/v2/util"
 )
 
@@ -110,28 +111,15 @@ type DocumentTitleBlock struct {
 // elemento vía resolveRenderContext.
 func GenerateDocumentHTML(doc *ast.AST, opts DocumentHTMLOptions, ctx *RenderContext) string {
 	ctx = resolveRenderContext(ctx)
-	// ctx.Lang gobierna las etiquetas del índice y el texto de "Figura N"/
-	// "Tabla N". El valor que fijó el caller gana. Si está vacío, se deriva
-	// de FrontMatter.Lang.
-	//
-	// La derivación NO muta el *RenderContext del caller (hallazgo de
-	// revisión independiente): antes escribía directo en ctx.Lang, y como
-	// resolveRenderContext devuelve el MISMO puntero que recibe (no clona),
-	// un caller que reutiliza un único RenderContext para varios documentos
-	// —un batch, un servidor de larga vida— dejaba el Lang del primer
-	// documento pegado en los siguientes: el guard "ctx.Lang == \"\"" nunca
-	// se cumple de nuevo una vez que un documento anterior ya lo llenó, así
-	// que un segundo documento con su propio `lang: es` seguía mostrando
-	// "Table" en vez de "Tabla". Clonar (shallow copy — todos los campos son
-	// escalares o punteros a fetchers compartidos, copiarlos de nuevo no
-	// cambia a qué apuntan) y repuntar la variable LOCAL ctx dentro de esta
-	// función es suficiente: todo lo que sigue en este árbol de llamadas usa
-	// el clon, y el struct del caller queda intacto.
-	if ctx.Lang == "" && doc.FrontMatter != nil && doc.FrontMatter.Lang != "" {
-		derived := *ctx
-		derived.Lang = doc.FrontMatter.Lang
-		ctx = &derived
+	// An explicit context language selects the labels. Keep the surrounding
+	// HTML language separately so fixed text can carry its own lang attribute
+	// when the two differ. Copy the context for callers that reuse it.
+	derived := *ctx
+	derived.documentLang = documentHTMLLanguage(doc)
+	if derived.Lang == "" {
+		derived.Lang = derived.documentLang
 	}
+	ctx = &derived
 
 	// Nonce único para este documento: autoriza en la CSP tanto el <meta>
 	// emitido por generateDocumentHeader como cada <style>/<script> inline
@@ -175,10 +163,11 @@ func GenerateDocumentHTML(doc *ast.AST, opts DocumentHTMLOptions, ctx *RenderCon
 		html.WriteString(WatermarkHTML(rw, "doclang-watermark-fixed"))
 	}
 
-	var tocLabels documentTOCLabels
+	var tocLabels labels.Labels
 	var tocLangAttr string
 	if opts.TOC {
-		tocLabels, tocLangAttr = tocLabelsForLanguage(ctx.Lang, documentHTMLLanguage(doc))
+		tocLabels = labels.ForLanguage(ctx.Lang)
+		tocLangAttr = labelLanguageAttribute(tocLabels.Language, ctx.documentLang)
 	}
 
 	// Interactive Viewer: Sidebar con TOC
@@ -199,7 +188,7 @@ func GenerateDocumentHTML(doc *ast.AST, opts DocumentHTMLOptions, ctx *RenderCon
 
 	// Table of Contents estático (solo si NO hay viewer interactivo)
 	if opts.TOC && !opts.InteractiveViewer {
-		html.WriteString(generateDocumentTOC(doc, opts, variables, tocLabels.title, tocLangAttr))
+		html.WriteString(generateDocumentTOC(doc, opts, variables, tocLabels.ContentsTitle, tocLangAttr))
 	}
 
 	// Document Body
@@ -3170,7 +3159,7 @@ func generateThemeVariables(vars map[string]string, logger util.Logger) string {
 // ========================================
 
 // generateViewerSidebar genera el sidebar interactivo con TOC
-func generateViewerSidebar(doc *ast.AST, opts DocumentHTMLOptions, variables map[string]interface{}, labels documentTOCLabels, langAttr string) string {
+func generateViewerSidebar(doc *ast.AST, opts DocumentHTMLOptions, variables map[string]interface{}, text labels.Labels, langAttr string) string {
 	var sidebar strings.Builder
 
 	// Los anchors del autor se escriben en minúsculas. El id va en un span para
@@ -3184,7 +3173,7 @@ func generateViewerSidebar(doc *ast.AST, opts DocumentHTMLOptions, variables map
     </div>
 
     <nav class="sidebar-toc" id="sidebar-toc" aria-labelledby="doclang-TOC-title">
-`, langAttr, EscapeHTML(labels.sidebarTitle), EscapeHTMLAttribute(labels.sidebarToggle), langAttr)
+`, langAttr, EscapeHTML(text.ContentsSidebar), EscapeHTMLAttribute(text.ContentsToggle), langAttr)
 
 	// Generate TOC items
 	sectionAnchors := documentSectionAnchors(doc, variables)

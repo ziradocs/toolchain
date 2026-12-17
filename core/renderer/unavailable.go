@@ -6,6 +6,8 @@ package renderer
 import (
 	"fmt"
 	"strings"
+
+	"go.ziradocs.com/core/v2/labels"
 )
 
 // unavailableKind es el tipo de contenido que no se pudo generar.
@@ -45,42 +47,22 @@ func (k unavailableKind) String() string {
 // inglés ("Failed to render map: failed to render inline map: map rendering
 // failed: context deadline exceeded") y una imagen faltante dejaba el ícono
 // de imagen rota de Chromium. El detalle técnico se queda en el aviso del
-// log; el lector ve solo qué falta, en el idioma del documento (mismo
-// criterio de idioma que xref.Labels: "en" o, por defecto, español).
+// log; el lector ve solo qué falta, en el idioma del documento.
 func unavailableNote(kind unavailableKind, lang string) string {
-	primary, _, _ := strings.Cut(lang, "-")
-	en := strings.EqualFold(primary, "en")
+	text := labels.ForLanguage(lang).Unavailable
 	switch kind {
 	case unavailableMap:
-		if en {
-			return "Map not available"
-		}
-		return "Mapa no disponible"
+		return text.Map
 	case unavailableChart:
-		if en {
-			return "Chart not available"
-		}
-		return "Gráfica no disponible"
+		return text.Chart
 	case unavailableDiagram:
-		if en {
-			return "Diagram not available"
-		}
-		return "Diagrama no disponible"
+		return text.Diagram
 	case unavailableMedia:
-		if en {
-			return "Media not available"
-		}
-		return "Contenido multimedia no disponible"
+		return text.Media
 	case unavailableEquation:
-		if en {
-			return "Equation not available"
-		}
-		return "Ecuación no disponible"
+		return text.Equation
 	default:
-		if en {
-			return "Image not available"
-		}
-		return "Imagen no disponible"
+		return text.Image
 	}
 }
 

@@ -289,18 +289,27 @@ func TestBuild_DefaultLangWithoutFrontMatter(t *testing.T) {
 	}
 }
 
-// TestBuild_DefaultLangWithoutOwnLabels: un idioma sin etiquetas propias
-// (fr) declara su idioma y su título de índice, pero las etiquetas de
-// figuras y tablas caen al español: el mismo comportamiento que un lang: fr
-// en el front matter.
+// TestBuild_DefaultLangWithoutOwnLabels covers an unsupported tag. The
+// document retains its language and generated labels fall back to Spanish.
 func TestBuild_DefaultLangWithoutOwnLabels(t *testing.T) {
-	html := langMustBuild(t, defaultLangStrict, "html", "--default-lang", "fr")
-	if !strings.Contains(html, `<html lang="fr"`) || !strings.Contains(html, "Tabla 1: ") {
-		t.Errorf("fr: want <html lang=\"fr\"> and Spanish labels")
+	html := langMustBuild(t, defaultLangStrict, "html", "--default-lang", "ja-JP")
+	if !strings.Contains(html, `<html lang="ja-JP"`) || !strings.Contains(html, "Tabla 1: ") {
+		t.Errorf("ja-JP: want declared HTML language and Spanish labels")
+	}
+	docx := langMustBuild(t, defaultLangStrict, "docx", "--default-lang", "ja-JP", "--toc")
+	if !strings.Contains(docx, "Tabla de Contenidos") || !strings.Contains(docx, `w:val="ja-JP"`) {
+		t.Error("ja-JP: DOCX missing the Spanish TOC title or declared language")
+	}
+}
+
+func TestBuild_DefaultLangFrenchTOC(t *testing.T) {
+	html := langMustBuild(t, defaultLangStrict, "html", "--default-lang", "fr", "--toc")
+	if !strings.Contains(html, `<html lang="fr"`) || !strings.Contains(html, "Sommaire") {
+		t.Error("fr: HTML missing the French index panel or declared language")
 	}
 	docx := langMustBuild(t, defaultLangStrict, "docx", "--default-lang", "fr", "--toc")
 	if !strings.Contains(docx, "Table des matières") || !strings.Contains(docx, `w:val="fr"`) {
-		t.Error("fr: docx without its TOC title or language")
+		t.Error("fr: DOCX missing the French TOC title or declared language")
 	}
 }
 

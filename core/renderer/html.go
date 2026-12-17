@@ -21,6 +21,7 @@ import (
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/internal/fence"
+	"go.ziradocs.com/core/v2/labels"
 	"go.ziradocs.com/core/v2/util"
 	"go.ziradocs.com/core/v2/xref"
 )
@@ -121,10 +122,10 @@ func renderElementToHTML(element ast.Element, variables map[string]interface{}, 
 		return renderChecklistElement(elem, variables)
 
 	case *ast.QuizElement:
-		return renderQuizElement(elem, variables)
+		return renderQuizElement(elem, variables, ctx)
 
 	case *ast.PollElement:
-		return renderPollElement(elem, variables)
+		return renderPollElement(elem, variables, ctx)
 
 	case *ast.MetricElement:
 		return renderMetricElement(elem, variables)
@@ -657,7 +658,9 @@ func renderMediaElement(elem *ast.MediaElement, variables map[string]interface{}
 		// for security" would mislead the author into thinking SanitizeURL
 		// rejected something when nothing was ever provided.
 		reportUnavailable(ctx, unavailableMedia, "")
-		return `<div class="media-error">Media element has no source</div>`
+		text := labels.ForLanguage(contextLang(ctx))
+		note := fmt.Sprintf(text.Media.MissingSource, text.Media.Type(elem.MediaType))
+		return `<div class="media-error"` + contextLabelLanguageAttribute(text.Language, ctx) + `>` + EscapeHTML(note) + `</div>`
 	}
 	// Un medio local que en offline-inline (el PDF) no se pudo inlinear, o
 	// que en offline-assets no existe, sale con su src tal cual, que no
@@ -675,7 +678,9 @@ func renderMediaElement(elem *ast.MediaElement, variables map[string]interface{}
 	}
 	if source == "" {
 		reportUnavailable(ctx, unavailableMedia, elem.Source)
-		return `<div class="media-error">Media source blocked for security reasons</div>`
+		text := labels.ForLanguage(contextLang(ctx))
+		note := fmt.Sprintf(text.Media.BlockedSource, text.Media.Type(elem.MediaType))
+		return `<div class="media-error"` + contextLabelLanguageAttribute(text.Language, ctx) + `>` + EscapeHTML(note) + `</div>`
 	}
 	// Un video o audio remoto en una salida de build (el PDF, el HTML
 	// offline) lo pediría la máquina que compila, igual que una imagen
@@ -985,7 +990,7 @@ func renderChecklistElement(elem *ast.ChecklistElement, variables map[string]int
 // (`.question`, `.option`, `.option.correct`, `.explanation`, `.poll-option`)
 // son el contrato público que documenta features/themes-styling.md, y el JS de
 // slidelang se ata a ellas.
-func renderQuizElement(elem *ast.QuizElement, variables map[string]interface{}) string {
+func renderQuizElement(elem *ast.QuizElement, variables map[string]interface{}, ctx *RenderContext) string {
 	var html strings.Builder
 	fmt.Fprintf(&html, `<div class="quiz" data-answer="%d">`, elem.Answer)
 
@@ -1006,7 +1011,7 @@ func renderQuizElement(elem *ast.QuizElement, variables map[string]interface{}) 
 		}
 		html.WriteString("</ol>")
 	}
-	html.WriteString(responsesParagraph(elem.Responses))
+	html.WriteString(responsesParagraph(elem.Responses, ctx))
 
 	if elem.Explanation != "" {
 		fmt.Fprintf(&html, `<p class="explanation">%s</p>`,
@@ -1017,7 +1022,7 @@ func renderQuizElement(elem *ast.QuizElement, variables map[string]interface{}) 
 	return html.String()
 }
 
-func renderPollElement(elem *ast.PollElement, variables map[string]interface{}) string {
+func renderPollElement(elem *ast.PollElement, variables map[string]interface{}, ctx *RenderContext) string {
 	var html strings.Builder
 	fmt.Fprintf(&html, `<div class="poll" data-multiple="%t">`, elem.Multiple)
 
@@ -1034,7 +1039,7 @@ func renderPollElement(elem *ast.PollElement, variables map[string]interface{}) 
 		}
 		html.WriteString("</ol>")
 	}
-	html.WriteString(responsesParagraph(elem.Responses))
+	html.WriteString(responsesParagraph(elem.Responses, ctx))
 
 	html.WriteString("</div>")
 	return html.String()
@@ -1149,8 +1154,9 @@ func renderMermaidOfflineAssets(content string, ctx *RenderContext) string {
 	}
 
 	// Generar HTML con referencia al archivo
-	return fmt.Sprintf(`<img src="assets/%s" alt="Mermaid Diagram" class="mermaid-diagram mermaid-offline" type="image/svg+xml">`,
-		relativePath)
+	text := labels.ForLanguage(contextLang(ctx))
+	return fmt.Sprintf(`<img src="assets/%s" alt="%s: Mermaid" class="mermaid-diagram mermaid-offline" type="image/svg+xml"%s>`,
+		relativePath, EscapeHTMLAttribute(text.Diagram), contextLabelLanguageAttribute(text.Language, ctx))
 }
 
 // renderMermaidOfflineInline renderiza con Chromium e inserta SVG inline
@@ -1272,8 +1278,9 @@ func renderMathOfflineAssets(content string, ctx *RenderContext) string {
 		ctx.Logger.Warn("[MATH] failed to render equation to assets: %v", err)
 		return unavailableDiv("math-error", unavailableEquation, ctx)
 	}
-	return fmt.Sprintf(`<img src="assets/%s" alt="Equation" class="math-diagram math-offline" type="image/svg+xml">`,
-		relativePath)
+	text := labels.ForLanguage(contextLang(ctx))
+	return fmt.Sprintf(`<img src="assets/%s" alt="%s" class="math-diagram math-offline" type="image/svg+xml"%s>`,
+		relativePath, EscapeHTMLAttribute(text.Equation), contextLabelLanguageAttribute(text.Language, ctx))
 }
 
 // renderMathOfflineInline renderiza con Chromium (MathJax→SVG) e inserta el
@@ -1333,16 +1340,18 @@ func renderPlantUMLElement(elem *ast.PlantUMLElement, variables map[string]inter
 func renderPlantUMLBrowser(content string, ctx *RenderContext) string {
 	server := ctx.PlantUMLServer
 	imageURL := GeneratePlantUMLSVGURL(content, server)
+	text := labels.ForLanguage(contextLang(ctx))
+	langAttr := contextLabelLanguageAttribute(text.Language, ctx)
 
 	var html strings.Builder
 
 	// Loader animado (se oculta cuando carga la imagen)
-	html.WriteString(`
+	fmt.Fprintf(&html, `
 		<div class="plantuml-loader">
 			<div class="plantuml-spinner"></div>
-			<div class="plantuml-loader-text">Generando diagrama...</div>
+			<div class="plantuml-loader-text"%s>%s</div>
 		</div>
-`)
+`, langAttr, EscapeHTML(text.DiagramLoading))
 
 	// Usar <object> para SVG (mejor soporte que <img>). Sin onload= inline: un
 	// script-src con nonce (ver csp.go) bloquea atributos onXXX= igual que
@@ -1350,9 +1359,9 @@ func renderPlantUMLBrowser(content string, ctx *RenderContext) string {
 	// generateInitScripts/wireUpPlantUMLLoadedClass en su lugar.
 	fmt.Fprintf(&html, `
 		<object type="image/svg+xml" data="%s" class="plantuml-diagram">
-			<img src="%s" alt="PlantUML Diagram" class="plantuml-fallback">
+			<img src="%s" alt="%s: PlantUML" class="plantuml-fallback"%s>
 		</object>
-`, imageURL, GeneratePlantUMLPNGURL(content, server))
+`, imageURL, GeneratePlantUMLPNGURL(content, server), EscapeHTMLAttribute(text.Diagram), langAttr)
 
 	return html.String()
 }
@@ -1378,8 +1387,9 @@ func renderPlantUMLOfflineAssets(content string, ctx *RenderContext) string {
 		imageType = "image/png"
 	}
 
-	return fmt.Sprintf(`<img src="%s" alt="PlantUML Diagram" class="plantuml-diagram plantuml-offline" type="%s">`,
-		assetPath, imageType)
+	text := labels.ForLanguage(contextLang(ctx))
+	return fmt.Sprintf(`<img src="%s" alt="%s: PlantUML" class="plantuml-diagram plantuml-offline" type="%s"%s>`,
+		assetPath, EscapeHTMLAttribute(text.Diagram), imageType, contextLabelLanguageAttribute(text.Language, ctx))
 }
 
 // renderPlantUMLOfflineInline descarga SVG y lo inserta inline
@@ -1553,7 +1563,9 @@ func renderChartOfflineAssets(elem *ast.ChartElement, chartConfig string, width,
 	}
 
 	// Generar HTML con referencia al archivo
-	return fmt.Sprintf(`<img src="assets/%s" alt="Chart" class="chart-image chart-offline">`, relativePath)
+	text := labels.ForLanguage(contextLang(ctx))
+	return fmt.Sprintf(`<img src="assets/%s" alt="%s" class="chart-image chart-offline"%s>`,
+		relativePath, EscapeHTMLAttribute(text.Chart), contextLabelLanguageAttribute(text.Language, ctx))
 }
 
 // renderChartOfflineInline renderiza (nativo si aplica, si no con Chromium) e inserta imagen inline (PNG o WebP)
@@ -1580,7 +1592,9 @@ func renderChartOfflineInline(elem *ast.ChartElement, chartConfig string, width,
 	}
 
 	// Insertar imagen directamente en el HTML
-	return fmt.Sprintf(`<img src="data:%s;base64,%s" alt="Chart" class="chart-image chart-inline">`, mimeType, base64Data)
+	text := labels.ForLanguage(contextLang(ctx))
+	return fmt.Sprintf(`<img src="data:%s;base64,%s" alt="%s" class="chart-image chart-inline"%s>`,
+		mimeType, base64Data, EscapeHTMLAttribute(text.Chart), contextLabelLanguageAttribute(text.Language, ctx))
 }
 
 // base64Encode codifica bytes a base64
@@ -2738,7 +2752,9 @@ func renderMapOfflineAssets(mapConfig MapConfig, width, height int, ctx *RenderC
 	}
 
 	// Generar HTML con referencia al archivo
-	return fmt.Sprintf(`<img src="assets/%s" alt="Map" class="map-image map-offline">`, relativePath)
+	text := labels.ForLanguage(contextLang(ctx))
+	return fmt.Sprintf(`<img src="assets/%s" alt="%s" class="map-image map-offline"%s>`,
+		relativePath, EscapeHTMLAttribute(text.MapTitle()), contextLabelLanguageAttribute(text.Language, ctx))
 }
 
 // renderMapOfflineInline renderiza con Chromium e inserta imagen inline (PNG o WebP)
@@ -2765,7 +2781,9 @@ func renderMapOfflineInline(mapConfig MapConfig, width, height int, ctx *RenderC
 	}
 
 	// Insertar imagen directamente en el HTML
-	return fmt.Sprintf(`<img src="data:%s;base64,%s" alt="Map" class="map-image map-inline">`, mimeType, base64Data)
+	text := labels.ForLanguage(contextLang(ctx))
+	return fmt.Sprintf(`<img src="data:%s;base64,%s" alt="%s" class="map-image map-inline"%s>`,
+		mimeType, base64Data, EscapeHTMLAttribute(text.MapTitle()), contextLabelLanguageAttribute(text.Language, ctx))
 }
 
 // renderSpecialBlockElement procesa bloques especiales (info, warning, etc.)
@@ -3018,15 +3036,10 @@ func QuizPollResultLabel(results []float64, i int) string {
 	return strconv.FormatFloat(results[i], 'f', -1, 64) + "%"
 }
 
-// QuizPollResponsesLabel devuelve "N responses" o "" si no se declaró.
+// QuizPollResponsesLabel returns the response count in English for existing
+// callers. For localized output, use labels.ForLanguage(tag).ResponseCount.
 func QuizPollResponsesLabel(responses *int) string {
-	if responses == nil {
-		return ""
-	}
-	if *responses == 1 {
-		return "1 response"
-	}
-	return strconv.Itoa(*responses) + " responses"
+	return labels.ForLanguage("en").ResponseCount(responses)
 }
 
 func resultSpan(results []float64, i int) string {
@@ -3037,10 +3050,13 @@ func resultSpan(results []float64, i int) string {
 	return fmt.Sprintf(` <span class="result" data-percent="%s">%s</span>`, strings.TrimSuffix(label, "%"), label)
 }
 
-func responsesParagraph(responses *int) string {
-	label := QuizPollResponsesLabel(responses)
+func responsesParagraph(responses *int, ctx *RenderContext) string {
+	lang := contextLang(ctx)
+	text := labels.ForLanguage(lang)
+	label := text.ResponseCount(responses)
 	if label == "" {
 		return ""
 	}
-	return fmt.Sprintf(`<p class="responses" data-responses="%d">%s</p>`, *responses, label)
+	return fmt.Sprintf(`<p class="responses" data-responses="%d"%s>%s</p>`,
+		*responses, contextLabelLanguageAttribute(text.Language, ctx), EscapeHTML(label))
 }
