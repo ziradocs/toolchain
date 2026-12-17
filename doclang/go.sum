@@ -61,8 +61,8 @@ github.com/yuin/goldmark v1.8.7/go.mod h1:ip/1k0VRfGynBgxOz0yCqHrbZXhcjxyuS66Brc
 go.yaml.in/yaml/v3 v3.0.4/go.mod h1:DhzuOOF2ATzADvBadXxruRBLzYTpT36CKvDb3+aBEFg=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
 go.yaml.in/yaml/v3 v3.0.6/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
-go.ziradocs.com/core/v2 v2.71.0 h1:li6EXFQI937BbmIzmqptFDe847DGvPT2DnZj1f8+3tY=
-go.ziradocs.com/core/v2 v2.71.0/go.mod h1:Q0ZQbXayg1Wmo2/jgyrI+YV049b7AYRCyGi4+rpQqUg=
+go.ziradocs.com/core/v2 v2.72.0 h1:asJtSAGsbRivw47KCnGgkOulANfj/6nZ8VEmPBuf2MU=
+go.ziradocs.com/core/v2 v2.72.0/go.mod h1:Q0ZQbXayg1Wmo2/jgyrI+YV049b7AYRCyGi4+rpQqUg=
 golang.org/x/image v0.47.0 h1:za/8gVz++PPZqmZJBNSISICN5Rrj5zixP/8K++fgmqo=
 golang.org/x/image v0.47.0/go.mod h1:IkN5o4A7vq55vXN8FWjjnhg9Rs2GOtffqsSi9mWAKYE=
 golang.org/x/net v0.0.0-20210614182718-04defd469f4e/go.mod h1:9nx3DQGgdP8bBQD5qxJ1jj9UTztislL4KSBs9R2vV5Y=
