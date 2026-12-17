@@ -86,6 +86,8 @@ type DOCXGenerator struct {
 	// renderLine es la línea del elemento que renderElement está
 	// escribiendo; acompaña a lo que quede como marcador de no disponible.
 	renderLine int
+	// lastTableSpacer identifica el último párrafo vacío agregado por renderTable.
+	lastTableSpacer domain.Paragraph
 	// unavailable junta lo que quedó como marcador (docx_unavailable.go).
 	unavailable unavailableCollector
 	// anchorLinks son los runs de links internos (#ancla) y anchorTargets
@@ -224,6 +226,7 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	g.unavailable = unavailableCollector{}
 	g.anchorLinks, g.anchorTargets = nil, nil
 	g.headingInner = nil
+	g.lastTableSpacer = nil
 	g.logger.Info("DOCX", "Building DOCX document...")
 	// Listas nativas (docx_lists.go): un numbering.xml por documento.
 	g.numbering = &docxNumbering{}
@@ -391,6 +394,9 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 		}
 	}
 
+	if err := g.compactTrailingTableSpacer(doc); err != nil {
+		return fmt.Errorf("error formatting final table spacer: %w", err)
+	}
 	if err := g.attachNumbering(doc); err != nil {
 		return err
 	}
@@ -3146,8 +3152,32 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 	if err := spacer.SetSpacingAfter(g.parseTwips(g.style.TextSpaceAfter)); err != nil {
 		return fmt.Errorf("invalid spacing after: %w", err)
 	}
+	g.lastTableSpacer = spacer
 
 	return nil
+}
+
+// compactTrailingTableSpacer deja el espaciador final en un punto para que
+// Word no abra una página vacía cuando la tabla llena la última hoja.
+func (g *DOCXGenerator) compactTrailingTableSpacer(doc domain.Document) error {
+	spacer := g.lastTableSpacer
+	if spacer == nil {
+		return nil
+	}
+	// Solo cuenta el párrafo que creó renderTable y que cierra el cuerpo,
+	// justo después de la tabla. Los de dentro de celdas no están en Blocks.
+	blocks := doc.Blocks()
+	last := len(blocks) - 1
+	if last < 1 || blocks[last].Paragraph != spacer || blocks[last-1].Table == nil {
+		return nil
+	}
+	if err := spacer.SetSpacingBefore(0); err != nil {
+		return err
+	}
+	if err := spacer.SetSpacingAfter(0); err != nil {
+		return err
+	}
+	return spacer.SetLineSpacing(domain.LineSpacing{Rule: domain.LineSpacingExact, Value: 20})
 }
 
 // renderTableCaption escribe el pie de una tabla, que antes no salía en el

@@ -4,13 +4,91 @@
 package generator
 
 import (
+	"encoding/xml"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
 )
+
+func TestDOCXGenerator_FinalTableSpacer(t *testing.T) {
+	type spacing struct {
+		Before string `xml:"before,attr"`
+		After  string `xml:"after,attr"`
+		Line   string `xml:"line,attr"`
+		Rule   string `xml:"lineRule,attr"`
+	}
+	type block struct {
+		name    string
+		spacing spacing
+		text    string
+	}
+	table := block{name: "tbl"}
+	final := block{name: "p", spacing: spacing{Before: "0", After: "0", Line: "20", Rule: "exact"}}
+	regular := block{name: "p", spacing: spacing{After: GetStyleForTheme("professional", newTestLogger()).TextSpaceAfter}}
+	section := block{name: "sectPr"}
+	pos := diagnostics.NewPosition(7, 1)
+	elements := astWithTable().ContentBlocks[0].Elements
+	second := elements[len(elements)-1]
+	callout := ast.NewSpecialBlockElement(pos, "info", "")
+	callout.Elements = []ast.Element{second}
+	for _, tc := range []struct {
+		name        string
+		tail        []ast.Element
+		caption     string
+		replacement ast.Element
+		want        []block
+	}{
+		{name: "terminal table", want: []block{table, final, section}},
+		{name: "directive omitted after the table", tail: []ast.Element{ast.NewDirectiveNode(pos, "notes")}, want: []block{table, final, section}},
+		{name: "two consecutive tables", tail: []ast.Element{second}, want: []block{table, regular, table, final, section}},
+		{name: "following paragraph", tail: []ast.Element{ast.NewTextElement(pos, "Continúa el texto.")}, want: []block{
+			table, regular, {name: "p", spacing: regular.spacing, text: "Continúa el texto."}, section,
+		}},
+		{name: "following empty paragraph", tail: []ast.Element{ast.NewTextElement(pos, "")}, want: []block{table, regular, regular, section}},
+		{name: "caption", caption: "Pie de la tabla.", want: []block{table, {name: "p", spacing: regular.spacing, text: "Pie de la tabla."}, section}},
+		{name: "nested table in a callout", replacement: callout, want: []block{
+			table, {name: "p", spacing: spacing{After: "0", Line: strconv.Itoa(docxBoxSpaceAfter), Rule: "exact"}}, section,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := astWithTable()
+			body := &doc.ContentBlocks[0]
+			body.Elements[len(body.Elements)-1].(*ast.TableElement).Caption = tc.caption
+			if tc.replacement != nil {
+				body.Elements[len(body.Elements)-1] = tc.replacement
+			}
+			body.Elements = append(body.Elements, tc.tail...)
+			data := buildDOCXXML(t, doc, GeneratorOptions{})
+			var parsed struct {
+				Body struct {
+					Blocks []struct {
+						XMLName xml.Name
+						Spacing spacing  `xml:"pPr>spacing"`
+						Text    []string `xml:"r>t"`
+					} `xml:",any"`
+				} `xml:"body"`
+			}
+			if err := xml.Unmarshal([]byte(data), &parsed); err != nil {
+				t.Fatal(err)
+			}
+			blocks := parsed.Body.Blocks
+			if len(blocks) < len(tc.want) {
+				t.Fatalf("too few body blocks for %v", tc.want)
+			}
+			tail := blocks[len(blocks)-len(tc.want):]
+			for i, want := range tc.want {
+				got := block{tail[i].XMLName.Local, tail[i].Spacing, strings.Join(tail[i].Text, "")}
+				if got != want {
+					t.Errorf("body block %d = %+v, want %+v", i, got, want)
+				}
+			}
+		})
+	}
+}
 
 func astWithTable() *ast.AST {
 	doc := newTestAST()
