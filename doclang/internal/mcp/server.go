@@ -44,6 +44,9 @@ type Options struct {
 	// siempre. NewServerWithOptions lo valida con
 	// pipeline.ValidateDefaultLang.
 	DefaultLang string
+	// SkipFieldUpdateOnOpen is the inverse of the startup flag
+	// --update-fields-on-open. The zero value keeps DOCX fields marked for update.
+	SkipFieldUpdateOnOpen bool
 }
 
 // NewServer construye el servidor MCP de doclang con todos sus tools
@@ -75,11 +78,12 @@ func NewServerWithOptions(logger util.Logger, opts Options) (*sdkmcp.Server, err
 	}
 	server := newServer(logger, opts.DefaultLang)
 	registerExportTool(server, logger, exportConfig{
-		root:              root,
-		chromiumPath:      opts.ChromiumPath,
-		timeout:           opts.ExportTimeout,
-		allowRemoteImages: opts.AllowRemoteImages,
-		defaultLang:       opts.DefaultLang,
+		root:                  root,
+		chromiumPath:          opts.ChromiumPath,
+		timeout:               opts.ExportTimeout,
+		allowRemoteImages:     opts.AllowRemoteImages,
+		defaultLang:           opts.DefaultLang,
+		skipFieldUpdateOnOpen: opts.SkipFieldUpdateOnOpen,
 	})
 	return server, nil
 }
