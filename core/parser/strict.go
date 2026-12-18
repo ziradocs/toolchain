@@ -235,6 +235,11 @@ func (p *StrictParser) Parse() (*ast.AST, []diagnostics.Diagnostic) {
 // clave "identificador simple" y hacía caer esas claves malformadas al
 // catch-all silencioso.
 func parseBlockPropertyLine(trimmedLine string) (key, value string, ok bool) {
+	key, value, ok = splitBlockPropertyLine(trimmedLine)
+	return key, strings.Trim(value, `"`), ok
+}
+
+func splitBlockPropertyLine(trimmedLine string) (key, rawValue string, ok bool) {
 	if startsStrictElement(trimmedLine) {
 		return "", "", false
 	}
@@ -243,8 +248,7 @@ func parseBlockPropertyLine(trimmedLine string) (key, value string, ok bool) {
 		return "", "", false
 	}
 	key = strings.TrimSpace(trimmedLine[:idx])
-	value = strings.Trim(strings.TrimSpace(trimmedLine[idx+1:]), "\"")
-	return key, value, true
+	return key, strings.TrimSpace(trimmedLine[idx+1:]), true
 }
 
 // strictElementKeywords son las palabras clave (mayúsculas) que abren un
@@ -356,27 +360,30 @@ func (p *StrictParser) parseContentBlock() *ast.ContentBlock {
 	}
 	p.currentLine++
 
-	// Una propiedad repetida pisa a la anterior, como siempre; la anterior se
-	// avisa (STRICT005).
+	// Las propiedades antiguas repetidas conservan STRICT005. Si el campo
+	// usa la forma JSON, declarar otra vez el mismo campo es un error.
 	props := p.newRepeatedProperties("SLIDE")
-	p.parseIndentedElements(block, func(key, value string) {
-		switch key {
-		case "title":
-			block.Title = value
-			props.read(key)
-		case "heading":
-			block.Heading = value
-			props.read(key)
-		case "subtitle":
-			block.Subtitle = value
-			props.read(key)
-		case "kicker":
-			block.Kicker = value
-			props.read(key)
-		case "logo":
-			block.Logo = value
-			props.read(key)
-		default:
+	encodedFields := make(map[string]bool)
+	p.parseIndentedElements(block, func(key, rawValue string) {
+		value := strings.Trim(rawValue, `"`)
+		field, encoded := strings.CutSuffix(key, "_json")
+		if destination := slideTextProperty(block, field); destination != nil {
+			if _, seen := props.last[field]; seen && (encoded || encodedFields[field]) {
+				p.addError(fmt.Sprintf("SLIDE property %s must appear only once when using %s_json", field, field))
+				return
+			}
+			if encoded {
+				var valid bool
+				value, valid = decodeSlideTextProperty(rawValue)
+				if !valid {
+					p.addError(fmt.Sprintf("SLIDE property %s expects a JSON string with valid Unicode and no line breaks", key))
+					return
+				}
+				encodedFields[field] = true
+			}
+			*destination = value
+			props.read(field)
+		} else {
 			// Antes de rechazar la llave, se prueba como opción del layout
 			// del slide (issue #255): en strict las opciones van como
 			// propiedades bajo el `SLIDE <tipo>`, no en un bloque aparte.
@@ -449,9 +456,9 @@ func canParseStrict(parser elements.ElementParser, trimmedLine string) bool {
 // —propiedades `clave: valor` y elementos— hasta la primera línea no vacía
 // sin indentar, que pertenece ya al siguiente bloque y NO se consume.
 //
-// handleProperty recibe cada línea que parseBlockPropertyLine reconoce como
-// propiedad; es lo único que varía entre SLIDE (title/heading/subtitle/logo)
-// y SECTION (level/id), y por eso es un callback y no un switch acá.
+// handleProperty recibe la clave y el valor todavía sin quitarle las
+// comillas, para que SLIDE pueda leer propiedades en JSON. SECTION (level/id)
+// conserva el tratamiento histórico del valor.
 //
 // stopAt, si no es nil, corta el cuerpo ante una línea INDENTADA que el
 // caller reconoce como apertura de otro bloque. Sin él, esa línea caería al
@@ -475,7 +482,7 @@ func canParseStrict(parser elements.ElementParser, trimmedLine string) bool {
 // build exitoso que borró el párrafo de abajo.
 func (p *strictBody) parseIndentedElements(
 	block *ast.ContentBlock,
-	handleProperty func(key, value string),
+	handleProperty func(key, rawValue string),
 	stopAt func(trimmed string) bool,
 	onUnrecognized func(trimmed string),
 ) {
@@ -515,8 +522,8 @@ func (p *strictBody) parseIndentedElements(
 			}
 			continue
 		} // Parsear propiedades del bloque
-		if key, value, ok := parseBlockPropertyLine(trimmedLine); ok {
-			handleProperty(key, value)
+		if key, rawValue, ok := splitBlockPropertyLine(trimmedLine); ok {
+			handleProperty(key, rawValue)
 			p.currentLine++
 			continue
 		} // Parsear elementos

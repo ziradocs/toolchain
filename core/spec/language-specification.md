@@ -170,6 +170,18 @@ identifier ::= LETTER (LETTER | DIGIT | "_")*
 value      ::= STRING | NUMBER | BOOLEAN
 ```
 
+In a strict `SLIDE`, `heading_json:`, `title_json:`, `subtitle_json:`,
+`kicker_json:` and `logo_json:` are explicit JSON-string forms of the
+corresponding properties. For example, `title_json: "A \"short\" quote: \"yes\""`
+reads as `A "short" quote: "yes"`. The value is one complete JSON string on
+the property line, with valid Unicode and no decoded CR or LF. It goes into the
+same AST field and follows the usual inline rendering rules. When using a JSON
+form, declare its field only once, including any equivalent legacy spelling.
+The legacy property forms keep their existing interpretation of backslashes.
+`fmt` uses the JSON form for a value containing a literal double quote or a
+control character below U+0020. The JSON property names apply only to strict
+SlideLang slide properties.
+
 A `block_boundary` is a line that opens the next slide or section: `SLIDE` or
 `SECTION` at column 0 followed by the end of the line, a space or a tab, in
 both dialects. In a presentation a `slide_line` is one too: any line that the
