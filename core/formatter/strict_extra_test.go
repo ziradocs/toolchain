@@ -477,7 +477,7 @@ func TestFormatStrict_ChecklistUnsupported(t *testing.T) {
 // de reportar un falso "canónico".
 //
 // Este test cubre cada campo entrecomillado alcanzable desde un AST de
-// origen flex (property de bloque, IMAGE, TABLE caption, chart
+// origen flex que no tiene forma con escape (IMAGE, TABLE caption, chart
 // title/series/labels/data, map marker.label, parámetro de directiva) -- no
 // exhaustivo campo-por-campo dentro de cada función (eso ya lo cubre
 // validateStrictQuoteContent/Checklist para Quote/Checklist), sino una
@@ -491,6 +491,8 @@ func TestFormatStrict_ChecklistUnsupported(t *testing.T) {
 // TestFormatTableCellsBlock_CellContentWithQuote_RoundTrips, which asserts
 // the opposite of this test for that field: a literal quote in cell
 // content is safely representable, not rejected.
+// SLIDE properties similarly use their JSON form, covered by
+// TestFormatSlideTextPropertiesConvertFlexWithoutChangingTitles.
 func TestFormatStrict_UnescapableQuoteRejected(t *testing.T) {
 	pos := diagnostics.NewPosition(1, 1)
 	const q = `a "quoted" value`
@@ -505,14 +507,6 @@ func TestFormatStrict_UnescapableQuoteRejected(t *testing.T) {
 		name string
 		doc  *ast.AST
 	}{
-		{
-			name: "content block title",
-			doc: func() *ast.AST {
-				block := ast.NewContentBlock(pos, "content")
-				block.Title = q
-				return newDocWithBlock(block)
-			}(),
-		},
 		{
 			name: "image source",
 			doc: func() *ast.AST {

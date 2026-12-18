@@ -202,7 +202,8 @@ func (p *DocumentStrictParser) parseSection(astNode *ast.AST) {
 	// anterior se avisa (STRICT005).
 	props := p.newRepeatedProperties(sectionKeyword)
 
-	p.parseIndentedElements(scratch, func(key, value string) {
+	p.parseIndentedElements(scratch, func(key, rawValue string) {
+		value := strings.Trim(rawValue, `"`)
 		switch key {
 		case "level":
 			n, convErr := strconv.Atoi(strings.TrimSpace(value))

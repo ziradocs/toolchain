@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 
@@ -108,35 +109,16 @@ func formatStrictContentBlock(block *ast.ContentBlock, anchors *elements.Heading
 	}
 	fmt.Fprintf(&b, "SLIDE %s\n", blockType)
 
-	if block.Heading != "" {
-		if err := checkQuotable("content_block", "heading", block.Heading); err != nil {
+	for _, property := range []struct{ key, value string }{
+		{"heading", block.Heading},
+		{"title", block.Title},
+		{"subtitle", block.Subtitle},
+		{"kicker", block.Kicker},
+		{"logo", block.Logo},
+	} {
+		if err := writeSlideTextProperty(&b, property.key, property.value); err != nil {
 			return "", err
 		}
-		fmt.Fprintf(&b, "  heading: %s\n", quote(block.Heading))
-	}
-	if block.Title != "" {
-		if err := checkQuotable("content_block", "title", block.Title); err != nil {
-			return "", err
-		}
-		fmt.Fprintf(&b, "  title: %s\n", quote(block.Title))
-	}
-	if block.Subtitle != "" {
-		if err := checkQuotable("content_block", "subtitle", block.Subtitle); err != nil {
-			return "", err
-		}
-		fmt.Fprintf(&b, "  subtitle: %s\n", quote(block.Subtitle))
-	}
-	if block.Kicker != "" {
-		if err := checkQuotable("content_block", "kicker", block.Kicker); err != nil {
-			return "", err
-		}
-		fmt.Fprintf(&b, "  kicker: %s\n", quote(block.Kicker))
-	}
-	if block.Logo != "" {
-		if err := checkQuotable("content_block", "logo", block.Logo); err != nil {
-			return "", err
-		}
-		fmt.Fprintf(&b, "  logo: %s\n", quote(block.Logo))
 	}
 	// Opciones de layout (issue #255). Van sin comillas: son un entero acotado
 	// y un enum de un conjunto cerrado, así que no hay texto libre que citar.
@@ -184,6 +166,25 @@ func formatStrictContentBlock(block *ast.ContentBlock, anchors *elements.Heading
 	}
 
 	return b.String(), nil
+}
+
+func writeSlideTextProperty(out *strings.Builder, key, value string) error {
+	if value == "" {
+		return nil
+	}
+	if strings.ContainsAny(value, "\r\n") || !utf8.ValidString(value) {
+		return newUnsupported("content_block", fmt.Sprintf("the %s field requires valid Unicode and cannot contain line breaks", key))
+	}
+	if strings.IndexFunc(value, func(r rune) bool { return r == '"' || r < 0x20 }) < 0 {
+		fmt.Fprintf(out, "  %s: %s\n", key, quote(value))
+		return nil
+	}
+	// Solo SLIDE entiende estos aliases. El resto de los campos
+	// entrecomillados conserva las reglas de quote y checkQuotable.
+	fmt.Fprintf(out, "  %s_json: ", key)
+	encoder := json.NewEncoder(out)
+	encoder.SetEscapeHTML(false)
+	return encoder.Encode(value)
 }
 
 // isPipeTable dice si el elemento el, escrito como text, es una tabla en forma

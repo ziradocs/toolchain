@@ -48,10 +48,9 @@ func indent(s string, n int) string {
 // (confirmado con examples/maps_special_characters_test.doclang: un
 // details: "...\nfoo" con \n TIPEADO como texto, no como salto de línea,
 // se duplicaba a "...\\\\nfoo" en cada pasada). Un valor que contenga `"`
-// literal sigue sin poder round-trip-ear de forma perfecta — es una
-// limitación pre-existente del dialecto, no algo que el formatter pueda
-// resolver sin también tocar el parser para introducir un mecanismo de
-// escape que hoy no existe.
+// literal se maneja donde el parser tiene una representación sin pérdida:
+// las propiedades de SLIDE usan un alias JSON. Los otros campos conservan
+// la regla de su parser.
 func quote(s string) string {
 	return `"` + s + `"`
 }
@@ -59,8 +58,7 @@ func quote(s string) string {
 // checkQuotable devuelve un error si s contiene `"` literal — la guarda
 // que la limitación documentada en quote() implica: ese valor no puede
 // round-trip-ear en ningún campo entrecomillado del dialecto strict, ya
-// sea property de bloque (heading/title/subtitle/logo), IMAGE/TABLE,
-// chart/map, o parámetro de directiva — los lectores correspondientes en
+// sea IMAGE/TABLE, chart o parámetro de directiva — los lectores correspondientes en
 // internal/elements/*.go cierran el valor en la PRÓXIMA comilla literal
 // que encuentran, así que el resto se trunca en silencio (o produce un
 // error de sintaxis en un punto no relacionado del documento). Antes de
