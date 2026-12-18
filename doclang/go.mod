@@ -11,7 +11,7 @@ require (
 	go.yaml.in/yaml/v3 v3.0.6
 	go.ziradocs.com/core/v2 v2.73.0
 	golang.org/x/image v0.47.0
-	golang.org/x/text v0.44.0
+	golang.org/x/text v0.45.0
 )
 
 require (
