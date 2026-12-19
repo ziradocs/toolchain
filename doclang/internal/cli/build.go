@@ -37,6 +37,7 @@ func NewBuildCommand(customRules []linter.Rule, rulePacks []linter.RulePack, ext
 		embedFonts         bool
 		title              string // --title: el título del documento, diga lo que diga la fuente
 		defaultLang        string // --default-lang: idioma de un documento que no declara lang:
+		defaultPageSize    string // --default-page-size: papel de un documento sin page.size válido
 		logLevel           string
 		renderMode         string   // Global: "browser", "offline-assets", "offline-inline" (applies to all: PlantUML, Mermaid, Charts, Maps)
 		imageFormat        string   // "png" or "webp" (for offline modes)
@@ -97,6 +98,9 @@ Examples:
   # English labels and lang for a file that declares no lang:
   doclang build notes.md --format pdf --default-lang en
 
+  # Letter paper for a file that declares no page size
+  doclang build notes.md --format docx --default-page-size Letter
+
   # Temporary copy of docs/guide.md: images and @include resolve from docs/
   doclang build /tmp/guide-unsaved.md --base-dir docs --format docx`,
 		Args: cobra.ExactArgs(1),
@@ -121,6 +125,12 @@ Examples:
 			// un error de uso, también con --lint-only.
 			if err := pipeline.ValidateDefaultLang(defaultLang); err != nil {
 				return fmt.Errorf("--default-lang: %w", err)
+			}
+			// --default-page-size, igual: un nombre que no es A4 ni Letter
+			// es un error de uso, también con --lint-only.
+			pageSize, err := pipeline.ValidateDefaultPageSize(defaultPageSize)
+			if err != nil {
+				return fmt.Errorf("--default-page-size: %w", err)
 			}
 
 			// Validate input file
@@ -237,6 +247,7 @@ Examples:
 				PageBreaks:            pageBreaks,
 				SkipFieldUpdateOnOpen: !updateFieldsOnOpen,
 				EmbedFonts:            embedFonts,
+				DefaultPageSize:       pageSize,
 				Title:                 title,
 				RenderMode:            renderMode,
 				ImageFormat:           imageFormat,
@@ -280,6 +291,9 @@ Examples:
 		"Generated labels such as the table of contents, cross-references, equation captions and quiz and poll response counts support es, en, pt, fr, de, it, ca and nl. They match the primary language subtag (pt in pt-BR) and fall back to Spanish. "+
 		"Markdown output includes a lang: field only when the source declares one. "+
 		"The flag leaves the AST language field unchanged for filters. Its resolved \\ref text follows the language")
+	cmd.Flags().StringVar(&defaultPageSize, "default-page-size", "", "PDF and DOCX only: paper size of a document that declares no page size in its front matter: A4 or Letter (case-insensitive). "+
+		"A recognized page: size in the front matter (page: Letter, page: {size: Letter}) wins over it; an unrecognized one falls back to this value with a warning. "+
+		"Without it such a document is A4, as always. Has no effect on html or markdown")
 	cmd.Flags().StringVar(&logLevel, "log-level", "info", "Log level (debug, info, warn, error)")
 
 	// Rendering mode (applies globally to all interactive elements)

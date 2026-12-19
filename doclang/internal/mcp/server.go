@@ -47,6 +47,13 @@ type Options struct {
 	// SkipFieldUpdateOnOpen is the inverse of the startup flag
 	// --update-fields-on-open. The zero value keeps DOCX fields marked for update.
 	SkipFieldUpdateOnOpen bool
+	// DefaultPageSize (--default-page-size de `doclang mcp`) es el papel de
+	// los PDF y DOCX que escribe export para un documento sin un page.size
+	// reconocido: el mismo --default-page-size de `doclang build`, "A4" o
+	// "Letter". Es del operador, como DefaultLang. Vacío = A4, como
+	// siempre. NewServerWithOptions lo valida con
+	// pipeline.ValidateDefaultPageSize.
+	DefaultPageSize string
 }
 
 // NewServer construye el servidor MCP de doclang con todos sus tools
@@ -72,6 +79,10 @@ func NewServerWithOptions(logger util.Logger, opts Options) (*sdkmcp.Server, err
 	if err := pipeline.ValidateDefaultLang(opts.DefaultLang); err != nil {
 		return nil, fmt.Errorf("--default-lang: %w", err)
 	}
+	pageSize, err := pipeline.ValidateDefaultPageSize(opts.DefaultPageSize)
+	if err != nil {
+		return nil, fmt.Errorf("--default-page-size: %w", err)
+	}
 	root, err := newExportRoot(opts.Root)
 	if err != nil {
 		return nil, err
@@ -84,6 +95,7 @@ func NewServerWithOptions(logger util.Logger, opts Options) (*sdkmcp.Server, err
 		allowRemoteImages:     opts.AllowRemoteImages,
 		defaultLang:           opts.DefaultLang,
 		skipFieldUpdateOnOpen: opts.SkipFieldUpdateOnOpen,
+		defaultPageSize:       pageSize,
 	})
 	return server, nil
 }

@@ -147,14 +147,18 @@ be in this list too — see below, all three are now recognized.)
   `{size: A4}`), or a map with `size`/`margins`.
 - `size` sets the paper size for PDF and DOCX. Recognized names are `A4`,
   `Letter` (8.5 × 11 in), `Legal`, `A3`, `A5`, and `Tabloid` (case-insensitive).
-  Both formats default to A4. HTML's page-view width comes from the theme's CSS.
+  Both formats default to A4; `doclang build --default-page-size Letter` (or
+  `doclang mcp --default-page-size Letter`) changes that default without
+  editing the source, and a recognized `size` in the front matter wins over
+  it. HTML's page-view width comes from the theme's CSS.
 - `margins` applies to PDF. It accepts a single length for all four sides or
   a map with `top`, `right`, `bottom`, and `left`. Recognized units are `cm`,
   `mm`, `in`, `pt`, and `px`. An undeclared side takes the theme or PDF
   default (0.4 in). DOCX gets its margins from the theme.
 - An unrecognized `size` or margin value triggers a `FRONT006` warning and stays
-  in the AST. PDF and DOCX keep A4 for an unrecognized size. PDF keeps the
-  resolved theme or default margin for an unrecognized margin value.
+  in the AST. PDF and DOCX keep A4 (or the `--default-page-size` value) for
+  an unrecognized size. PDF keeps the resolved theme or default margin for an
+  unrecognized margin value.
 
 ### `lint_policy` (both CLIs)
 

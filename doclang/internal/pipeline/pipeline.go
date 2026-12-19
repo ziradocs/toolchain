@@ -424,6 +424,9 @@ type GenerateOptions struct {
 	SkipFieldUpdateOnOpen bool
 	// EmbedFonts: ver generator.GeneratorOptions. Solo afecta al DOCX.
 	EmbedFonts bool
+	// DefaultPageSize: ver generator.GeneratorOptions, ya validado con
+	// ValidateDefaultPageSize. Solo afecta a PDF y DOCX.
+	DefaultPageSize string
 	// Title, si no está vacío, es el título del documento diga lo que diga
 	// la fuente (--title, el `title` de la tool export). Generate lo pasa
 	// por NormalizeTitle; ver withTitle para qué cambia y qué no.
@@ -595,6 +598,7 @@ func Generate(log util.Logger, p *Prepared, inputFile string, opts GenerateOptio
 		SkipFieldUpdateOnOpen: opts.SkipFieldUpdateOnOpen,
 		DefaultLang:           p.DefaultLang,
 		EmbedFonts:            opts.EmbedFonts,
+		DefaultPageSize:       opts.DefaultPageSize,
 		Page:                  pageConfig,         // PDF uses size/margins, DOCX uses size
 		HeaderFooter:          headerFooterConfig, // header:/footer:/layout_defaults: front matter (issue #117)
 		Watermark:             watermarkConfig,    // watermark: front matter (issue #179)

@@ -368,13 +368,18 @@ func applyThemeTypography(s *DOCXStyle, vars map[string]string, logger util.Logg
 	}
 }
 
-func resolveDOCXPageSize(page *ast.PageConfig, logger util.Logger) domain.PageSize {
-	if page == nil || page.Size == "" {
-		return domain.PageSizeA4
-	}
-	w, h, ok := util.PaperSizeInches(page.Size)
+// resolveDOCXPageSize es el papel del DOCX en twips: page.size, o
+// defaultSize (--default-page-size) si page.size no está o no se reconoce,
+// o A4 (ver resolvePaperSize).
+func resolveDOCXPageSize(page *ast.PageConfig, defaultSize string, logger util.Logger) domain.PageSize {
+	w, h, ok := resolvePaperSize(page, defaultSize, func(declared string) {
+		if defaultSize == "" {
+			logger.Warn("DOCX: page.size %q is not a recognized paper size (e.g. A4, Letter, Legal) — keeping A4", declared)
+			return
+		}
+		logger.Warn("DOCX: page.size %q is not a recognized paper size (e.g. A4, Letter, Legal) — using the default page size %s", declared, defaultSize)
+	})
 	if !ok {
-		logger.Warn("DOCX: page.size %q is not a recognized paper size (e.g. A4, Letter, Legal) — keeping A4", page.Size)
 		return domain.PageSizeA4
 	}
 	return domain.PageSize{

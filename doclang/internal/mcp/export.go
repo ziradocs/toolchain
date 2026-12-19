@@ -131,6 +131,8 @@ type exportConfig struct {
 	// defaultLang es Options.DefaultLang.
 	defaultLang           string
 	skipFieldUpdateOnOpen bool
+	// defaultPageSize es Options.DefaultPageSize, ya normalizado.
+	defaultPageSize string
 }
 
 // registerExportTool registra el tool "export": escribe DOCX, PDF o HTML de
@@ -388,6 +390,7 @@ func generateExport(ctx context.Context, logger util.Logger, cfg exportConfig, i
 		AllowRemoteImages:     allowRemote,
 		ExpandedLines:         true, // generatorDiagnostics las lleva a su archivo
 		SkipFieldUpdateOnOpen: cfg.skipFieldUpdateOnOpen,
+		DefaultPageSize:       cfg.defaultPageSize,
 	}); err != nil {
 		return nil, &exportError{Error: err.Error(), Diagnostics: append(prepared.Diagnostics(), generatorDiagnostics(genLog, prepared)...)}
 	}

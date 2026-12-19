@@ -110,3 +110,31 @@ func TestDOCXLetterWatermarkUsesPaperSize(t *testing.T) {
 	}
 	t.Fatal("no watermark PNG in the DOCX package")
 }
+
+// TestDOCXDefaultPageSize: page.size reconocido > DefaultPageSize
+// (--default-page-size) > A4, en el w:pgSz del DOCX.
+func TestDOCXDefaultPageSize(t *testing.T) {
+	doc := parseDocLang(t, "# Report\n\nContent.\n")
+	for _, tc := range []struct {
+		name        string
+		page        *ast.PageConfig
+		defaultSize string
+		want        domain.PageSize
+	}{
+		{"nil, Letter", nil, "Letter", domain.PageSizeLetter},
+		{"nil, A4", nil, "A4", domain.PageSizeA4},
+		{"margins only, Letter", &ast.PageConfig{Margins: &ast.PageMargins{Left: "2in"}}, "Letter", domain.PageSizeLetter},
+		{"A4 wins over Letter", &ast.PageConfig{Size: "A4"}, "Letter", domain.PageSizeA4},
+		{"Legal wins over Letter", &ast.PageConfig{Size: "Legal"}, "Letter", domain.PageSizeLegal},
+		{"Letter wins over A4", &ast.PageConfig{Size: "Letter"}, "A4", domain.PageSizeLetter},
+		{"unrecognized, Letter", &ast.PageConfig{Size: "unknown"}, "Letter", domain.PageSizeLetter},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parts, _ := docxPackage(t, doc, GeneratorOptions{Page: tc.page, DefaultPageSize: tc.defaultSize})
+			want := fmt.Sprintf(`<w:pgSz w:w="%d" w:h="%d">`, tc.want.Width, tc.want.Height)
+			if !strings.Contains(string(parts["word/document.xml"]), want) {
+				t.Errorf("document.xml missing %s", want)
+			}
+		})
+	}
+}
