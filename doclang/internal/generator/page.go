@@ -40,15 +40,21 @@ import (
 // (ver themePageMargins) y page.margins del front matter, que gana por lado.
 // El tema no los pone con un `@page { margin }` en el CSS porque Chromium
 // imprime con preferCSSPageSize y ese margen pisaría el de page.margins.
-func resolvePDFOptions(page *ast.PageConfig, themeVars map[string]string, logger util.Logger) renderer.PDFOptions {
+//
+// defaultSize es GeneratorOptions.DefaultPageSize (--default-page-size): el
+// papel cuando page.size no está o no se reconoce (ver resolvePaperSize).
+// Vacío deja el A4 de DefaultPDFOptions, como siempre.
+func resolvePDFOptions(page *ast.PageConfig, defaultSize string, themeVars map[string]string, logger util.Logger) renderer.PDFOptions {
 	opts := renderer.DefaultPDFOptions()
-	if page != nil && page.Size != "" {
-		if w, h, ok := util.PaperSizeInches(page.Size); ok {
-			opts.PaperWidth = w
-			opts.PaperHeight = h
-		} else {
-			logger.Warn("page.size %q is not a recognized paper size (e.g. A4, Letter, Legal) — keeping the default", page.Size)
+	if w, h, ok := resolvePaperSize(page, defaultSize, func(declared string) {
+		if defaultSize == "" {
+			logger.Warn("page.size %q is not a recognized paper size (e.g. A4, Letter, Legal) — keeping the default", declared)
+			return
 		}
+		logger.Warn("page.size %q is not a recognized paper size (e.g. A4, Letter, Legal) — using the default page size %s", declared, defaultSize)
+	}); ok {
+		opts.PaperWidth = w
+		opts.PaperHeight = h
 	}
 	// Los márgenes del tema se miden contra el papel ya resuelto.
 	if margins, ok := themePageMargins(themeVars, opts.PaperWidth, opts.PaperHeight, logger); ok {
@@ -66,6 +72,24 @@ func resolvePDFOptions(page *ast.PageConfig, themeVars map[string]string, logger
 	}
 
 	return opts
+}
+
+// resolvePaperSize elige el papel de PDF y DOCX, en este orden: page.size
+// del front matter si es un nombre que util.PaperSizeInches reconoce;
+// defaultSize (--default-page-size) si page.size no está o no se reconoce
+// (en ese caso llama a warn con el valor declarado); y si no hay ninguno de
+// los dos, ok es false y quien llama conserva su A4 de siempre.
+func resolvePaperSize(page *ast.PageConfig, defaultSize string, warn func(declared string)) (widthIn, heightIn float64, ok bool) {
+	if page != nil && page.Size != "" {
+		if w, h, ok := util.PaperSizeInches(page.Size); ok {
+			return w, h, true
+		}
+		warn(page.Size)
+	}
+	if defaultSize == "" {
+		return 0, 0, false
+	}
+	return util.PaperSizeInches(defaultSize)
 }
 
 // themePageMarginVariable es la variable de tema con los márgenes de página

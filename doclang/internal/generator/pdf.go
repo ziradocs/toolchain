@@ -218,7 +218,7 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 	}
 
 	// 3. Convertir HTML a PDF
-	pdfOpts := resolvePDFOptions(opts.Page, opts.ThemeVariables, p.logger)
+	pdfOpts := resolvePDFOptions(opts.Page, opts.DefaultPageSize, opts.ThemeVariables, p.logger)
 
 	pdfOpts.DisplayHeaderFooter = showHeader || showFooter
 	if pdfOpts.DisplayHeaderFooter {

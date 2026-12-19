@@ -78,6 +78,13 @@ type GeneratorOptions struct {
 	// the document has no opinion. PDF uses both size and margins. DOCX
 	// uses size and takes its margins from the theme.
 	Page *ast.PageConfig
+	// DefaultPageSize es el papel ("A4" o "Letter", ya validado con
+	// pipeline.ValidateDefaultPageSize) de un documento sin un page.size
+	// reconocido (--default-page-size de `doclang build` y `doclang mcp`). Un page.size
+	// válido del front matter le gana; uno que no se reconoce cae a este
+	// valor, como antes caía a A4. Vacío conserva el comportamiento de
+	// siempre: A4. Solo afecta a PDF y DOCX. Ver resolvePaperSize.
+	DefaultPageSize string
 	// HeaderFooter is the parsed `header:`/`footer:`/`layout_defaults:`
 	// front matter namespace (issue #117). nil means the document has no
 	// opinion, same convention as Page. Consumed by HTML (renderer.

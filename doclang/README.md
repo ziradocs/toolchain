@@ -72,6 +72,7 @@ doclang build report.doclang --lint-only          # diagnostics only, no output
 | `--embed-fonts` | `false` | DOCX only. Embeds the faces of the document's fonts that it uses (regular, bold, italic, bold italic) in the file, obfuscated as OOXML requires, so Word shows them on machines that do not have them. The font files are found with fontconfig (`fc-list`) on the machine that builds. A font that is not installed, or that cannot be embedded (CFF outlines, variable font, a license that forbids embedding), is left out with a warning and the build goes on. If the family has normal-width faces, only those are embedded: a condensed face that also declares the family is never taken as its regular. A font whose license allows embedding for preview and print only is embedded with a warning: Word may open the document read-only. Off by default so the output does not depend on the fonts installed where it is built and the file stays small: each face adds its whole font file. With or without it, the font table describes each font (family, pitch, alternate name) so Word picks a similar substitute. No effect on html, pdf or markdown. |
 | `--title` | none | The document title, whatever the source declares.² |
 | `--default-lang` | none (`es`) | Language of a document that declares no `lang:` in its front matter.³ |
+| `--default-page-size` | none (`A4`) | PDF and DOCX paper size of a document that declares no page size in its front matter: `A4` or `Letter`.⁴ |
 
 ¹ The flag's own zero value is `false`, but any document that has a frontmatter block gets
 `--toc`/`--numbering` defaulted to `true` unless the flag itself is passed explicitly (in
@@ -117,6 +118,14 @@ response counts use the primary language subtag (`pt` in `pt-BR`). These labels 
 Markdown writes a `lang:` field only when it appears in the source. The flag leaves the AST
 language field unchanged for filters and lint rules. Resolved `\ref` text follows the effective
 language.
+
+⁴ `--default-page-size` takes `A4` or `Letter` (case and surrounding spaces don't matter; any
+other value is an error, also with `--lint-only`). A recognized `page:` size in the front
+matter (`page: Letter` or `page: {size: Letter}`) wins over it. A `page:` size that is not
+recognized falls back to the flag's value, with a warning, as it falls back to A4 without the
+flag. Without the flag a document with no page size is A4, as always. It sets the PDF paper
+(the theme's page margins are measured against it) and the DOCX `w:pgSz`. HTML and Markdown are
+unaffected, and the source and its diagnostics don't change.
 
 Format caveats worth knowing up front: **DOCX** now honours `--toc`, `--numbering` and
 `--page-breaks` (previously it emitted a TOC unconditionally and ignored the other two), but
@@ -768,6 +777,10 @@ The fifth, `export`, writes DOCX, PDF or HTML for a file on disk with the same p
 documents that declare no `lang:` for `get_ast` (the `\ref` text), `preview` and `export`.
 It is a server option, not a tool input: whoever starts the server knows the user's language
 (an editor passes its interface language), and every tool then agrees on it.
+
+`--default-page-size` (same values and rules as `build --default-page-size`) sets the paper
+size of the PDF and DOCX files `export` writes for documents that declare no page size. It is
+a server option too; `preview` and the other tools are unaffected.
 
 With `--update-fields-on-open=false`, DOCX exports leave the table of contents and footer
 page number fields unmarked for update on open. The footer still numbers the pages.
