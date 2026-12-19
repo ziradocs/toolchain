@@ -251,6 +251,72 @@ func TestMCPExportDefaultPageSize(t *testing.T) {
 	}
 }
 
+// TestMCPExportDefaultPageSizePDF: con `doclang mcp --default-page-size
+// Letter`, el PDF que escribe export sale en Carta para un documento sin
+// page: y sigue en A4 para uno con page: A4.
+func TestMCPExportDefaultPageSizePDF(t *testing.T) {
+	if _, err := chromium.NewChromiumManager("", false, &renderer.ChromiumLoggerAdapter{Logger: util.NewNoop()}).Detect(); err != nil {
+		t.Skip("Chromium not available")
+	}
+	isA4 := func(w, h float64) bool { return math.Abs(w-595.3) < 1 && math.Abs(h-841.9) < 1 }
+	isLetter := func(w, h float64) bool { return math.Abs(w-612) < 0.5 && math.Abs(h-792) < 0.5 }
+
+	dir := t.TempDir()
+	for name, source := range map[string]string{"nopage.md": pageSizeNoPage, "a4.md": pageSizeScalarA4} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMCPExportStdioProcess$", "--", "--root", dir, "--default-page-size", "Letter")
+	cmd.Env = append(cmd.Environ(), "DOCLANG_TEST_MCP_STDIO=1")
+	cmd.Stderr = os.Stderr
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "test-client", Version: "0"}, nil)
+	session, err := client.Connect(ctx, &sdkmcp.CommandTransport{Command: cmd}, nil)
+	if err != nil {
+		t.Fatalf("connect to MCP over stdio: %v", err)
+	}
+	defer func() {
+		if err := session.Close(); err != nil {
+			t.Errorf("close MCP session: %v", err)
+		}
+	}()
+	for _, tc := range []struct {
+		name   string
+		file   string
+		letter bool
+	}{
+		{"no page:, Letter", "nopage", true},
+		{"page: A4 wins over Letter", "a4", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{
+				Name:      "export",
+				Arguments: map[string]any{"path": tc.file + ".md", "format": "pdf"},
+			})
+			if err != nil {
+				t.Fatalf("call export: %v", err)
+			}
+			if result.IsError {
+				t.Fatalf("export failed: %+v", result.Content)
+			}
+			pdf, err := os.ReadFile(filepath.Join(dir, tc.file+".pdf"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			w, h := pdfPageSize(t, string(pdf))
+			t.Logf("MediaBox %v × %v", w, h)
+			if tc.letter && !isLetter(w, h) {
+				t.Errorf("MediaBox %v × %v, want Letter (612 × 792)", w, h)
+			}
+			if !tc.letter && !isA4(w, h) {
+				t.Errorf("MediaBox %v × %v, want A4", w, h)
+			}
+		})
+	}
+}
+
 // TestMCPDefaultPageSizeInvalid: un valor inválido impide arrancar el
 // servidor, con el mismo mensaje que build.
 func TestMCPDefaultPageSizeInvalid(t *testing.T) {
