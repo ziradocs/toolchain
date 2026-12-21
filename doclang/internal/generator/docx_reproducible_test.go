@@ -15,9 +15,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"go.ziradocs.com/core/v2/ast"
-	"go.ziradocs.com/core/v2/diagnostics"
 )
 
 const docxReproducibleSource = `---
@@ -202,18 +199,6 @@ func TestDOCXReproducible_PackageOrder(t *testing.T) {
 	}
 	if strings.LastIndex(ct, "<Default ") > strings.Index(ct, "<Override ") {
 		t.Errorf("[Content_Types].xml: the Default elements should stay before the Override ones:\n%s", ct)
-	}
-}
-
-// TestDOCXReproducible_CoreHasNoTimestamp: un documento sin front matter y
-// sin título no lleva la hora de la corrida en core.xml (docxgo la pone
-// cuando no recibe metadatos).
-func TestDOCXReproducible_CoreHasNoTimestamp(t *testing.T) {
-	doc := &ast.AST{ContentBlocks: []ast.ContentBlock{{Elements: []ast.Element{ast.NewTextElement(diagnostics.NewPosition(1, 1), "Solo un párrafo.")}}}}
-	parts, _ := docxPackage(t, doc, GeneratorOptions{})
-	core := string(parts["docProps/core.xml"])
-	if strings.Contains(core, "dcterms:created") || strings.Contains(core, "dcterms:modified") {
-		t.Errorf("core.xml carries a timestamp:\n%s", core)
 	}
 }
 

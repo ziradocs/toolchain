@@ -26,9 +26,9 @@ import (
 //
 // El contenido es el mismo y solo cambia el orden, así que aquí se fija un
 // orden con una clave definida (canonicalDOCXPart, docxPartOrder) en vez de
-// esperar el arreglo en docxgo. Las entradas del zip no llevan fecha y
-// core.xml tampoco: Generate siempre le da metadatos a docxgo, que sin
-// ellos pondría la hora de la corrida.
+// esperar el arreglo en docxgo. Las entradas del zip no llevan fecha.
+// core.xml no lleva fechas: docxgo solo escribe dcterms:created y modified
+// si se los dan en los metadatos, y Generate no se los da.
 
 // Las entradas del zip van sin fecha (el cero de time.Time): archive/zip
 // escribe entonces la fecha de MS-DOS en cero y ningún campo extra de hora,
