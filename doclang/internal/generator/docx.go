@@ -284,14 +284,15 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	g.applyDocumentStyles(doc)
 
 	// Configurar metadata. El dc:title sigue la misma regla que el <title>
-	// del HTML y el /Title del PDF (ver DocumentTitle).
-	if metaTitle := outputTitle(astDoc, opts.Title); metaTitle != "" || astDoc.FrontMatter != nil {
-		meta := &domain.Metadata{Title: metaTitle}
-		if astDoc.FrontMatter != nil && astDoc.FrontMatter.Author != "" {
-			meta.Creator = astDoc.FrontMatter.Author
-		}
-		_ = doc.SetMetadata(meta)
+	// del HTML y el /Title del PDF (ver DocumentTitle). Va siempre, aunque
+	// no haya título ni front matter: sin metadatos docxgo escribe core.xml
+	// con la hora de la corrida (dcterms:created y modified) y el DOCX deja
+	// de ser reproducible (ver docx_reproducible.go).
+	meta := &domain.Metadata{Title: outputTitle(astDoc, opts.Title)}
+	if astDoc.FrontMatter != nil && astDoc.FrontMatter.Author != "" {
+		meta.Creator = astDoc.FrontMatter.Author
 	}
+	_ = doc.SetMetadata(meta)
 	if g.lang != "" {
 		// Idioma de revisión del documento (issue #62/#63 prerequisito): sin
 		// esto, un .doclang con `lang: fr` producía un .docx sin idioma
