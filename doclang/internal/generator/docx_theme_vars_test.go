@@ -52,8 +52,10 @@ func styleFingerprint(s DOCXStyle) string {
 // quedaron dentro del margen de la hoja (w:header y w:footer a 576 twips en
 // academic, technical y page-view); y cuando el h1 de sección tomó la
 // regla bajo h1 del tema (un w:pBdr con w:bottom en professional, academic
-// y technical; page-view no la lleva). Con o sin las variables del tema en
-// las opciones (el pipeline las pasa siempre).
+// y technical; page-view no la lleva), y cuando el bloque de código tomó
+// aire arriba y abajo (w:top y w:bottom del color del fondo, con w:space, en
+// los cuatro). Con o sin las variables del tema en las opciones (el
+// pipeline las pasa siempre).
 func TestDOCXEmbeddedThemes_Unchanged(t *testing.T) {
 	for _, name := range embeddedDOCXThemes {
 		theme := document.GetTheme(name)

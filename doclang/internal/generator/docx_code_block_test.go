@@ -91,3 +91,48 @@ func relativeLuminance(t *testing.T, hex string) float64 {
 	}
 	return 0.2126*channel(0) + 0.7152*channel(2) + 0.0722*channel(4)
 }
+
+// TestDOCXGenerator_CodeBlock_VerticalPadding: el bloque lleva aire arriba y
+// abajo dentro del fondo, como el padding de pre en el HTML. Word no sombrea
+// el espaciado de un párrafo, así que el aire es un borde del color del
+// fondo arriba y abajo con w:space; todas las líneas llevan los mismos
+// cuatro bordes, en el orden del esquema, para que Word las junte en una
+// sola caja sin huecos entre líneas.
+func TestDOCXGenerator_CodeBlock_VerticalPadding(t *testing.T) {
+	doc := newTestAST()
+	doc.ContentBlocks[0].Elements = append(doc.ContentBlocks[0].Elements,
+		ast.NewCodeElement(diagnostics.NewPosition(6, 1), "bash", "npm run test:smoke\nnpm run build\necho listo\n"),
+	)
+	for _, theme := range []string{"professional", "academic", "technical", "page-view"} {
+		style := resolveDOCXStyle(theme, GeneratorOptions{Theme: theme}, newTestLogger())
+		space, sz := codeBlockVerticalPad(style.BodySizePt)
+		bg := style.CodeBlockBg
+		want := `<w:pBdr>
+          <w:top w:val="single" w:sz="` + strconv.Itoa(sz) + `" w:color="` + bg + `" w:space="` + strconv.Itoa(space) + `"></w:top>
+          <w:left w:val="single" w:sz="64" w:color="` + bg + `"></w:left>
+          <w:bottom w:val="single" w:sz="` + strconv.Itoa(sz) + `" w:color="` + bg + `" w:space="` + strconv.Itoa(space) + `"></w:bottom>
+          <w:right w:val="single" w:sz="64" w:color="` + bg + `"></w:right>
+        </w:pBdr>`
+		xml := buildDOCXXML(t, doc, GeneratorOptions{Theme: theme})
+		if n := strings.Count(xml, want); n != 3 {
+			t.Errorf("%s: want the same padded box on the 3 code lines, got %d:\n%s", theme, n, xml)
+		}
+	}
+}
+
+func TestCodeBlockVerticalPad(t *testing.T) {
+	for _, tc := range []struct {
+		bodyPt    float64
+		space, sz int
+	}{
+		{10.5, 8, 6}, // 0.9 × 0.92 × 10.5 = 8.69pt: 8pt + 6/8pt
+		{11, 9, 2},   // 9.11pt: 9pt + el borde más fino de Word
+		{12, 9, 7},   // 9.94pt
+		{60, 31, 96}, // 49.68pt: w:space y el grosor topan
+	} {
+		space, sz := codeBlockVerticalPad(tc.bodyPt)
+		if space != tc.space || sz != tc.sz {
+			t.Errorf("codeBlockVerticalPad(%v) = %d, %d; want %d, %d", tc.bodyPt, space, sz, tc.space, tc.sz)
+		}
+	}
+}

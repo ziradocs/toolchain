@@ -474,7 +474,9 @@
     <w:p>
       <w:pPr>
         <w:pBdr>
+          <w:top w:val="single" w:sz="6" w:color="F5F7F9" w:space="8"></w:top>
           <w:left w:val="single" w:sz="64" w:color="F5F7F9"></w:left>
+          <w:bottom w:val="single" w:sz="6" w:color="F5F7F9" w:space="8"></w:bottom>
           <w:right w:val="single" w:sz="64" w:color="F5F7F9"></w:right>
         </w:pBdr>
         <w:shd w:val="clear" w:color="auto" w:fill="F5F7F9"></w:shd>
