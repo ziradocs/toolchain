@@ -83,11 +83,35 @@ func TestDOCXH1Rule_ExternalThemeFallsBackLikeCSS(t *testing.T) {
 	if !strings.Contains(xml, `<w:bottom w:val="single" w:sz="18" w:color="3498DB" w:space="`) {
 		t.Errorf("want the CSS fallback rule (3px solid #3498db):\n%s", docxHeading1Paragraphs(xml))
 	}
-	vars := externalThemeVars()
-	vars["--doclang-h1-border"] = "none"
-	xml = buildDOCXXML(t, docxThemeSample(), externalOpts(vars))
-	if h := docxHeading1Paragraphs(xml); len(h) != 1 || strings.Contains(h[0], "<w:pBdr>") {
-		t.Errorf("--doclang-h1-border: none should leave the heading without a rule:\n%s", h)
+	// Sin regla: none, y un valor que el CSS resuelve pero el DOCX no
+	// (una función), para no dibujar el respaldo donde el HTML no lo hace.
+	for name, value := range map[string]string{
+		"--doclang-h1-border":       "none",
+		"--doclang-h1-border-color": "rgb(10, 20, 30)",
+	} {
+		vars := externalThemeVars()
+		vars[name] = value
+		xml = buildDOCXXML(t, docxThemeSample(), externalOpts(vars))
+		if h := docxHeading1Paragraphs(xml); len(h) != 1 || strings.Contains(h[0], "<w:pBdr>") {
+			t.Errorf("%s: %s should leave the heading without a rule:\n%s", name, value, h)
+		}
+	}
+}
+
+func TestThemeH1Rule_UnresolvedValues(t *testing.T) {
+	for _, vars := range []map[string]string{
+		{"--doclang-h1-border-color": "var(--accent)"},
+		{"--doclang-h1-border": "calc(1px + 1px) solid"},
+	} {
+		if got := themeH1Rule(vars, 20); got.Sz != 0 {
+			t.Errorf("%v: want no rule, got %+v", vars, got)
+		}
+	}
+	// Ausente o palabra clave global: el respaldo, como el var() del CSS.
+	for _, vars := range []map[string]string{nil, {"--doclang-h1-border": "initial"}} {
+		if got := themeH1Rule(vars, 20); got.Sz != 18 || got.Color != "3498DB" {
+			t.Errorf("%v: want the CSS fallback (3px solid #3498db), got %+v", vars, got)
+		}
 	}
 }
 

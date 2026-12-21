@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/mmonterroca/docxgo/v2/domain"
+	"go.ziradocs.com/core/v2/renderer"
 	"go.ziradocs.com/core/v2/util"
 )
 
@@ -179,16 +180,35 @@ type docxRule struct {
 // respaldos del CSS, para un h1 de h1Pt puntos. Sin regla (none, hidden,
 // sin estilo, de grosor 0, transparente, o una declaración que el CSS no
 // acepta, que deja el borde en none) devuelve Sz 0.
+//
+// Una variable con una función (var(), rgb(), calc()) tampoco da regla: el
+// CSS la resuelve, pero aquí no se sabe a qué, y una regla con el respaldo
+// sería una que el HTML no dibuja.
 func themeH1Rule(vars map[string]string, h1Pt float64) docxRule {
-	border := cssDefaultH1Border
-	if v, ok := themeCSSValue(vars, "--doclang-h1-border"); ok {
-		border = v
+	border, ok := themeRuleValue(vars, "--doclang-h1-border", cssDefaultH1Border)
+	if !ok {
+		return docxRule{}
 	}
-	colorValue := cssDefaultH1BorderColor
-	if v, ok := themeCSSValue(vars, "--doclang-h1-border-color"); ok {
-		colorValue = v
+	colorValue, ok := themeRuleValue(vars, "--doclang-h1-border-color", cssDefaultH1BorderColor)
+	if !ok {
+		return docxRule{}
 	}
 	return cssBorderRule(border+" "+colorValue, h1Pt, cssH1PaddingBottomEm*h1Pt)
+}
+
+// themeRuleValue es el valor de la variable name como lo usa el var() del
+// CSS (themeCSSValue) o su respaldo fallback, y false si la variable trae
+// una función que aquí no se resuelve.
+func themeRuleValue(vars map[string]string, name, fallback string) (string, bool) {
+	if v, ok := themeCSSValue(vars, name); ok {
+		return v, true
+	}
+	if raw, set := vars[name]; set {
+		if safe, accepted := renderer.SanitizeCSSCustomProperty(name, raw); accepted && strings.Contains(safe, "(") {
+			return "", false
+		}
+	}
+	return fallback, true
 }
 
 // cssBorderWidthKeywords son los grosores con nombre de CSS, en px.
