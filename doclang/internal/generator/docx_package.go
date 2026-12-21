@@ -69,7 +69,7 @@ func (g *DOCXGenerator) finishDOCXPackage(data []byte) ([]byte, error) {
 	// El aire y el orden de los bordes de párrafo (docx_borders.go).
 	for name, data := range parts {
 		if docxRunPart(name) {
-			parts[name] = fixParagraphBorders(data, g.borderSpaces)
+			parts[name] = fixParagraphBorders(data, g.borderFixes, func(msg string) { g.logger.Warn(msg) })
 		}
 	}
 

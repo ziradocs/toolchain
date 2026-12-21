@@ -21,13 +21,19 @@ import (
 // docxgo escribe el w:pBdr de un párrafo sin w:space (la distancia entre el
 // texto y el borde) y con sus lados en el orden top, bottom, left, right,
 // cuando el esquema (CT_PBdr) pide top, left, bottom, right, between, bar.
-// setParagraphBorders anota el aire que lleva cada lado y finishDOCXPackage
-// lo escribe y ordena los lados (fixParagraphBorders).
+// setParagraphBorders anota lo que lleva cada juego (el aire de cada lado y,
+// si hace falta, un w:between) y finishDOCXPackage lo escribe y ordena los
+// lados (fixParagraphBorders).
 //
 // La anotación va por juego de bordes, no por párrafo: la clave es el
 // conjunto de lados con su grosor y su color (docxBorderSetKey), que es lo
 // que se puede leer de vuelta en el XML. Dos juegos iguales llevan el mismo
 // aire.
+//
+// Word y LibreOffice juntan en una sola caja los párrafos seguidos con los
+// mismos bordes: dibujan w:top sobre el primero, w:bottom bajo el último y,
+// entre uno y otro, w:between si lo hay. Un borde que debe salir bajo cada
+// párrafo (la regla bajo h1) lleva por eso también un w:between igual.
 
 // docxBorderSides son los lados de w:pBdr en el orden del esquema.
 var docxBorderSides = []string{"top", "left", "bottom", "right", "between", "bar"}
@@ -38,6 +44,14 @@ const docxMaxBorderSpacePt = 31
 
 // docxBorderSpace es el aire (puntos) de cada lado de un juego de bordes.
 type docxBorderSpace map[string]int
+
+// docxBorderFix es lo que fixParagraphBorders le agrega a un juego de bordes:
+// el aire de cada lado y, con betweenLikeBottom, un w:between igual al
+// w:bottom (docxgo no escribe w:between).
+type docxBorderFix struct {
+	space             docxBorderSpace
+	betweenLikeBottom bool
+}
 
 func docxColorHex(c domain.Color) string {
 	return fmt.Sprintf("%02X%02X%02X", c.R, c.G, c.B)
@@ -55,9 +69,9 @@ func docxBorderSetKey(sides map[string][2]string) string {
 	return strings.Join(parts, ";")
 }
 
-// setParagraphBorders pone los bordes de p y anota el aire de cada lado
-// (space; un lado que no está no lleva) para fixParagraphBorders.
-func (g *DOCXGenerator) setParagraphBorders(p domain.Paragraph, b domain.ParagraphBorders, space docxBorderSpace) error {
+// setParagraphBorders pone los bordes de p y anota lo que fixParagraphBorders
+// les agrega (fix).
+func (g *DOCXGenerator) setParagraphBorders(p domain.Paragraph, b domain.ParagraphBorders, fix docxBorderFix) error {
 	if err := p.SetBorders(b); err != nil {
 		return err
 	}
@@ -67,13 +81,13 @@ func (g *DOCXGenerator) setParagraphBorders(p domain.Paragraph, b domain.Paragra
 			sides[side] = [2]string{strconv.Itoa(s.Width), docxColorHex(s.Color)}
 		}
 	}
-	if len(space) == 0 {
+	if len(fix.space) == 0 && !fix.betweenLikeBottom {
 		return nil
 	}
-	if g.borderSpaces == nil {
-		g.borderSpaces = map[string]docxBorderSpace{}
+	if g.borderFixes == nil {
+		g.borderFixes = map[string]docxBorderFix{}
 	}
-	g.borderSpaces[docxBorderSetKey(sides)] = space
+	g.borderFixes[docxBorderSetKey(sides)] = fix
 	return nil
 }
 
@@ -85,9 +99,10 @@ var (
 )
 
 // fixParagraphBorders ordena los lados de cada w:pBdr de data como pide el
-// esquema y les pone el w:space anotado (setParagraphBorders). Un w:pBdr
-// con otra cosa adentro se deja como está.
-func fixParagraphBorders(data []byte, spaces map[string]docxBorderSpace) []byte {
+// esquema y les agrega lo anotado (setParagraphBorders): el w:space de cada
+// lado y el w:between. Un w:pBdr con otra cosa adentro o con un lado repetido
+// se deja como está, con un aviso (warn).
+func fixParagraphBorders(data []byte, fixes map[string]docxBorderFix, warn func(string)) []byte {
 	s := string(data)
 	if !strings.Contains(s, "<w:pBdr>") {
 		return data
@@ -95,8 +110,15 @@ func fixParagraphBorders(data []byte, spaces map[string]docxBorderSpace) []byte 
 	return []byte(docxPBdrRe.ReplaceAllStringFunc(s, func(pBdr string) string {
 		inner := docxPBdrRe.FindStringSubmatch(pBdr)[1]
 		locs := docxPBdrSideRe.FindAllStringSubmatchIndex(inner, -1)
-		if len(locs) == 0 {
+		leaveIt := func(why string) string {
+			warn("DOCX: a paragraph border (w:pBdr) " + why + "; it is left as docxgo wrote it, without its spacing or schema order")
 			return pBdr
+		}
+		if len(locs) == 0 {
+			if strings.TrimSpace(inner) == "" {
+				return pBdr
+			}
+			return leaveIt("has unexpected content")
 		}
 		// Cada lado con el espacio en blanco que lo precede; ese espacio se
 		// queda en su posición, así que la sangría no cambia.
@@ -107,11 +129,11 @@ func fixParagraphBorders(data []byte, spaces map[string]docxBorderSpace) []byte 
 		for i, l := range locs {
 			lead := inner[prev:l[0]]
 			if strings.TrimSpace(lead) != "" {
-				return pBdr
+				return leaveIt("has unexpected content")
 			}
 			e := sideElem{lead: lead, name: inner[l[2]:l[3]], attrs: inner[l[4]:l[5]]}
 			if _, dup := sides[e.name]; dup {
-				return pBdr
+				return leaveIt("repeats its " + e.name + " side")
 			}
 			tag := "<x" + e.attrs + ">"
 			sides[e.name] = [2]string{openTagAttr(docxBorderSzRe, tag), openTagAttr(docxBorderClrRe, tag)}
@@ -119,20 +141,33 @@ func fixParagraphBorders(data []byte, spaces map[string]docxBorderSpace) []byte 
 			prev = l[1]
 		}
 		if strings.TrimSpace(inner[prev:]) != "" {
-			return pBdr
+			return leaveIt("has unexpected content")
 		}
-		space := spaces[docxBorderSetKey(sides)]
+		fix := fixes[docxBorderSetKey(sides)]
+		changed := false
 		sorted := slices.Clone(elems)
+		// El w:between va con los atributos del w:bottom, en una posición
+		// nueva con la sangría de la última.
+		if _, has := sides["between"]; fix.betweenLikeBottom && !has {
+			if i := slices.IndexFunc(elems, func(e sideElem) bool { return e.name == "bottom" }); i >= 0 {
+				sorted = append(sorted, sideElem{name: "between", attrs: elems[i].attrs})
+				elems = append(elems, sideElem{lead: elems[len(elems)-1].lead})
+				changed = true
+			}
+		}
 		slices.SortStableFunc(sorted, func(a, b sideElem) int {
 			return slices.Index(docxBorderSides, a.name) - slices.Index(docxBorderSides, b.name)
 		})
-		changed := false
 		var b strings.Builder
 		b.WriteString("<w:pBdr>")
 		for i, e := range sorted {
 			attrs := e.attrs
-			if pt, ok := space[e.name]; ok && !strings.Contains(attrs, "w:space=") {
-				attrs += fmt.Sprintf(` w:space="%d"`, pt)
+			space, ok := fix.space[e.name]
+			if e.name == "between" && !ok {
+				space, ok = fix.space["bottom"]
+			}
+			if ok && !strings.Contains(attrs, "w:space=") {
+				attrs += fmt.Sprintf(` w:space="%d"`, space)
 				changed = true
 			}
 			if e.name != elems[i].name {

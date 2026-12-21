@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/mmonterroca/docxgo/v2/domain"
+	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/diagnostics"
 )
 
 // docxH1ParagraphRe parte un document.xml en sus párrafos (<w:p>...</w:p>).
@@ -32,7 +34,8 @@ func TestDOCXH1Rule_FollowsTheme(t *testing.T) {
 	for theme, want := range map[string]string{
 		// 1px solid #c9d0d9; h1 de 1.9em sobre 10.5pt: 0.3em son 5.985pt.
 		"professional": `<w:bottom w:val="single" w:sz="6" w:color="C9D0D9" w:space="6"></w:bottom>`,
-		// 2px solid #000000; h1 de 2.2em sobre 11pt: 7.26pt.
+		// 2px solid #000000; h1 de 2.2em sobre 11pt: 7.26pt. Cada uno con un
+		// w:between igual (ver TestDOCXH1Rule_ConsecutiveHeadings).
 		"academic":  `<w:bottom w:val="single" w:sz="12" w:color="000000" w:space="7"></w:bottom>`,
 		"technical": `<w:bottom w:val="single" w:sz="6" w:color="000000" w:space="6"></w:bottom>`,
 		"page-view": "",
@@ -153,7 +156,8 @@ func TestFixParagraphBorders(t *testing.T) {
   <w:right w:val="single" w:sz="64" w:color="F5F7F9"></w:right>
 </w:pBdr></w:pPr></w:p>`
 	key := docxBorderSetKey(map[string][2]string{"top": {"4", "F5F7F9"}, "bottom": {"4", "F5F7F9"}, "left": {"64", "F5F7F9"}, "right": {"64", "F5F7F9"}})
-	got := string(fixParagraphBorders([]byte(in), map[string]docxBorderSpace{key: {"top": 8, "bottom": 8}}))
+	noWarn := func(msg string) { t.Errorf("unexpected warning: %s", msg) }
+	got := string(fixParagraphBorders([]byte(in), map[string]docxBorderFix{key: {space: docxBorderSpace{"top": 8, "bottom": 8}}}, noWarn))
 	want := `<w:p><w:pPr><w:pBdr>
   <w:top w:val="single" w:sz="4" w:color="F5F7F9" w:space="8"></w:top>
   <w:left w:val="single" w:sz="64" w:color="F5F7F9"></w:left>
@@ -164,7 +168,71 @@ func TestFixParagraphBorders(t *testing.T) {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 	plain := `<w:pBdr><w:left w:val="single" w:sz="64" w:color="F2F2F2"></w:left></w:pBdr>`
-	if got := string(fixParagraphBorders([]byte(plain), nil)); got != plain {
+	if got := string(fixParagraphBorders([]byte(plain), nil, noWarn)); got != plain {
 		t.Errorf("an ordered, unannotated pBdr changed: %s", got)
+	}
+}
+
+// TestFixParagraphBorders_Between: con betweenLikeBottom, el w:pBdr lleva
+// además un w:between con los atributos y el aire del w:bottom, después de
+// él (CT_PBdr: top, left, bottom, right, between, bar).
+func TestFixParagraphBorders_Between(t *testing.T) {
+	in := `<w:pBdr>
+  <w:bottom w:val="single" w:sz="6" w:color="C9D0D9"></w:bottom>
+</w:pBdr>`
+	key := docxBorderSetKey(map[string][2]string{"bottom": {"6", "C9D0D9"}})
+	fixes := map[string]docxBorderFix{key: {space: docxBorderSpace{"bottom": 6}, betweenLikeBottom: true}}
+	got := string(fixParagraphBorders([]byte(in), fixes, func(msg string) { t.Errorf("unexpected warning: %s", msg) }))
+	want := `<w:pBdr>
+  <w:bottom w:val="single" w:sz="6" w:color="C9D0D9" w:space="6"></w:bottom>
+  <w:between w:val="single" w:sz="6" w:color="C9D0D9" w:space="6"></w:between>
+</w:pBdr>`
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// TestFixParagraphBorders_WarnsWhenLeftAlone: un w:pBdr con un lado
+// repetido o con otra cosa adentro se deja como está y con un aviso.
+func TestFixParagraphBorders_WarnsWhenLeftAlone(t *testing.T) {
+	for _, in := range []string{
+		`<w:pBdr><w:bottom w:val="single" w:sz="6"></w:bottom><w:bottom w:val="single" w:sz="6"></w:bottom></w:pBdr>`,
+		`<w:pBdr><w:bottom w:val="single" w:sz="6"></w:bottom><w:foo></w:foo></w:pBdr>`,
+	} {
+		var warnings []string
+		got := string(fixParagraphBorders([]byte(in), nil, func(msg string) { warnings = append(warnings, msg) }))
+		if got != in || len(warnings) != 1 {
+			t.Errorf("%s: want it unchanged with one warning, got %s and %v", in, got, warnings)
+		}
+	}
+}
+
+// TestDOCXH1Rule_ConsecutiveHeadings: dos h1 seguidos, sin párrafo en medio
+// (un fragmento de contenido o un TextElement de nivel 1), tienen el mismo
+// w:pBdr y Word y LibreOffice los juntan en una caja: sin w:between, el
+// primero perdía su regla. Con él, la línea sale entre los dos y bajo el
+// último, como el border-bottom de cada h1 en el HTML.
+func TestDOCXH1Rule_ConsecutiveHeadings(t *testing.T) {
+	doc := newTestAST()
+	pos := diagnostics.NewPosition(5, 1)
+	doc.ContentBlocks[0].Elements = append(doc.ContentBlocks[0].Elements,
+		ast.NewHeadingElement(pos, 1, "Primero", "primero"),
+		ast.NewHeadingElement(pos, 1, "Segundo", "segundo"),
+		ast.NewTextElement(pos, "Texto."),
+	)
+	xml := buildDOCXXML(t, doc, GeneratorOptions{Theme: "professional"})
+	want := `<w:bottom w:val="single" w:sz="6" w:color="C9D0D9" w:space="6"></w:bottom>
+          <w:between w:val="single" w:sz="6" w:color="C9D0D9" w:space="6"></w:between>`
+	var found []string
+	for _, p := range docxHeading1Paragraphs(xml) {
+		if strings.Contains(p, "Primero") || strings.Contains(p, "Segundo") {
+			found = append(found, p)
+			if !strings.Contains(p, want) {
+				t.Errorf("h1 without the rule and its w:between:\n%s", p)
+			}
+		}
+	}
+	if len(found) != 2 {
+		t.Fatalf("want the two level-1 headings as Heading1, got %d:\n%s", len(found), xml)
 	}
 }

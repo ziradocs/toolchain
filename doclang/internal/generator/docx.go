@@ -112,10 +112,10 @@ type DOCXGenerator struct {
 	// lleva (los niveles del índice); finishDOCXPackage lo escribe, porque
 	// docxgo no escribe el interlineado de un estilo.
 	styleLines map[string]int
-	// borderSpaces es el aire (w:space) de cada juego de bordes de párrafo
-	// escrito, que finishDOCXPackage pone porque docxgo no lo escribe (ver
-	// docx_borders.go).
-	borderSpaces map[string]docxBorderSpace
+	// borderFixes es lo que finishDOCXPackage le agrega a cada juego de
+	// bordes de párrafo escrito (w:space y w:between), porque docxgo no lo
+	// escribe (ver docx_borders.go).
+	borderFixes map[string]docxBorderFix
 }
 
 // runCtx es el contexto de la generación en curso, o Background fuera de
@@ -282,7 +282,7 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 
 	// Crear documento con docxgo v2
 	doc := docx.NewDocument()
-	g.borderSpaces = nil
+	g.borderFixes = nil
 	if err := g.applyPageGeometry(doc); err != nil {
 		return err
 	}
@@ -1423,7 +1423,9 @@ func (g *DOCXGenerator) setH1Rule(p domain.Paragraph) error {
 		return nil
 	}
 	b := domain.ParagraphBorders{Bottom: domain.BorderStyle{Style: rule.Style, Width: rule.Sz, Color: g.parseColor(rule.Color)}}
-	if err := g.setParagraphBorders(p, b, docxBorderSpace{"bottom": rule.SpacePt}); err != nil {
+	// El w:between igual: dos h1 seguidos quedan en una caja y sin él el
+	// primero perdería su regla.
+	if err := g.setParagraphBorders(p, b, docxBorderFix{space: docxBorderSpace{"bottom": rule.SpacePt}, betweenLikeBottom: true}); err != nil {
 		return fmt.Errorf("invalid heading rule: %w", err)
 	}
 	return nil
@@ -2973,7 +2975,7 @@ func (g *DOCXGenerator) renderCodeLines(doc domain.Document, content string) err
 		side := domain.BorderStyle{Style: domain.BorderSingle, Width: codeBlockSidePadTwips * 8 / 20, Color: bg}
 		edge := domain.BorderStyle{Style: domain.BorderSingle, Width: padSz, Color: bg}
 		borders := domain.ParagraphBorders{Top: edge, Left: side, Bottom: edge, Right: side}
-		if err := g.setParagraphBorders(p, borders, docxBorderSpace{"top": padSpace, "bottom": padSpace}); err != nil {
+		if err := g.setParagraphBorders(p, borders, docxBorderFix{space: docxBorderSpace{"top": padSpace, "bottom": padSpace}}); err != nil {
 			return fmt.Errorf("invalid code block padding: %w", err)
 		}
 		before, after := 0, 0

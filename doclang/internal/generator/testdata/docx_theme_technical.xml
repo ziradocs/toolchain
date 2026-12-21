@@ -37,6 +37,7 @@
         <w:pStyle w:val="Heading1"></w:pStyle>
         <w:pBdr>
           <w:bottom w:val="single" w:sz="6" w:color="000000" w:space="6"></w:bottom>
+          <w:between w:val="single" w:sz="6" w:color="000000" w:space="6"></w:between>
         </w:pBdr>
         <w:spacing w:before="240" w:after="120" w:line="480" w:lineRule="atLeast"></w:spacing>
       </w:pPr>
