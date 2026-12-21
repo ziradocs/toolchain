@@ -281,6 +281,9 @@ func applyThemeTypography(s *DOCXStyle, vars map[string]string, logger util.Logg
 		*h.dst = strconv.Itoa(docxHalfPoints(pt))
 	}
 
+	// La regla bajo h1, del tamaño de h1 que se acaba de leer.
+	s.H1Rule = themeH1Rule(vars, s.H1SizePt)
+
 	// Interlineado del cuerpo: 0 es "normal" (el sencillo de Word).
 	s.BodyLineTwips = 0
 	lineValue := cssDefaultLineHeight

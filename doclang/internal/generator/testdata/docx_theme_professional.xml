@@ -38,6 +38,9 @@
     <w:p>
       <w:pPr>
         <w:pStyle w:val="Heading1"></w:pStyle>
+        <w:pBdr>
+          <w:bottom w:val="single" w:sz="6" w:color="C9D0D9" w:space="6"></w:bottom>
+        </w:pBdr>
         <w:spacing w:before="440" w:after="160" w:line="480" w:lineRule="atLeast"></w:spacing>
       </w:pPr>
       <w:bookmarkStart w:id="0" w:name="_Toc0"></w:bookmarkStart>

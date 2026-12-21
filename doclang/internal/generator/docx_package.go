@@ -66,6 +66,13 @@ func (g *DOCXGenerator) finishDOCXPackage(data []byte) ([]byte, error) {
 		parts["word/styles.xml"] = restoreStyleSizes(parts["word/styles.xml"], g.styleSizes)
 	}
 
+	// El aire y el orden de los bordes de párrafo (docx_borders.go).
+	for name, data := range parts {
+		if docxRunPart(name) {
+			parts[name] = fixParagraphBorders(data, g.borderSpaces)
+		}
+	}
+
 	if len(g.styleLines) > 0 {
 		parts["word/styles.xml"] = setStyleLineSpacing(parts["word/styles.xml"], g.styleLines)
 	}

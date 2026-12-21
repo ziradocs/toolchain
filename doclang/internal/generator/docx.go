@@ -111,6 +111,10 @@ type DOCXGenerator struct {
 	// lleva (los niveles del índice); finishDOCXPackage lo escribe, porque
 	// docxgo no escribe el interlineado de un estilo.
 	styleLines map[string]int
+	// borderSpaces es el aire (w:space) de cada juego de bordes de párrafo
+	// escrito, que finishDOCXPackage pone porque docxgo no lo escribe (ver
+	// docx_borders.go).
+	borderSpaces map[string]docxBorderSpace
 }
 
 // runCtx es el contexto de la generación en curso, o Background fuera de
@@ -277,6 +281,7 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 
 	// Crear documento con docxgo v2
 	doc := docx.NewDocument()
+	g.borderSpaces = nil
 	if err := g.applyPageGeometry(doc); err != nil {
 		return err
 	}
@@ -540,7 +545,9 @@ func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatt
 	case plan.hoistedBlock >= 0:
 		// Sigue siendo el Heading1 de su sección (el panel de navegación y
 		// el TOC lo leen), con el tamaño y el peso del título.
-		if err := g.renderHeadingParagraph(doc, plan.headingText, plan.headingAnchor, g.style.TitleSize, cssTitleLineHeight, g.style.TitleBold, 0, g.parseTwips(g.style.H1SpaceAfter)/2); err != nil {
+		// Sin la regla de h1: en el HTML el título elevado la pierde
+		// (.doc-title-block .doc-title).
+		if _, err := g.renderHeadingParagraph(doc, plan.headingText, plan.headingAnchor, g.style.TitleSize, cssTitleLineHeight, g.style.TitleBold, 0, g.parseTwips(g.style.H1SpaceAfter)/2); err != nil {
 			return err
 		}
 	case plan.omitTitle:
@@ -1399,44 +1406,64 @@ func sectionHeadingText(title string, num int) string {
 // nativo de Word: es lo que lee el panel de navegación y el campo TOC.
 // anchor es su id en el HTML, el destino de un link #anchor.
 func (g *DOCXGenerator) renderSectionHeading(doc domain.Document, text, anchor string) error {
-	return g.renderHeadingParagraph(doc, text, anchor, g.style.H1Size, cssH1LineHeight, g.style.H1Bold, g.parseTwips(g.style.H1SpaceBefore), g.parseTwips(g.style.H1SpaceAfter))
+	p, err := g.renderHeadingParagraph(doc, text, anchor, g.style.H1Size, cssH1LineHeight, g.style.H1Bold, g.parseTwips(g.style.H1SpaceBefore), g.parseTwips(g.style.H1SpaceAfter))
+	if err != nil {
+		return err
+	}
+	return g.setH1Rule(p)
+}
+
+// setH1Rule pone bajo el h1 p la regla del tema (H1Rule), como el
+// border-bottom de h1 en el CSS, con el aire de su padding-bottom. Va como
+// formato del párrafo y no en el estilo Heading1, porque el título elevado
+// al bloque de título también es Heading1 y en el HTML no lleva regla.
+func (g *DOCXGenerator) setH1Rule(p domain.Paragraph) error {
+	rule := g.style.H1Rule
+	if rule.Sz <= 0 {
+		return nil
+	}
+	b := domain.ParagraphBorders{Bottom: domain.BorderStyle{Style: rule.Style, Width: rule.Sz, Color: g.parseColor(rule.Color)}}
+	if err := g.setParagraphBorders(p, b, docxBorderSpace{"bottom": rule.SpacePt}); err != nil {
+		return fmt.Errorf("invalid heading rule: %w", err)
+	}
+	return nil
 }
 
 // renderHeadingParagraph es renderSectionHeading con el tamaño, la negrita y
 // el espacio antes y después dados: el encabezado elevado al bloque de título
 // lleva el tamaño y el peso del título.
-func (g *DOCXGenerator) renderHeadingParagraph(doc domain.Document, text, anchor, size string, lineHeight float64, bold bool, before, after int) error {
+func (g *DOCXGenerator) renderHeadingParagraph(doc domain.Document, text, anchor, size string, lineHeight float64, bold bool, before, after int) (domain.Paragraph, error) {
 	p, err := doc.AddParagraph()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	g.recordHeadingAnchor(p, anchor)
 
 	_ = p.SetStyle(domain.StyleIDHeading1)
 	if err := p.SetSpacingBefore(before); err != nil {
-		return fmt.Errorf("invalid spacing before: %w", err)
+		return nil, fmt.Errorf("invalid spacing before: %w", err)
 	}
 	if err := p.SetSpacingAfter(after); err != nil {
-		return fmt.Errorf("invalid spacing after: %w", err)
+		return nil, fmt.Errorf("invalid spacing after: %w", err)
 	}
 	if err := g.setHeadingLineSpacing(p, lineHeight, size); err != nil {
-		return err
+		return nil, err
 	}
 
 	r, err := p.AddRun()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	_ = r.SetText(text)
 	if err := r.SetSize(g.parseSize(size)); err != nil {
-		return fmt.Errorf("invalid font size: %w", err)
+		return nil, fmt.Errorf("invalid font size: %w", err)
 	}
 	_ = r.SetColor(g.parseColor(g.style.H1Color))
 	_ = r.SetFont(domain.Font{Name: g.style.HeadingFontFamily})
 	_ = r.SetBold(bold)
 
 	// TODO: Agregar bookmark para TOC
-	return nil
+	return p, nil
 }
 
 // setHeadingLineSpacing da a un título el interlineado de su nivel en el CSS
@@ -1786,6 +1813,11 @@ func (g *DOCXGenerator) renderHeadingWithImageAlts(doc domain.Document, text str
 
 	if err := g.renderHeadingInline(p, text, imageAlts, size, color, bold); err != nil {
 		return err
+	}
+	if level == 1 {
+		if err := g.setH1Rule(p); err != nil {
+			return err
+		}
 	}
 
 	// TODO: Agregar bookmark
