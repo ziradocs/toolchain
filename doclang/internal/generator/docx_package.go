@@ -121,9 +121,8 @@ func (g *DOCXGenerator) finishDOCXPackage(data []byte) ([]byte, error) {
 		parts["word/settings.xml"] = settings
 	}
 
-	// Orden fijo de los elementos y de las partes, y fecha fija en cada
-	// entrada: la misma entrada da los mismos bytes (ver
-	// docx_reproducible.go).
+	// Orden fijo de los elementos y de las partes, y entradas sin fecha: la
+	// misma entrada da los mismos bytes (ver docx_reproducible.go).
 	methods := map[string]uint16{}
 	for _, f := range order {
 		methods[f.Name] = f.Method
@@ -145,7 +144,7 @@ func (g *DOCXGenerator) finishDOCXPackage(data []byte) ([]byte, error) {
 	var out bytes.Buffer
 	zw := zip.NewWriter(&out)
 	for _, name := range names {
-		w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: methods[name], Modified: docxZipModified})
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: methods[name]})
 		if err != nil {
 			return nil, err
 		}

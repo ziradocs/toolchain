@@ -132,7 +132,7 @@ func TestDOCXReproducible_SameInputSameBytes(t *testing.T) {
 }
 
 // TestDOCXReproducible_PackageOrder: [Content_Types].xml y _rels/.rels
-// abren el zip y las demás partes van por nombre, todas con la misma fecha;
+// abren el zip y las demás partes van por nombre, todas sin fecha;
 // en styles.xml w:docDefaults y w:latentStyles siguen antes de los estilos,
 // que van por w:styleId; las relaciones van por número de rId.
 func TestDOCXReproducible_PackageOrder(t *testing.T) {
@@ -148,8 +148,8 @@ func TestDOCXReproducible_PackageOrder(t *testing.T) {
 	var names []string
 	for _, f := range zr.File {
 		names = append(names, f.Name)
-		if !f.Modified.Equal(docxZipModified) {
-			t.Errorf("%s: modified %v, want %v", f.Name, f.Modified, docxZipModified)
+		if f.ModifiedDate != 0 || f.ModifiedTime != 0 || len(f.Extra) != 0 {
+			t.Errorf("%s: want no date and no extra field, got date %d, time %d, extra %x", f.Name, f.ModifiedDate, f.ModifiedTime, f.Extra)
 		}
 	}
 	if len(names) < 2 || names[0] != "[Content_Types].xml" || names[1] != "_rels/.rels" {
@@ -217,9 +217,38 @@ func TestDOCXReproducible_CoreHasNoTimestamp(t *testing.T) {
 	}
 }
 
+// TestCanonicalContentTypes_FontDefaultAfterOverrides: con --embed-fonts,
+// addContentTypeDefault agrega el Default de odttf después de los Override;
+// el orden se fija igual, con los Default primero.
+func TestCanonicalContentTypes_FontDefaultAfterOverrides(t *testing.T) {
+	ct := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="xml" ContentType="application/xml"></Default>
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"></Default>
+  <Override PartName="/word/footer1.xml" ContentType="f"></Override>
+  <Override PartName="/word/document.xml" ContentType="d"></Override>
+  <Override PartName="/word/header1.xml" ContentType="h"></Override>
+</Types>`)
+	ct, ok := addContentTypeDefault(ct, "odttf", "application/vnd.openxmlformats-officedocument.obfuscatedFont")
+	if !ok {
+		t.Fatal("addContentTypeDefault failed")
+	}
+	out, ok := canonicalDOCXPart("[Content_Types].xml", ct)
+	if !ok {
+		t.Fatalf("canonicalDOCXPart rejected the content types:\n%s", ct)
+	}
+	var order []string
+	for _, m := range regexp.MustCompile(`(?:Extension|PartName)="([^"]*)"`).FindAllStringSubmatch(string(out), -1) {
+		order = append(order, m[1])
+	}
+	if want := []string{"odttf", "rels", "xml", "/word/document.xml", "/word/footer1.xml", "/word/header1.xml"}; !slices.Equal(order, want) {
+		t.Errorf("got %v, want %v\n%s", order, want, out)
+	}
+}
+
 func TestSortXMLElements_RejectsForeignContentBetween(t *testing.T) {
 	in := []byte(`<Types><Override PartName="/b"/><X/><Override PartName="/a"/></Types>`)
-	out, ok := sortXMLElements(in, docxCTOverrideRe, func(a, b string) int {
+	out, ok := sortXMLElements(in, docxCTEntryRe, func(a, b string) int {
 		return strings.Compare(openTagAttr(docxCTPartNameRe, a), openTagAttr(docxCTPartNameRe, b))
 	})
 	if ok || !bytes.Equal(out, in) {

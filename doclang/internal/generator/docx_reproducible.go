@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // DOCX reproducible: la misma entrada da los mismos bytes.
@@ -27,15 +26,15 @@ import (
 //
 // El contenido es el mismo y solo cambia el orden, así que aquí se fija un
 // orden con una clave definida (canonicalDOCXPart, docxPartOrder) en vez de
-// esperar el arreglo en docxgo. Los timestamps del zip van fijos
-// (docxZipModified) y core.xml no lleva fechas: Generate siempre le da
-// metadatos a docxgo, que sin ellos pondría la hora de la corrida.
+// esperar el arreglo en docxgo. Las entradas del zip no llevan fecha y
+// core.xml tampoco: Generate siempre le da metadatos a docxgo, que sin
+// ellos pondría la hora de la corrida.
 
-// docxZipModified es la fecha de cada entrada del zip: la primera que admite
-// el formato de fecha de MS-DOS del zip (1980-01-01), la que usan las
-// herramientas de builds reproducibles. Sin fecha (el cero de time.Time),
-// archive/zip escribe el día 0 del mes 0, que no es una fecha válida.
-var docxZipModified = time.Date(1980, time.January, 1, 0, 0, 0, 0, time.UTC)
+// Las entradas del zip van sin fecha (el cero de time.Time): archive/zip
+// escribe entonces la fecha de MS-DOS en cero y ningún campo extra de hora,
+// igual en cada corrida, como hasta ahora (es el formato que ya abría Word).
+// Una fecha fija le agregaría a cada entrada un campo extra de hora
+// universal (0x5455).
 
 // docxPartOrder ordena las partes del zip: [Content_Types].xml primero y
 // _rels/.rels después, como las escribe Word, y las demás por nombre.
@@ -60,9 +59,8 @@ var (
 	docxStyleIDRe      = regexp.MustCompile(`\bw:styleId="([^"]*)"`)
 	docxRelElemRe      = regexp.MustCompile(`(?s)<Relationship\b[^>]*?(?:/>|>\s*</Relationship>)`)
 	docxRelIDRe        = regexp.MustCompile(`\bId="([^"]*)"`)
-	docxCTDefaultRe    = regexp.MustCompile(`(?s)<Default\b[^>]*?(?:/>|>\s*</Default>)`)
+	docxCTEntryRe      = regexp.MustCompile(`(?s)<(?:Default|Override)\b[^>]*?(?:/>|>\s*</(?:Default|Override)>)`)
 	docxCTExtensionRe  = regexp.MustCompile(`\bExtension="([^"]*)"`)
-	docxCTOverrideRe   = regexp.MustCompile(`(?s)<Override\b[^>]*?(?:/>|>\s*</Override>)`)
 	docxCTPartNameRe   = regexp.MustCompile(`\bPartName="([^"]*)"`)
 	docxRelNumericIDRe = regexp.MustCompile(`^rId(\d+)$`)
 )
@@ -75,8 +73,8 @@ var (
 //     estilos).
 //   - cada .rels: las relaciones por número de rId (rId2 antes que rId10) y
 //     las de otra forma después, por Id.
-//   - [Content_Types].xml: los Default por extensión y los Override por
-//     nombre de parte, cada grupo en su lugar.
+//   - [Content_Types].xml: los Default por extensión y después los
+//     Override por nombre de parte.
 func canonicalDOCXPart(name string, data []byte) ([]byte, bool) {
 	switch {
 	case name == "word/styles.xml":
@@ -88,13 +86,19 @@ func canonicalDOCXPart(name string, data []byte) ([]byte, bool) {
 			return compareRelIDs(openTagAttr(docxRelIDRe, a), openTagAttr(docxRelIDRe, b))
 		})
 	case name == "[Content_Types].xml":
-		out, ok := sortXMLElements(data, docxCTDefaultRe, func(a, b string) int {
-			return strings.Compare(strings.ToLower(openTagAttr(docxCTExtensionRe, a)), strings.ToLower(openTagAttr(docxCTExtensionRe, b)))
-		})
-		if !ok {
-			return data, false
-		}
-		return sortXMLElements(out, docxCTOverrideRe, func(a, b string) int {
+		// Los Default primero y los Override después, aunque vengan
+		// mezclados (addContentTypeDefault agrega el de las fuentes
+		// incrustadas al final).
+		return sortXMLElements(data, docxCTEntryRe, func(a, b string) int {
+			da, db := strings.HasPrefix(a, "<Default"), strings.HasPrefix(b, "<Default")
+			switch {
+			case da && !db:
+				return -1
+			case db && !da:
+				return 1
+			case da:
+				return strings.Compare(strings.ToLower(openTagAttr(docxCTExtensionRe, a)), strings.ToLower(openTagAttr(docxCTExtensionRe, b)))
+			}
 			return strings.Compare(openTagAttr(docxCTPartNameRe, a), openTagAttr(docxCTPartNameRe, b))
 		})
 	}
