@@ -69,9 +69,9 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 	outputDir := filepath.Dir(outputFile)
 
 	// ShowHeaders/ShowFooters/HeaderFooter se dejan en su default (false/
-	// nil) a propósito: el chrome de un PDF lo pone Chromium vía
-	// pdfOpts.HeaderTemplate/FooterTemplate más abajo, no los
-	// <div class="page-header">/<div class="page-footer"> que
+	// nil) a propósito: el chrome de un PDF va en los márgenes de la hoja
+	// (pdfOpts.HeaderTemplate/FooterTemplate o cajas de margen, más abajo),
+	// no en los <div class="page-header">/<div class="page-footer"> que
 	// generatePageViewBody hornearía dentro del HTML impreso — pedirle
 	// ambos a la vez producía un header/footer duplicado (issue #117).
 	//
@@ -130,39 +130,7 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 	// único modo que sí acepta PNG, vía FetchDiagramToAssets).
 	const offlinePlantUMLFormat = pdfOfflinePlantUMLFormat
 
-	// header/footer resueltos desde el front matter (issue #117): su propio
-	// Enabled gana sobre el gate de tema, igual que en HTML (ver
-	// headerFooterConfigured en core/renderer/document_html.go) — sin
-	// config, cae al fallback legado gateado por ShowHeaders/ShowFooters.
-	// A diferencia de HTML, Chromium's print header/footer es GLOBAL para
-	// todo el PDF (no hay paginación real todavía cuando se arma el
-	// template), así que layout_defaults nunca aplica acá — limitación de
-	// la plataforma, no un recorte de este PR.
-	var headerCfg *ast.HeaderConfig
-	var footerCfg *ast.FooterConfig
-	if opts.HeaderFooter != nil {
-		headerCfg = opts.HeaderFooter.Header
-		footerCfg = opts.HeaderFooter.Footer
-	}
-
-	showHeader := opts.ShowHeaders
-	if headerCfg != nil {
-		showHeader = headerCfg.Enabled
-	}
-	showFooter := opts.ShowFooters
-	if footerCfg != nil {
-		showFooter = footerCfg.Enabled
-	}
-
 	renderOpts := pdfDocumentOptions(doc, opts, title)
-
-	// Con header/footer, Chromium imprime su texto en el margen, que un tema
-	// externo puede pintar (--doclang-print-margin-bg): el texto toma un
-	// color del tema que se lea ahí, o el margen no se pinta.
-	chromeColor := ""
-	if showHeader || showFooter {
-		renderOpts.ThemeVariables, chromeColor = pdfMarginForChrome(renderOpts.ThemeVariables, opts.ThemeVariables)
-	}
 
 	// ctx: cr=chromiumRenderer ya vivo (arriba) cablea mermaid/chart/map/
 	// math vía Chromium (o vía Kroki para mermaid/plantuml si
@@ -210,17 +178,76 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 		return err
 	}
 
+	pdfOpts := resolvePDFOptions(opts.Page, opts.DefaultPageSize, opts.ThemeVariables, p.logger)
+
+	// header/footer de cada sección (blockChromes): el del front matter, el
+	// de layout_defaults o el header_footer_override de la sección. Su propio
+	// Enabled gana sobre el gate de tema, igual que en HTML (ver
+	// headerFooterConfigured en core/renderer/document_html.go); sin config,
+	// cae al fallback legado gateado por ShowHeaders/ShowFooters.
+	contentWidth := pdfOpts.PaperWidth - pdfOpts.MarginLeft - pdfOpts.MarginRight
+	settings := chromeSettings{variables: variables, legacyHeader: opts.ShowHeaders, legacyFooter: opts.ShowFooters}
+	plans, planOf := planChromes(doc, opts.HeaderFooter, settings, func(logo *ast.LogoConfig) *pdfHeaderLogo {
+		return loadPDFHeaderLogo(logo, variables, contentWidth, ctx, opts, unavailable, p.logger)
+	})
+	showHeaderOf := func(c chromePlan[pdfHeaderLogo]) bool {
+		if c.Header != nil {
+			return c.Header.Enabled
+		}
+		return opts.ShowHeaders
+	}
+	showFooterOf := func(c chromePlan[pdfHeaderLogo]) bool {
+		if c.Footer != nil {
+			return c.Footer.Enabled
+		}
+		return opts.ShowFooters
+	}
+	showChrome := false
+	// Con un logo, o con secciones de encabezado distinto, el encabezado y el
+	// pie van en cajas de margen de CSS (pdf_margin_boxes.go). Sin nada de
+	// eso, en el HeaderTemplate/FooterTemplate de Chromium, como siempre.
+	marginBoxes := len(plans) > 1
+	for _, c := range plans {
+		showChrome = showChrome || showHeaderOf(c) || showFooterOf(c)
+		marginBoxes = marginBoxes || c.logo != nil
+	}
+
+	// Con header/footer, Chromium imprime su texto en el margen, que un tema
+	// externo puede pintar (--doclang-print-margin-bg): el texto toma un
+	// color del tema que se lea ahí, o el margen no se pinta.
+	chromeColor := ""
+	if showChrome {
+		renderOpts.ThemeVariables, chromeColor = pdfMarginForChrome(renderOpts.ThemeVariables, opts.ThemeVariables)
+	}
+
+	if marginBoxes {
+		pages := make([]pdfPageChrome, len(plans))
+		for i, c := range plans {
+			if showHeaderOf(c) {
+				pages[i].header = pdfHeaderZones(c.Header, c.logo, title, variables)
+			}
+			if showFooterOf(c) {
+				pages[i].footer = pdfFooterZones(c.Footer, variables)
+			}
+		}
+		renderOpts.CustomCSS = pdfMarginBoxesCSS(pages, pdfOpts, chromeColor, p.logger)
+	}
+
 	// El /Lang del PDF sale del `<html lang>`: el idioma de --default-lang
 	// llega por el front matter de una copia (ver withRenderLang).
-	htmlContent := renderer.GenerateDocumentHTML(withRenderLang(doc, opts.DefaultLang), renderOpts, ctx)
+	htmlContent, err := pdfGroupedHTML(doc, planOf, variables, ctx, func(d *ast.AST) string {
+		return renderer.GenerateDocumentHTML(withRenderLang(d, opts.DefaultLang), renderOpts, ctx)
+	})
+	if err != nil {
+		return err
+	}
 	if err := unavailable.err(); err != nil {
 		return err
 	}
 
 	// 3. Convertir HTML a PDF
-	pdfOpts := resolvePDFOptions(opts.Page, opts.DefaultPageSize, opts.ThemeVariables, p.logger)
-
-	pdfOpts.DisplayHeaderFooter = showHeader || showFooter
+	showHeader, showFooter := showHeaderOf(plans[0]), showFooterOf(plans[0])
+	pdfOpts.DisplayHeaderFooter = !marginBoxes && (showHeader || showFooter)
 	if pdfOpts.DisplayHeaderFooter {
 		// Los dos lados SIEMPRE se asignan de forma explícita, nunca se
 		// dejan en "" — verificado empíricamente (Edge/Chromium 151, no
@@ -234,11 +261,11 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 		// hace que Chromium rellene el otro lado con su propio default.
 		pdfOpts.HeaderTemplate = pdfBlankChromeTemplate
 		if showHeader {
-			pdfOpts.HeaderTemplate = buildPDFHeaderTemplate(headerCfg, title, variables)
+			pdfOpts.HeaderTemplate = buildPDFHeaderTemplate(plans[0].Header, title, variables)
 		}
 		pdfOpts.FooterTemplate = pdfBlankChromeTemplate
 		if showFooter {
-			pdfOpts.FooterTemplate = buildPDFFooterTemplate(footerCfg, variables)
+			pdfOpts.FooterTemplate = buildPDFFooterTemplate(plans[0].Footer, variables)
 		}
 		pdfOpts.HeaderTemplate = withChromeColor(pdfOpts.HeaderTemplate, chromeColor)
 		pdfOpts.FooterTemplate = withChromeColor(pdfOpts.FooterTemplate, chromeColor)
@@ -278,7 +305,7 @@ const pdfBlankChromeTemplate = `<span></span>`
 // zonas — el output previo a issue #117 (que antes concatenaba el título
 // SIN escapar; ver EscapeHTML acá). Nunca retorna "" — solo se llama
 // cuando el header SÍ está habilitado (ver Generate), así que un
-// resultado vacío de pdfChromeZonesHTML (sin texto ni logo) cae a
+// resultado vacío de pdfChromeZonesHTML (sin texto) cae a
 // pdfBlankChromeTemplate en vez de dejar que Chromium rellene con su
 // propio default.
 func buildPDFHeaderTemplate(header *ast.HeaderConfig, docTitle string, variables map[string]interface{}) string {
@@ -311,14 +338,13 @@ func buildPDFFooterTemplate(footer *ast.FooterConfig, variables map[string]inter
 // buildPDFFooterTemplate) son responsables de no dejar pasar ese "" hasta
 // PDFOptions cuando DisplayHeaderFooter es true (ver pdfBlankChromeTemplate).
 //
+// El logo no pasa por acá: un documento con logo, o con encabezados distintos
+// por sección, no usa este template sino cajas de margen (ver
+// pdf_margin_boxes.go).
+//
 // StartFrom/ExcludeTitleSlides/ExcludeClosingSlides de PageNumbersConfig NO
-// se evalúan acá: Chromium arma este template UNA vez para todo el PDF,
-// antes de que exista ninguna noción de "qué bloque abre esta página" — a
-// diferencia de HTML/page-view (ver resolvePageNumberDisplay en
-// core/renderer/document_html.go), no hay forma de variar el header/footer
-// por página desde este mecanismo. Limitación de la plataforma (Chromium
-// print API), documentada en el alcance de doclang, no un recorte de este
-// PR.
+// se evalúan en el PDF, por ninguno de los dos caminos. Para quitar la
+// numeración de la portada, layout_defaults.title.footer con enabled: false.
 func pdfChromeZonesHTML(text *ast.HeaderFooterText, pageNumbers *ast.PageNumbersConfig, variables map[string]interface{}) string {
 	left, center, right := "", "", ""
 	if text != nil {
@@ -363,7 +389,7 @@ func pdfChromeZonesHTML(text *ast.HeaderFooterText, pageNumbers *ast.PageNumbers
 func pdfPageNumberHTML(config *ast.PageNumbersConfig, variables map[string]interface{}) string {
 	format := config.Format
 	if format == "" {
-		format = "{{current}} / {{total}}"
+		format = pdfDefaultNumberFormat
 	}
 	format = renderer.ProcessVariables(format, variables)
 	html := renderer.EscapeHTML(format)

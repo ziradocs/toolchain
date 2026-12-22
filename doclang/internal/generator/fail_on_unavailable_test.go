@@ -227,11 +227,11 @@ func TestDOCX_FailOnUnavailable_WithoutChromium(t *testing.T) {
 }
 
 // TestFailOnUnavailable_HeaderLogoOnlyWhereDrawn: un logo de encabezado que
-// falta solo cuenta donde la salida lo dibuja, el HTML page-view con el
-// encabezado activo, en un modo que resuelve imágenes al compilar (lo
-// reporta core). DOCX, PDF y el HTML normal no dibujan
-// el logo, un encabezado con enabled: false tampoco, ni un layout_defaults
-// que ningún bloque usa: ahí la bandera no falla por el logo.
+// falta solo cuenta donde la salida lo dibuja: DOCX, PDF (ver
+// TestHeaderLogo_Unavailable) y el HTML page-view, con el encabezado activo y
+// en un modo que resuelve imágenes al compilar (lo reporta core). El HTML
+// normal no dibuja el logo, un encabezado con enabled: false tampoco, ni un
+// layout_defaults que ningún bloque usa: ahí la bandera no falla por el logo.
 func TestFailOnUnavailable_HeaderLogoOnlyWhereDrawn(t *testing.T) {
 	dir := t.TempDir()
 	logo := &ast.LogoConfig{Source: "logo-falta.png"}
@@ -250,8 +250,10 @@ func TestFailOnUnavailable_HeaderLogoOnlyWhereDrawn(t *testing.T) {
 		}
 		return New(newTestLogger()).Generate(doc, filepath.Join(t.TempDir(), "out."+format), opts)
 	}
-	if err := build("docx", enabled, false); err != nil {
-		t.Errorf("docx failed for a logo it never draws: %v", err)
+	for name, hf := range map[string]*ast.HeaderFooterConfig{"enabled: false": disabled, "unused layout": unusedLayout} {
+		if err := build("docx", hf, false); err != nil {
+			t.Errorf("docx with %s failed for a logo it never draws: %v", name, err)
+		}
 	}
 	if !coreReportsUnavailable() {
 		return

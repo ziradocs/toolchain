@@ -57,7 +57,7 @@ func isSVGImageSource(source string) bool {
 }
 
 // HasSVGImages dice si doc tiene alguna imagen local SVG en cualquier lugar:
-// de bloque en una sección, anidada en un grid, un callout o una columna, o
+// el logo del encabezado, de bloque en una sección, anidada en un grid, un callout o una columna, o
 // inline en un párrafo, un ítem, una celda, una cita o un quiz. Una versión
 // anterior miraba solo las imágenes de bloque del nivel de sección; otra
 // buscaba ".svg" con regex en el AST serializado, y contaba también un
@@ -77,6 +77,9 @@ func HasSVGImages(doc *ast.AST) bool {
 	var variables map[string]interface{}
 	if doc.FrontMatter != nil {
 		variables = doc.FrontMatter.BuildVariables()
+	}
+	if hasSVGHeaderLogo(doc, variables) {
+		return true
 	}
 	// FindInlineLinks trabaja por línea; solo se le pasan las líneas que
 	// pueden tener una imagen SVG ("![" y ".svg" en cualquier caja), así un
@@ -360,24 +363,33 @@ func (g *DOCXGenerator) rasterizeSVGImage(svgPath string, hasCaption bool) (stri
 	}
 	w, h := g.fitFigure(wPx/cssPxPerInch, hPx/cssPxPerInch, hasCaption)
 	w, h = g.enforceMinSide(w, h, hasCaption)
+	pngPath, err := g.rasterizeSVGData(data, w, h)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	return pngPath, w, h, nil
+}
 
+// rasterizeSVGData dibuja un SVG a w×h pulgadas y devuelve el PNG escrito en
+// el directorio temporal.
+func (g *DOCXGenerator) rasterizeSVGData(data []byte, w, h float64) (string, error) {
 	if g.chromiumRenderer == nil {
-		return "", 0, 0, errSVGNeedsChromium
+		return "", errSVGNeedsChromium
 	}
 	rasterizer, ok := any(g.chromiumRenderer).(svgImageRasterizer)
 	if !ok {
-		return "", 0, 0, fmt.Errorf("this build has no SVG rasterizer (it needs a newer go.ziradocs.com/core/v2)")
+		return "", fmt.Errorf("this build has no SVG rasterizer (it needs a newer go.ziradocs.com/core/v2)")
 	}
 	pngBytes, err := rasterizer.RenderSVGImageToPNG(g.runCtx(), data, w*cssPxPerInch, h*cssPxPerInch)
 	if err != nil {
-		return "", 0, 0, err
+		return "", err
 	}
 	sum := sha256.Sum256(append(data, fmt.Sprintf("|%.4fx%.4f", w, h)...))
 	pngPath := filepath.Join(g.tempDir, "svg_"+hex.EncodeToString(sum[:8])+".png")
 	if err := os.WriteFile(pngPath, pngBytes, 0o644); err != nil {
-		return "", 0, 0, err
+		return "", err
 	}
-	return pngPath, w, h, nil
+	return pngPath, nil
 }
 
 // fileLooksLikeSVG lee el principio del archivo y aplica looksLikeSVG: un SVG

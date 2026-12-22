@@ -88,9 +88,11 @@ type GeneratorOptions struct {
 	// HeaderFooter is the parsed `header:`/`footer:`/`layout_defaults:`
 	// front matter namespace (issue #117). nil means the document has no
 	// opinion, same convention as Page. Consumed by HTML (renderer.
-	// DocumentHTMLOptions.HeaderFooter — core/v2.9.0+), PDF (its own
-	// Chromium header/footer template, generated from this same config)
-	// and DOCX (native Section.Header/Footer). Markdown has no notion of a
+	// DocumentHTMLOptions.HeaderFooter — core/v2.9.0+), PDF (Chromium's
+	// header/footer template, or CSS margin boxes when there is a logo or
+	// the header changes between sections, see pdf_margin_boxes.go) and
+	// DOCX (native Section.Header/Footer, see docx_header.go). PDF and DOCX
+	// also read each section's header_footer_override. Markdown has no notion of a
 	// page, so it only passes the raw front matter through on round-trip.
 	HeaderFooter *ast.HeaderFooterConfig
 	// Watermark is the parsed `watermark:` front matter namespace (issue

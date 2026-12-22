@@ -285,5 +285,9 @@ func TestSplitPageNumberFormat(t *testing.T) {
 // completo — el método no toca ningún otro campo del receiver.
 func renderHeaderFooterOnDoc(doc domain.Document, hf *ast.HeaderFooterConfig, variables map[string]interface{}) error {
 	g := &DOCXGenerator{}
-	return g.renderHeaderFooter(doc, hf, variables)
+	section, err := doc.DefaultSection()
+	if err != nil {
+		return err
+	}
+	return g.renderHeaderFooter(section, docxChrome{blockChrome: blockChromes(nil, hf)[0]}, variables)
 }

@@ -24,7 +24,11 @@ import (
 // docx_headerfooter_test.go.
 func renderWatermarkOnDoc(doc domain.Document, cfg *ast.WatermarkConfig, variables map[string]interface{}) error {
 	g := &DOCXGenerator{}
-	return g.renderWatermark(doc, cfg, variables)
+	section, err := doc.DefaultSection()
+	if err != nil {
+		return err
+	}
+	return g.renderWatermark(section, cfg, variables)
 }
 
 func TestRenderWatermark_NilConfig_WritesNothing(t *testing.T) {

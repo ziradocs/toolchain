@@ -240,6 +240,49 @@ func TestExport_PDF(t *testing.T) {
 	}
 }
 
+// TestExport_HeaderLogo: el export por MCP lleva el logo del encabezado, y uno
+// fuera de la raíz no se lee y sale como diagnóstico.
+func TestExport_HeaderLogo(t *testing.T) {
+	const doc = "---\ntitle: L\nlang: es\nmode: flex\nheader:\n  enabled: true\n  text: {left: \"{{title}}\"}\n  logo: {source: %s, alt: Logo}\n" +
+		"layout_defaults:\n  title:\n    header: {enabled: false}\n---\n\n# L\n\nPortada.\n\n# Dos\n\nTexto.\n"
+	f := newExportFixture(t)
+	logo := string(pngBytes(t, color.Black))
+	f.write(t, "logo.png", logo)
+	if err := os.WriteFile(filepath.Join(f.outside, "logo.png"), []byte(logo), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, "a.doclang", fmt.Sprintf(doc, "logo.png"))
+	f.write(t, "b.doclang", fmt.Sprintf(doc, "../outside/logo.png"))
+	s, ctx := newExportSession(t, Options{Root: f.root})
+	for _, format := range []string{"docx", "pdf"} {
+		if format == "pdf" && !chromiumAvailable() {
+			continue
+		}
+		for _, source := range []string{"a", "b"} {
+			out := exportOK(t, s, ctx, map[string]any{"path": source + ".doclang", "format": format})
+			path := filepath.Join(f.root, out.OutputPath)
+			found := false
+			if format == "docx" {
+				for name := range zipContents(t, path) {
+					found = found || strings.HasPrefix(name, "word/media/")
+				}
+			} else {
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				found = bytes.Contains(data, []byte("/Subtype /Image"))
+			}
+			if found != (source == "a") {
+				t.Errorf("%s of %s: logo in the output = %v", format, source, found)
+			}
+			if diags := fmt.Sprint(out.Diagnostics); (source == "b") != strings.Contains(diags, "logo.png") {
+				t.Errorf("%s of %s: diagnostics %s", format, source, diags)
+			}
+		}
+	}
+}
+
 func TestExport_AbsolutePathInsideRootAndExplicitOutput(t *testing.T) {
 	f := newExportFixture(t)
 	in := f.write(t, "a.doclang", plainMarkdown)
