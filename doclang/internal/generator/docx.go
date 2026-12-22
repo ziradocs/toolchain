@@ -342,7 +342,7 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	// de la primera sección, que es también la del título y el índice. A
 	// diferencia de HTML/PDF, DOCX nunca tuvo chrome propio, así que
 	// opts.HeaderFooter == nil no necesita ningún fallback legado.
-	chromes, chromeOf := planChromes(astDoc, opts.HeaderFooter, chromeSettings{variables: g.variables}, g.loadHeaderLogo)
+	chromes, chromeOf := planChromes(astDoc, opts.HeaderFooter, chromeSettings{variables: g.variables, logoAlt: true}, g.loadHeaderLogo)
 	firstSection, err := doc.DefaultSection()
 	if err != nil {
 		return fmt.Errorf("failed to get default section: %w", err)

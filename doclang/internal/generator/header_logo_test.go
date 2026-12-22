@@ -933,3 +933,39 @@ func TestPDF_HeaderFooterOverride(t *testing.T) {
 		}
 	}
 }
+
+// TestPlanChromes_LogoAlt: el alt abre encabezado solo donde se escribe.
+func TestPlanChromes_LogoAlt(t *testing.T) {
+	doc := &ast.AST{ContentBlocks: make([]ast.ContentBlock, 3)}
+	for i, alt := range []string{"uno", "dos", "uno"} {
+		doc.ContentBlocks[i].HeaderFooterOverride = &ast.ContentBlockHeaderFooterOverride{Header: &ast.HeaderConfig{Enabled: true, Logo: &ast.LogoConfig{Source: "a.png", Alt: alt}}}
+	}
+	load := func(*ast.LogoConfig) *pdfHeaderLogo { return &pdfHeaderLogo{src: "a", w: 1, h: 1} }
+	if plans, _ := planChromes(doc, nil, chromeSettings{}, load); len(plans) != 1 {
+		t.Errorf("without alt: %d plans, want 1", len(plans))
+	}
+	if plans, of := planChromes(doc, nil, chromeSettings{logoAlt: true}, load); len(plans) != 2 || !reflect.DeepEqual(of, []int{0, 1, 0}) {
+		t.Errorf("with alt: %d plans, of = %v", len(plans), of)
+	}
+}
+
+// TestDOCX_LogoAltPerSection: dos secciones con el mismo logo y distinto alt
+// conservan cada una el suyo.
+func TestDOCX_LogoAltPerSection(t *testing.T) {
+	root, _ := headerLogoFixture(t)
+	doc := parseInline(t, coverSource)
+	for i, alt := range []string{"Logo uno", "Logo dos", "Logo dos"} {
+		doc.ContentBlocks[i].HeaderFooterOverride = &ast.ContentBlockHeaderFooterOverride{Header: &ast.HeaderConfig{Enabled: true, Logo: &ast.LogoConfig{Source: "logo.png", Alt: alt}}}
+	}
+	out := filepath.Join(t.TempDir(), "out.docx")
+	if err := New(newTestLogger()).Generate(doc, out, GeneratorOptions{Format: "docx", AssetRoot: root, SourceDir: root}); err != nil {
+		t.Fatal(err)
+	}
+	headers := sectionHeaders(t, readZip(t, out), "header")
+	if len(headers) != 2 || !strings.Contains(headers[0], `descr="Logo uno"`) || !strings.Contains(headers[1], `descr="Logo dos"`) {
+		t.Errorf("%d sections with the wrong alt", len(headers))
+	}
+	if pages, _ := pdfPagesText(t, doc, GeneratorOptions{AssetRoot: root, SourceDir: root}); len(pages) != 1 {
+		t.Errorf("the alt opened a page in the PDF: %d pages", len(pages))
+	}
+}

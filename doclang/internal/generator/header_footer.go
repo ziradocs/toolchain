@@ -80,6 +80,9 @@ type chromeSettings struct {
 	// legacyHeader y legacyFooter dicen si, sin configuración, se dibuja el
 	// encabezado o el pie del tema page-view (solo en PDF).
 	legacyHeader, legacyFooter bool
+	// logoAlt: el texto alternativo del logo llega al archivo (solo en DOCX),
+	// así que dos secciones que difieren en él no comparten encabezado.
+	logoAlt bool
 }
 
 // chromeKey es lo que se ve de un encabezado y un pie. Dos secciones con la
@@ -93,6 +96,7 @@ type chromeKey[L comparable] struct {
 	logo                       L
 	hasLogo                    bool
 	logoZone                   int
+	logoAlt                    string
 	number                     string
 	numberZone                 int
 	numberStyle                string
@@ -127,6 +131,9 @@ func planChromes[L comparable](doc *ast.AST, hf *ast.HeaderFooterConfig, s chrom
 			k.header = drawnTexts(h.Text, s.variables)
 			if p.logo != nil {
 				k.logo, k.hasLogo, k.logoZone = *p.logo, true, zoneIndex(h.Logo.Position, zoneLeft)
+				if s.logoAlt {
+					k.logoAlt = headerLogoAlt(h.Logo, s.variables)
+				}
 			}
 		}
 		if f := p.Footer; f != nil && f.Enabled {
