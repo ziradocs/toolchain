@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"go.ziradocs.com/core/v2/ast"
 )
 
 func TestGraphemes(t *testing.T) {
@@ -41,10 +43,16 @@ func TestPDFZones_BreaksOnlyWideWords(t *testing.T) {
 		lines        int
 	}{
 		{"Manual de calidad", "", `"Manual de calidad"`, 2},
+		// Cabe por el ancho probable (9.9 em) aunque no por la cota: intacta.
+		{"abcdefghijklmnop", "", `"abcdefghijklmnop"`, 1},
 		{"de ABCDEFGHIJKLMNO fin", "", `"de ABCDEFGHIJKL` + zw + `MNO fin"`, 3},
-		{"abcdefghijklmnope\u0301r", "", `"abcdefghijklmno` + zw + `pe\301 r"`, 2},
-		{"abcdefghijklmne\u0301e\u0301", "", `"abcdefghijklmne\301 ` + zw + `e\301 "`, 2},
+		{"abcdefghijklmnopqe\u0301r", "", `"abcdefghijklmno` + zw + `pqe\301 r"`, 2},
+		{"abcdefghijklmnoe\u0301e\u0301", "", `"abcdefghijklmno` + zw + `e\301 e\301 "`, 2},
 		{"abcdefghijklmno👩\u200d💻", "", `"abcdefghijklmno` + zw + `\1f469 \200d \1f4bb "`, 2},
+		// Chromium ya corta tras el guion y entre ideogramas.
+		{"www.empresa-ejemplo.com.mx", "", `"www.empresa-ejemplo.com.mx"`, 2},
+		{"漢字仮名交文章漢字漢字漢字。", "", cssString("漢字仮名交文章漢字漢字漢字。"), 2},
+		{"PR-ABCDEFGHIJKLMNO", "", `"PR-ABCDEFGHIJKL` + zw + `MNO"`, 3},
 		{"Hoja", "{{current}} de {{total}}", `"Hoja" " " counter(page) " de " counter(pages)`, 2},
 		{"", "AAAAAAAAAAA{{current}}/{{total}} fin", `"AAAAAAAAAAA` + zw + `" counter(page) "/" counter(pages) " fin"`, 2},
 	} {
@@ -60,4 +68,33 @@ func TestPDFZones_BreaksOnlyWideWords(t *testing.T) {
 			t.Errorf("a very long word: %d lines, cut %t, %d letters", lines, cut != "", strings.Count(got, "W"))
 		}
 	}
+}
+
+// TestPDFMarginBoxes_WordsThatFit: una palabra que cabe por poco va entera, y
+// un texto en cirílico no se recorta por medirlo como si fuera CJK.
+func TestPDFMarginBoxes_WordsThatFit(t *testing.T) {
+	css := func(t *testing.T, size string, text [3]string) string {
+		logger := newTestLogger()
+		opts := resolvePDFOptions(&ast.PageConfig{Size: size, Margins: &ast.PageMargins{Left: "22mm", Right: "22mm"}}, "", nil, logger)
+		w, h := headerLogoSize(&ast.LogoConfig{}, nil, 3, opts.PaperWidth-opts.MarginLeft-opts.MarginRight, logger)
+		page := pdfPageChrome{header: pdfZones{text: text, logo: &pdfHeaderLogo{src: "data:image/png;base64,AA==", w: w, h: h}}}
+		out := pdfMarginBoxesCSS([]pdfPageChrome{page}, opts, "", logger)
+		if strings.Contains(out, `\2026 `) || len(logger.warns) > 0 {
+			t.Errorf("%s %q: the text was cut: %v", size, text, logger.warns)
+		}
+		return out
+	}
+	t.Run("latin", func(t *testing.T) {
+		for size, text := range map[string][3]string{
+			"A4": {"MANUAL DE RESPONSABILIDADES ADMINISTRATIVAS", "Área de internacionalización", "PROCEDIMIENTO DE DESCONTAMINACIÓN"},
+			"A5": {"MANUAL DE RESPONSABILIDADES ADMINISTRATIVAS", "", "www.empresa-ejemplo.com.mx"},
+		} {
+			if strings.Contains(css(t, size, text), `\200b `) {
+				t.Errorf("%s %q: a word that fits was broken", size, text)
+			}
+		}
+	})
+	t.Run("cyrillic", func(t *testing.T) {
+		css(t, "A5", [3]string{"Отдел администрирования", "Политика конфиденциальности и обеспечения безопасности персональных данных сотрудников организации, утверждённая приказом генерального директора", "Для внутреннего использования"})
+	})
 }

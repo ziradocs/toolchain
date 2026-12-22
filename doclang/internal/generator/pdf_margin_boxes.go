@@ -272,32 +272,33 @@ func (z pdfZones) content(i int, number string, em float64) (css string, lines i
 	if hasNumber && text == "" && z.numberStyle == "bold" {
 		scale = pdfBoldEm
 	}
-	textGlyphs := pdfGlyphs(strings.Join(strings.Fields(text), " "), false, 1)
 	var numberGlyphs []pdfGlyph
+	numberLines := 0
 	if hasNumber {
 		numberGlyphs = pdfGlyphs(z.number, true, scale)
+		_, numberLines = wrapLines(number, em, zoneMaxLines)
+		css = pdfNumberContent(z.number)
 	}
-
-	if !hasWideWord(textGlyphs, em) && !hasWideWord(numberGlyphs, em) {
-		numberLines := 0
-		if hasNumber {
-			_, numberLines = wrapLines(number, em, zoneMaxLines)
-			css = pdfNumberContent(z.number)
-		}
-		if text == "" {
-			return css, numberLines, ""
-		}
-		out, n := wrapLines(text, em, max(zoneMaxLines-numberLines, 1))
-		if textWasCut(out, text) {
+	plain, n := "", 0
+	if text != "" {
+		plain, n = wrapLines(text, em, max(zoneMaxLines-numberLines, 1))
+		if textWasCut(plain, text) {
 			cut = text
 		}
-		if hasNumber {
-			return cssString(out) + ` " " ` + css, numberLines + n, cut
+	}
+	// Si lo que queda a la vista no tiene una palabra que no quepa, va tal
+	// cual.
+	if !hasWideWord(numberGlyphs, em) && !hasWideWord(pdfGlyphs(strings.TrimSuffix(plain, "…"), false, 1), em) {
+		switch {
+		case text == "":
+			return css, numberLines, ""
+		case hasNumber:
+			return cssString(plain) + ` " " ` + css, numberLines + n, cut
 		}
-		return cssString(out), n, cut
+		return cssString(plain), n, cut
 	}
 
-	numberLines := 0
+	cut, numberLines = "", 0
 	if hasNumber {
 		most := zoneMaxLines
 		if text != "" {
@@ -311,7 +312,7 @@ func (z pdfZones) content(i int, number string, em float64) (css string, lines i
 	glyphs := numberGlyphs
 	lines = numberLines
 	if text != "" {
-		out, n, wasCut := wrapGlyphs(textGlyphs, em, zoneMaxLines-numberLines)
+		out, n, wasCut := wrapGlyphs(pdfGlyphs(strings.Join(strings.Fields(text), " "), false, 1), em, zoneMaxLines-numberLines)
 		if wasCut {
 			cut = text
 		}
