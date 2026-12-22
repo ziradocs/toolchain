@@ -130,38 +130,7 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 	// único modo que sí acepta PNG, vía FetchDiagramToAssets).
 	const offlinePlantUMLFormat = pdfOfflinePlantUMLFormat
 
-	// header/footer de cada sección (blockChromes): el del front matter, el
-	// de layout_defaults o el header_footer_override de la sección. Su propio
-	// Enabled gana sobre el gate de tema, igual que en HTML (ver
-	// headerFooterConfigured en core/renderer/document_html.go); sin config,
-	// cae al fallback legado gateado por ShowHeaders/ShowFooters.
-	variants, variantOf := chromeVariants(blockChromes(doc, opts.HeaderFooter))
-	showHeaderOf := func(c blockChrome) bool {
-		if c.Header != nil {
-			return c.Header.Enabled
-		}
-		return opts.ShowHeaders
-	}
-	showFooterOf := func(c blockChrome) bool {
-		if c.Footer != nil {
-			return c.Footer.Enabled
-		}
-		return opts.ShowFooters
-	}
-	showChrome := false
-	for _, c := range variants {
-		showChrome = showChrome || showHeaderOf(c) || showFooterOf(c)
-	}
-
 	renderOpts := pdfDocumentOptions(doc, opts, title)
-
-	// Con header/footer, Chromium imprime su texto en el margen, que un tema
-	// externo puede pintar (--doclang-print-margin-bg): el texto toma un
-	// color del tema que se lea ahí, o el margen no se pinta.
-	chromeColor := ""
-	if showChrome {
-		renderOpts.ThemeVariables, chromeColor = pdfMarginForChrome(renderOpts.ThemeVariables, opts.ThemeVariables)
-	}
 
 	// ctx: cr=chromiumRenderer ya vivo (arriba) cablea mermaid/chart/map/
 	// math vía Chromium (o vía Kroki para mermaid/plantuml si
@@ -211,26 +180,51 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 
 	pdfOpts := resolvePDFOptions(opts.Page, opts.DefaultPageSize, opts.ThemeVariables, p.logger)
 
+	// header/footer de cada sección (blockChromes): el del front matter, el
+	// de layout_defaults o el header_footer_override de la sección. Su propio
+	// Enabled gana sobre el gate de tema, igual que en HTML (ver
+	// headerFooterConfigured en core/renderer/document_html.go); sin config,
+	// cae al fallback legado gateado por ShowHeaders/ShowFooters.
+	contentWidth := pdfOpts.PaperWidth - pdfOpts.MarginLeft - pdfOpts.MarginRight
+	settings := chromeSettings{variables: variables, legacyHeader: opts.ShowHeaders, legacyFooter: opts.ShowFooters}
+	plans, planOf := planChromes(doc, opts.HeaderFooter, settings, func(logo *ast.LogoConfig) *pdfHeaderLogo {
+		return loadPDFHeaderLogo(logo, variables, contentWidth, ctx, opts, unavailable, p.logger)
+	})
+	showHeaderOf := func(c chromePlan[pdfHeaderLogo]) bool {
+		if c.Header != nil {
+			return c.Header.Enabled
+		}
+		return opts.ShowHeaders
+	}
+	showFooterOf := func(c chromePlan[pdfHeaderLogo]) bool {
+		if c.Footer != nil {
+			return c.Footer.Enabled
+		}
+		return opts.ShowFooters
+	}
+	showChrome := false
 	// Con un logo, o con secciones de encabezado distinto, el encabezado y el
 	// pie van en cajas de margen de CSS (pdf_margin_boxes.go). Sin nada de
 	// eso, en el HeaderTemplate/FooterTemplate de Chromium, como siempre.
-	contentWidth := pdfOpts.PaperWidth - pdfOpts.MarginLeft - pdfOpts.MarginRight
-	logos := make([]*pdfHeaderLogo, len(variants))
-	loadLogo := oncePerLogo(func(logo *ast.LogoConfig) *pdfHeaderLogo {
-		return loadPDFHeaderLogo(logo, variables, contentWidth, ctx, opts, unavailable, p.logger)
-	})
-	marginBoxes := len(variants) > 1
-	for i, c := range variants {
-		if showHeaderOf(c) && c.Header != nil {
-			logos[i] = loadLogo(c.Header.Logo)
-		}
-		marginBoxes = marginBoxes || logos[i] != nil
+	marginBoxes := len(plans) > 1
+	for _, c := range plans {
+		showChrome = showChrome || showHeaderOf(c) || showFooterOf(c)
+		marginBoxes = marginBoxes || c.logo != nil
 	}
+
+	// Con header/footer, Chromium imprime su texto en el margen, que un tema
+	// externo puede pintar (--doclang-print-margin-bg): el texto toma un
+	// color del tema que se lea ahí, o el margen no se pinta.
+	chromeColor := ""
+	if showChrome {
+		renderOpts.ThemeVariables, chromeColor = pdfMarginForChrome(renderOpts.ThemeVariables, opts.ThemeVariables)
+	}
+
 	if marginBoxes {
-		pages := make([]pdfPageChrome, len(variants))
-		for i, c := range variants {
+		pages := make([]pdfPageChrome, len(plans))
+		for i, c := range plans {
 			if showHeaderOf(c) {
-				pages[i].header = pdfHeaderZones(c.Header, logos[i], title, variables)
+				pages[i].header = pdfHeaderZones(c.Header, c.logo, title, variables)
 			}
 			if showFooterOf(c) {
 				pages[i].footer = pdfFooterZones(c.Footer, variables)
@@ -241,7 +235,7 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 
 	// El /Lang del PDF sale del `<html lang>`: el idioma de --default-lang
 	// llega por el front matter de una copia (ver withRenderLang).
-	htmlContent, err := pdfGroupedHTML(doc, variantOf, variables, ctx, func(d *ast.AST) string {
+	htmlContent, err := pdfGroupedHTML(doc, planOf, variables, ctx, func(d *ast.AST) string {
 		return renderer.GenerateDocumentHTML(withRenderLang(d, opts.DefaultLang), renderOpts, ctx)
 	})
 	if err != nil {
@@ -252,7 +246,7 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 	}
 
 	// 3. Convertir HTML a PDF
-	showHeader, showFooter := showHeaderOf(variants[0]), showFooterOf(variants[0])
+	showHeader, showFooter := showHeaderOf(plans[0]), showFooterOf(plans[0])
 	pdfOpts.DisplayHeaderFooter = !marginBoxes && (showHeader || showFooter)
 	if pdfOpts.DisplayHeaderFooter {
 		// Los dos lados SIEMPRE se asignan de forma explícita, nunca se
@@ -267,11 +261,11 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 		// hace que Chromium rellene el otro lado con su propio default.
 		pdfOpts.HeaderTemplate = pdfBlankChromeTemplate
 		if showHeader {
-			pdfOpts.HeaderTemplate = buildPDFHeaderTemplate(variants[0].Header, title, variables)
+			pdfOpts.HeaderTemplate = buildPDFHeaderTemplate(plans[0].Header, title, variables)
 		}
 		pdfOpts.FooterTemplate = pdfBlankChromeTemplate
 		if showFooter {
-			pdfOpts.FooterTemplate = buildPDFFooterTemplate(variants[0].Footer, variables)
+			pdfOpts.FooterTemplate = buildPDFFooterTemplate(plans[0].Footer, variables)
 		}
 		pdfOpts.HeaderTemplate = withChromeColor(pdfOpts.HeaderTemplate, chromeColor)
 		pdfOpts.FooterTemplate = withChromeColor(pdfOpts.FooterTemplate, chromeColor)

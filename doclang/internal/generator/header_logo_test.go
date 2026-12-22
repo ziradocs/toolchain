@@ -6,7 +6,9 @@ package generator
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/binary"
 	"errors"
+	"hash/crc32"
 	"image"
 	"image/jpeg"
 	"io"
@@ -42,7 +44,7 @@ func TestBlockChromes_Precedence(t *testing.T) {
 	}}
 	got := blockChromes(doc, hf)
 	want := []blockChrome{
-		{Header: &ast.HeaderConfig{}, Footer: footer},
+		{Header: &ast.HeaderConfig{Height: "2cm"}, Footer: footer},
 		{Header: text("global"), Footer: footer},
 		{Header: text("propio"), Footer: footer},
 		{Header: text("global"), Footer: footer},
@@ -50,19 +52,22 @@ func TestBlockChromes_Precedence(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("blockChromes = %+v", got)
 	}
-	variants, of := chromeVariants(got)
-	if len(variants) != 3 || !reflect.DeepEqual(of, []int{0, 1, 2, 1}) {
-		t.Errorf("chromeVariants: %d variants, of = %v", len(variants), of)
+	plans, of := planChromes(doc, hf, chromeSettings{}, noLogo)
+	if len(plans) != 3 || !reflect.DeepEqual(of, []int{0, 1, 2, 1}) {
+		t.Errorf("planChromes: %d plans, of = %v", len(plans), of)
 	}
 	if got := blockChromes(nil, nil); !reflect.DeepEqual(got, []blockChrome{{}}) {
 		t.Errorf("no document and no config = %+v, want one empty chrome", got)
 	}
 }
 
-// TestChromeVariants_IgnoresWhatIsNotDrawn: dos secciones que solo difieren
+// noLogo es un load de planChromes que no puede usar ningún logo.
+func noLogo(*ast.LogoConfig) *pdfHeaderLogo { return nil }
+
+// TestPlanChromes_IgnoresWhatIsNotDrawn: dos secciones que solo difieren
 // en campos que ni PDF ni DOCX dibujan llevan el mismo encabezado; si no, el
 // documento ganaría una hoja por un cambio que no se ve.
-func TestChromeVariants_IgnoresWhatIsNotDrawn(t *testing.T) {
+func TestPlanChromes_IgnoresWhatIsNotDrawn(t *testing.T) {
 	doc := &ast.AST{ContentBlocks: []ast.ContentBlock{{BlockType: "title"}, {BlockType: "content"}}}
 	hf := &ast.HeaderFooterConfig{
 		Header: &ast.HeaderConfig{Enabled: true},
@@ -72,8 +77,96 @@ func TestChromeVariants_IgnoresWhatIsNotDrawn(t *testing.T) {
 			Footer: &ast.FooterConfig{Enabled: true, PageNumbers: &ast.PageNumbersConfig{Enabled: true, StartFrom: 4, ExcludeTitleSlides: true}},
 		}},
 	}
-	if variants, of := chromeVariants(blockChromes(doc, hf)); len(variants) != 1 {
-		t.Errorf("got %d variants (%v), want 1", len(variants), of)
+	if plans, of := planChromes(doc, hf, chromeSettings{}, noLogo); len(plans) != 1 {
+		t.Errorf("got %d plans (%v), want 1", len(plans), of)
+	}
+}
+
+// TestPlanChromes_SameDrawing: nada declarado, apagado y encendido sin nada
+// que dibujar son el mismo encabezado; también un texto que queda vacío al
+// resolver sus variables y un logo que no se pudo leer. Con el encabezado del
+// tema page-view (legacy), no declarar nada sí dibuja.
+func TestPlanChromes_SameDrawing(t *testing.T) {
+	vars := map[string]interface{}{"nada": "  "}
+	text := func(s string) *ast.HeaderConfig {
+		return &ast.HeaderConfig{Enabled: true, Text: &ast.HeaderFooterText{Left: s}}
+	}
+	empty := []*ast.HeaderConfig{
+		{}, {Enabled: true}, {Text: &ast.HeaderFooterText{Left: "apagado"}}, text(""), text("{{nada}}"),
+		{Enabled: true, Logo: &ast.LogoConfig{Source: "falta.png"}}, {Enabled: true, Logo: &ast.LogoConfig{Source: "{{nada}}"}},
+	}
+	doc := func(headers ...*ast.HeaderConfig) *ast.AST {
+		d := &ast.AST{ContentBlocks: make([]ast.ContentBlock, len(headers))}
+		for i, h := range headers {
+			if h != nil {
+				d.ContentBlocks[i].HeaderFooterOverride = &ast.ContentBlockHeaderFooterOverride{Header: h}
+			}
+		}
+		return d
+	}
+	for i, h := range empty {
+		if plans, _ := planChromes(doc(nil, h, nil), nil, chromeSettings{variables: vars}, noLogo); len(plans) != 1 || plans[0].Header != nil {
+			t.Errorf("header %d: %d plans, want the undeclared one", i, len(plans))
+		}
+		if plans, _ := planChromes(doc(empty[0], h), nil, chromeSettings{variables: vars, legacyHeader: true}, noLogo); len(plans) != 1 {
+			t.Errorf("header %d with legacy headers: %d plans, want 1", i, len(plans))
+		}
+		if plans, _ := planChromes(doc(nil, h), nil, chromeSettings{variables: vars, legacyHeader: true}, noLogo); len(plans) != 2 {
+			t.Errorf("header %d after a legacy one: %d plans, want 2", i, len(plans))
+		}
+	}
+	loads := 0
+	load := func(l *ast.LogoConfig) *pdfHeaderLogo {
+		loads++
+		if l.Source == "falta.png" {
+			return nil
+		}
+		return &pdfHeaderLogo{src: l.Source, w: 1, h: 1}
+	}
+	logo := func(source, alt string) *ast.HeaderConfig {
+		h := text("Rev")
+		h.Logo = &ast.LogoConfig{Source: source, Alt: alt}
+		return h
+	}
+	if plans, of := planChromes(doc(text("Rev"), logo("falta.png", ""), logo("a.png", "uno"), logo("a.png", "dos")), nil, chromeSettings{}, load); len(plans) != 2 || loads != 2 || !reflect.DeepEqual(of, []int{0, 0, 1, 1}) {
+		t.Errorf("%d plans, %d loads, of = %v", len(plans), loads, of)
+	}
+}
+
+// emptyOverrides son dos documentos sin nada que dibujar en el encabezado,
+// que solo difieren en cómo lo dicen; el tercero es el mismo sin overrides.
+func emptyOverrides(t *testing.T) (docs []*ast.AST, hfs []*ast.HeaderFooterConfig) {
+	footer := &ast.FooterConfig{Enabled: true, PageNumbers: &ast.PageNumbersConfig{Enabled: true}}
+	for _, h := range []*ast.HeaderConfig{{}, {Enabled: true, Text: &ast.HeaderFooterText{Center: "{{nada}}"}}, nil} {
+		doc := parseInline(t, coverSource)
+		doc.FrontMatter.Variables = map[string]interface{}{"nada": ""}
+		if h != nil {
+			doc.ContentBlocks[1].HeaderFooterOverride = &ast.ContentBlockHeaderFooterOverride{Header: h}
+		}
+		docs, hfs = append(docs, doc), append(hfs, &ast.HeaderFooterConfig{Footer: footer})
+	}
+	return docs, hfs
+}
+
+func TestDOCX_SameDrawingOpensNoSection(t *testing.T) {
+	docs, hfs := emptyOverrides(t)
+	for i, doc := range docs {
+		out := filepath.Join(t.TempDir(), "out.docx")
+		if err := New(newTestLogger()).Generate(doc, out, GeneratorOptions{Format: "docx", HeaderFooter: hfs[i]}); err != nil {
+			t.Fatal(err)
+		}
+		if headers := sectionHeaders(t, readZip(t, out), "header"); len(headers) != 1 || headers[0] != "" {
+			t.Errorf("document %d: sections %q, want one without a header", i, headers)
+		}
+	}
+}
+
+func TestPDF_SameDrawingOpensNoPage(t *testing.T) {
+	docs, hfs := emptyOverrides(t)
+	for i, doc := range docs {
+		if pages, _ := pdfPagesText(t, doc, GeneratorOptions{HeaderFooter: hfs[i]}); len(pages) != 1 {
+			t.Errorf("document %d: %d pages, want 1", i, len(pages))
+		}
 	}
 }
 
@@ -108,33 +201,121 @@ func TestHeaderLogoSize(t *testing.T) {
 	}
 }
 
-// TestZoneWidths recorre las combinaciones de textos y lugar del logo: las
+// TestSplitZones recorre las combinaciones de textos y lugar del logo: las
 // zonas caben en el total, ninguna usada queda en cero, el logo cabe en la
-// suya y, con algo al centro, los lados miden igual.
-func TestZoneWidths(t *testing.T) {
+// suya y, con textos cortos, los lados del centro miden igual.
+func TestSplitZones(t *testing.T) {
 	const total, logoW = 6.0, 1.6
-	for m := 0; m < 8; m++ {
-		text := [3]bool{m&1 != 0, m&2 != 0, m&4 != 0}
+	const long = "Manual de operación del sistema de inventarios y almacenes de la zona norte"
+	for m := 0; m < 27; m++ {
+		var text [3]string
+		short := true
+		for i, n := 0, m; i < 3; i, n = i+1, n/3 {
+			text[i] = [3]string{"", "Rev. 3", long}[n%3]
+			short = short && n%3 != 2
+		}
 		for zone := 0; zone < 3; zone++ {
 			for _, lw := range []float64{0, logoW} {
-				w := zoneWidths(total, text, zone, lw)
-				if sum := w[0] + w[1] + w[2]; sum > total+1e-9 {
-					t.Errorf("text %v logo %d/%v: widths %v exceed the total", text, zone, lw, w)
+				a, b := splitZones(total, text, zone, lw)
+				w := [3]float64{a, b - a, total - b}
+				if a < 0 || b < a || b > total+1e-9 {
+					t.Errorf("text %v logo %d/%v: bad split %v %v", text, zone, lw, a, b)
 				}
 				for z := range w {
-					used := text[z] || (lw > 0 && z == zone)
-					if used != (w[z] > 0) {
-						t.Errorf("text %v logo %d/%v: zone %d used=%v width=%v", text, zone, lw, z, used, w[z])
+					used := text[z] != "" || (lw > 0 && z == zone)
+					if used && w[z] <= 0 {
+						t.Errorf("text %v logo %d/%v: zone %d has no room", text, zone, lw, z)
 					}
 				}
 				if lw > 0 && w[zone] < lw-1e-9 {
 					t.Errorf("text %v logo %d: zone width %v does not fit the logo", text, zone, w[zone])
 				}
-				if w[1] > 0 && w[0] > 0 && w[2] > 0 && math.Abs(w[0]-w[2]) > 1e-9 {
+				if short && w[1] > 0 && math.Abs(w[0]-w[2]) > 1e-9 {
 					t.Errorf("text %v logo %d/%v: center is off, sides %v and %v", text, zone, lw, w[0], w[2])
 				}
 			}
 		}
+	}
+	// Un texto enorme no hace lenta la búsqueda ni la rompe.
+	huge := strings.Repeat("palabra ", 50_000)
+	if a, b := splitZones(total, [3]string{huge, huge, huge}, 0, logoW); a <= logoW || b <= a || b >= total {
+		t.Errorf("huge texts: split %v %v", a, b)
+	}
+}
+
+// crowdedHeader es un encabezado con las tres zonas ocupadas y un logo de
+// 60 x 20 mm.
+func crowdedHeader() *ast.HeaderFooterConfig {
+	hf := logoConfig("logo.png")
+	hf.Header.Logo.Height = "20mm"
+	hf.Header.Text = &ast.HeaderFooterText{Left: "Rev. 3", Center: "Manual de operación del sistema de inventarios y almacenes", Right: "2026"}
+	return hf
+}
+
+// TestPDF_CrowdedHeader (Chromium real): el texto del centro ocupa a lo más
+// dos renglones en A4 y, en A5, sale entero y sin palabras partidas.
+func TestPDF_CrowdedHeader(t *testing.T) {
+	root, _ := headerLogoFixture(t)
+	for _, size := range []string{"A4", "A5"} {
+		pages, _ := pdfPagesText(t, parseInline(t, coverSource), GeneratorOptions{AssetRoot: root, SourceDir: root, HeaderFooter: crowdedHeader(), Page: &ast.PageConfig{Size: size}})
+		header, _, _ := strings.Cut(pages[0], "Informe")
+		lines := 0
+		for _, l := range strings.Split(header, "\n") {
+			for _, w := range strings.Fields(crowdedHeader().Header.Text.Center) {
+				if len(w) > 3 && strings.Contains(l, w) {
+					lines++
+					break
+				}
+			}
+		}
+		if size == "A4" && lines > 2 || lines == 0 {
+			t.Errorf("%s: the center takes %d lines: %q", size, lines, header)
+		}
+		for _, w := range strings.Fields("Rev. 3 2026 " + crowdedHeader().Header.Text.Center) {
+			if !strings.Contains(header, w) {
+				t.Errorf("%s: %q is cut or broken: %q", size, w, header)
+			}
+		}
+	}
+}
+
+// TestDOCX_CrowdedHeader: lo mismo con los anchos de columna de la fila. Un
+// texto larguísimo se recorta, porque empuja al cuerpo en todas las hojas.
+func TestDOCX_CrowdedHeader(t *testing.T) {
+	root, _ := headerLogoFixture(t)
+	for size, maxLines := range map[string]int{"A4": 2, "A5": 4} {
+		out := filepath.Join(t.TempDir(), "out.docx")
+		if err := New(newTestLogger()).Generate(parseInline(t, coverSource), out, GeneratorOptions{Format: "docx", AssetRoot: root, SourceDir: root, HeaderFooter: crowdedHeader(), Page: &ast.PageConfig{Size: size}}); err != nil {
+			t.Fatal(err)
+		}
+		h := sectionHeaders(t, readZip(t, out), "header")[0]
+		before, _, _ := strings.Cut(h, "Manual de")
+		widths := regexp.MustCompile(`<w:tcW [^>]*w:w="(\d+)"`).FindAllStringSubmatch(before, -1)
+		if len(widths) == 0 {
+			t.Fatalf("%s: no cell for the center:\n%s", size, h)
+		}
+		twips, _ := strconv.ParseFloat(widths[len(widths)-1][1], 64)
+		em := (twips - 2*float64(docxBoxCellMargin)) / 1440 * 96 / 10
+		if _, n := wrapLines(crowdedHeader().Header.Text.Center, em, 20); n > maxLines {
+			t.Errorf("%s: the center takes %d lines, want at most %d", size, n, maxLines)
+		}
+		for _, w := range strings.Fields(crowdedHeader().Header.Text.Center) {
+			if textEm(w) > em {
+				t.Errorf("%s: %q does not fit in a line of %.1f em", size, w, em)
+			}
+		}
+	}
+
+	hf := crowdedHeader()
+	hf.Header.Text.Center = strings.Repeat("palabra ", 3000)
+	out := filepath.Join(t.TempDir(), "out.docx")
+	logger := newTestLogger()
+	if err := New(logger).Generate(parseInline(t, coverSource), out, GeneratorOptions{Format: "docx", AssetRoot: root, SourceDir: root, HeaderFooter: hf}); err != nil {
+		t.Fatal(err)
+	}
+	h := sectionHeaders(t, readZip(t, out), "header")[0]
+	if n := strings.Count(h, "palabra"); n > 200 || !strings.Contains(h, "…") || len(logger.warns) == 0 {
+		t.Errorf("a very long text keeps %d words, warnings %v", n, logger.warns)
 	}
 }
 
@@ -250,8 +431,8 @@ func TestPDFMarginBoxesCSS_HostileText(t *testing.T) {
 			t.Errorf("%q leaks markup into the stylesheet", s)
 		}
 		rest := strip.ReplaceAllString(out, "S")
-		if n := strings.Count(rest, "{"); n != 14 || strings.Count(rest, "}") != 14 {
-			t.Errorf("%q changes the rules: %d opening braces, want 14 (2 pages of 6 boxes)", s, n)
+		if n := strings.Count(rest, "{"); n != 18 || strings.Count(rest, "}") != 18 {
+			t.Errorf("%q changes the rules: %d opening braces, want 18 (2 pages of 8 boxes)", s, n)
 		}
 		if strings.ContainsAny(rest, `"\`) || strings.Contains(rest, "script") || strings.Contains(rest, "display") {
 			t.Errorf("%q gets out of the string:\n%s", s, rest)
@@ -266,6 +447,7 @@ func TestPDFMarginBoxesCSS_HostileText(t *testing.T) {
 func TestPDFMarginBoxesCSS_RemoteLogo(t *testing.T) {
 	css := func(src string) string {
 		p := pdfPageChrome{header: pdfZones{logo: &pdfHeaderLogo{src: src, w: 1, h: 0.4}}}
+		p.header.logo.remote = !strings.HasPrefix(src, "data:")
 		return pdfMarginBoxesCSS([]pdfPageChrome{p}, renderer.DefaultPDFOptions(), "", newTestLogger())
 	}
 	if got := css("https://example.com/l.png"); !strings.HasPrefix(got, "html::after") || strings.Count(got, `url("https://example.com/l.png")`) != 2 {
@@ -319,12 +501,22 @@ func headerLogoFixture(t *testing.T) (root, outside string) {
 		t.Fatal(err)
 	}
 	png := pngOfSize(t, 300, 100)
+	// Con la cabecera intacta: uno cortado a media imagen y uno que declara
+	// más píxeles de los que se aceptan.
+	huge := bytes.Clone(png)
+	binary.BigEndian.PutUint32(huge[16:], 30000)
+	binary.BigEndian.PutUint32(huge[20:], 30000)
+	binary.BigEndian.PutUint32(huge[29:], crc32.ChecksumIEEE(huge[12:29]))
 	for path, data := range map[string][]byte{
 		filepath.Join(root, "logo.png"):     png,
 		filepath.Join(root, "logo.jpg"):     jpg.Bytes(),
 		filepath.Join(root, "logo.svg"):     []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 10"><rect width="30" height="10"/></svg>`),
 		filepath.Join(root, "roto.png"):     []byte("esto no es una imagen"),
 		filepath.Join(root, "truncado.png"): png[:20],
+		filepath.Join(root, "cortado.png"):  png[:len(png)-20],
+		filepath.Join(root, "cortado.jpg"):  jpg.Bytes()[:jpg.Len()*3/4],
+		filepath.Join(root, "cortado.svg"):  []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 10"><rect width="30" hei`),
+		filepath.Join(root, "enorme.png"):   huge,
 		filepath.Join(root, "vacio.png"):    nil,
 		filepath.Join(root, "secreto.txt"):  []byte("no es imagen"),
 		outside:                             png,
@@ -359,7 +551,7 @@ func TestHeaderLogo_Unavailable(t *testing.T) {
 			continue
 		}
 		for _, logo := range []string{
-			"falta.png", "../fuera.png", outside, "enlace.png", "roto.png", "truncado.png", "vacio.png", "secreto.txt", ".",
+			"falta.png", "../fuera.png", outside, "enlace.png", "roto.png", "truncado.png", "cortado.png", "cortado.jpg", "cortado.svg", "enorme.png", "vacio.png", "secreto.txt", ".",
 			"http://127.0.0.1:9/logo.png", "//127.0.0.1:9/logo.png", "file://" + outside, "javascript:alert(1)", "data:text/html,<b>x</b>", "%zz",
 		} {
 			hf := logoConfig(logo)

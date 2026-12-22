@@ -5,7 +5,6 @@ package generator
 
 import (
 	"math"
-	"reflect"
 	"strings"
 	"unicode"
 
@@ -33,34 +32,26 @@ type blockChrome struct {
 // Gana el header_footer_override de la sección, luego
 // layout_defaults[blockType] y al final el global. Cada nivel reemplaza al
 // anterior entero, sin mezclar campos, como en el HTML.
-//
-// Los campos que ni el PDF ni el DOCX dibujan (height, background, border,
-// exclude_title_slides...) no pasan al resultado: dos secciones que solo
-// difieren en ellos llevan el mismo encabezado y no necesitan otra hoja.
 func blockChromes(doc *ast.AST, hf *ast.HeaderFooterConfig) []blockChrome {
-	resolve := func(block *ast.ContentBlock) blockChrome {
-		var c blockChrome
-		if hf != nil {
-			c = blockChrome{Header: hf.Header, Footer: hf.Footer}
-		}
-		if block != nil {
-			if hf != nil {
-				if l := hf.LayoutDefaults[block.BlockType]; l != nil {
-					c = c.with(l.Header, l.Footer)
-				}
-			}
-			if o := block.HeaderFooterOverride; o != nil {
-				c = c.with(o.Header, o.Footer)
-			}
-		}
-		return blockChrome{Header: drawnHeader(c.Header), Footer: drawnFooter(c.Footer)}
+	var global blockChrome
+	if hf != nil {
+		global = blockChrome{Header: hf.Header, Footer: hf.Footer}
 	}
 	if doc == nil || len(doc.ContentBlocks) == 0 {
-		return []blockChrome{resolve(nil)}
+		return []blockChrome{global}
 	}
 	chromes := make([]blockChrome, len(doc.ContentBlocks))
-	for i := range doc.ContentBlocks {
-		chromes[i] = resolve(&doc.ContentBlocks[i])
+	for i, block := range doc.ContentBlocks {
+		c := global
+		if hf != nil {
+			if l := hf.LayoutDefaults[block.BlockType]; l != nil {
+				c = c.with(l.Header, l.Footer)
+			}
+		}
+		if o := block.HeaderFooterOverride; o != nil {
+			c = c.with(o.Header, o.Footer)
+		}
+		chromes[i] = c
 	}
 	return chromes
 }
@@ -75,75 +66,124 @@ func (c blockChrome) with(header *ast.HeaderConfig, footer *ast.FooterConfig) bl
 	return c
 }
 
-func drawnHeader(h *ast.HeaderConfig) *ast.HeaderConfig {
-	if h == nil {
-		return nil
-	}
-	if !h.Enabled {
-		return &ast.HeaderConfig{}
-	}
-	out := &ast.HeaderConfig{Enabled: true, Text: drawnText(h.Text)}
-	if h.Logo != nil && strings.TrimSpace(h.Logo.Source) != "" {
-		out.Logo = h.Logo
-	}
-	return out
+// chromePlan es el encabezado y el pie de las secciones que dibujan lo mismo,
+// con su logo ya leído (nil si no hay o no se pudo usar). L es el logo de
+// cada backend.
+type chromePlan[L comparable] struct {
+	blockChrome
+	logo *L
 }
 
-func drawnFooter(f *ast.FooterConfig) *ast.FooterConfig {
-	if f == nil {
-		return nil
-	}
-	if !f.Enabled {
-		return &ast.FooterConfig{}
-	}
-	out := &ast.FooterConfig{Enabled: true, Text: drawnText(f.Text)}
-	if n := f.PageNumbers; n != nil && n.Enabled {
-		out.PageNumbers = &ast.PageNumbersConfig{Enabled: true, Format: n.Format, Position: n.Position, Style: n.Style}
-	}
-	return out
+// chromeSettings es lo que planChromes necesita del documento y del backend.
+type chromeSettings struct {
+	variables map[string]interface{}
+	// legacyHeader y legacyFooter dicen si, sin configuración, se dibuja el
+	// encabezado o el pie del tema page-view (solo en PDF).
+	legacyHeader, legacyFooter bool
 }
 
-func drawnText(t *ast.HeaderFooterText) *ast.HeaderFooterText {
-	if t == nil || *t == (ast.HeaderFooterText{}) {
-		return nil
-	}
-	return t
+// chromeKey es lo que se ve de un encabezado y un pie. Dos secciones con la
+// misma clave comparten hoja: no declarar nada, enabled: false y enabled:
+// true sin nada que dibujar son lo mismo, igual que un logo que no se pudo
+// leer y ninguno. Los campos que ni el PDF ni el DOCX dibujan (height,
+// background, border, exclude_title_slides...) no están.
+type chromeKey[L comparable] struct {
+	legacyHeader, legacyFooter bool
+	header, footer             [3]string
+	logo                       L
+	hasLogo                    bool
+	logoZone                   int
+	number                     string
+	numberZone                 int
+	numberStyle                string
 }
 
-// chromeVariants numera los encabezados distintos de chromes: el resultado
-// dice, por sección, cuál lleva. El 0 es el de la primera sección, que es
-// también el de lo que va antes de ella (el título y el índice).
-func chromeVariants(chromes []blockChrome) (variants []blockChrome, of []int) {
-	of = make([]int, len(chromes))
-next:
-	for i, c := range chromes {
-		for v := range variants {
-			if reflect.DeepEqual(variants[v], c) {
-				of[i] = v
-				continue next
+// planChromes agrupa las secciones de doc por el encabezado y el pie que
+// dibujan: of dice, por sección, cuál de plans lleva. El 0 es el de la
+// primera, que es también el de lo que va antes de ella (el título y el
+// índice). load lee un logo; se llama una vez por archivo y alto, y solo con
+// los que alguna sección dibuja.
+func planChromes[L comparable](doc *ast.AST, hf *ast.HeaderFooterConfig, s chromeSettings, load func(*ast.LogoConfig) *L) (plans []chromePlan[L], of []int) {
+	loaded := map[ast.LogoConfig]*L{}
+	loadKey := func(logo *ast.LogoConfig) ast.LogoConfig {
+		return ast.LogoConfig{Source: logo.Source, Height: logo.Height}
+	}
+	plan := func(c blockChrome) chromePlan[L] {
+		p := chromePlan[L]{blockChrome: c}
+		if c.Header == nil || !c.Header.Enabled || c.Header.Logo == nil || resolvesBlank(c.Header.Logo.Source, s.variables) {
+			return p
+		}
+		l, ok := loaded[loadKey(c.Header.Logo)]
+		if !ok {
+			l = load(c.Header.Logo)
+			loaded[loadKey(c.Header.Logo)] = l
+		}
+		p.logo = l
+		return p
+	}
+	key := func(p chromePlan[L]) chromeKey[L] {
+		k := chromeKey[L]{legacyHeader: p.Header == nil && s.legacyHeader, legacyFooter: p.Footer == nil && s.legacyFooter}
+		if h := p.Header; h != nil && h.Enabled {
+			k.header = drawnTexts(h.Text, s.variables)
+			if p.logo != nil {
+				k.logo, k.hasLogo, k.logoZone = *p.logo, true, zoneIndex(h.Logo.Position, zoneLeft)
 			}
 		}
-		of[i] = len(variants)
-		variants = append(variants, c)
+		if f := p.Footer; f != nil && f.Enabled {
+			k.footer = drawnTexts(f.Text, s.variables)
+			if n := f.PageNumbers; n != nil && n.Enabled {
+				k.number = renderer.ProcessVariables(firstNonBlank(n.Format, pdfDefaultNumberFormat), s.variables)
+				k.numberZone, k.numberStyle = zoneIndex(n.Position, zoneRight), n.Style
+			}
+		}
+		return k
 	}
-	return variants, of
+
+	chromes := blockChromes(doc, hf)
+	seen := map[chromeKey[L]]int{}
+	for _, c := range chromes {
+		p := plan(c)
+		k := key(p)
+		i, ok := seen[k]
+		if !ok {
+			i = len(plans)
+			seen[k] = i
+			plans = append(plans, p)
+		}
+		of = append(of, i)
+	}
+	// Si el global dibuja lo mismo que un grupo, lo representa: un documento
+	// cuyos overrides no cambian nada sale igual que sin ellos.
+	if hf != nil {
+		global := blockChrome{Header: hf.Header, Footer: hf.Footer}
+		if h := hf.Header; h != nil && h.Enabled && h.Logo != nil {
+			if _, ok := loaded[loadKey(h.Logo)]; !ok && !resolvesBlank(h.Logo.Source, s.variables) {
+				return plans, of // ninguna sección lo dibuja: no se lee
+			}
+		}
+		p := plan(global)
+		if i, ok := seen[key(p)]; ok {
+			plans[i] = p
+		}
+	}
+	return plans, of
 }
 
-// oncePerLogo envuelve load para que un logo que llevan varios encabezados se
-// lea, y se reporte si falta, una sola vez.
-func oncePerLogo[T any](load func(*ast.LogoConfig) *T) func(*ast.LogoConfig) *T {
-	loaded := map[ast.LogoConfig]*T{}
-	return func(logo *ast.LogoConfig) *T {
-		if logo == nil {
-			return nil
+// resolvesBlank dice si s queda vacío al resolver sus {{variables}}.
+func resolvesBlank(s string, variables map[string]interface{}) bool {
+	return strings.TrimSpace(renderer.ProcessVariables(s, variables)) == ""
+}
+
+// drawnTexts son los textos de las tres zonas; uno en blanco cuenta como
+// vacío.
+func drawnTexts(text *ast.HeaderFooterText, variables map[string]interface{}) [3]string {
+	t := zoneTexts(text, variables)
+	for i := range t {
+		if strings.TrimSpace(t[i]) == "" {
+			t[i] = ""
 		}
-		l, ok := loaded[*logo]
-		if !ok {
-			l = load(logo)
-			loaded[*logo] = l
-		}
-		return l
 	}
+	return t
 }
 
 // Tamaño del logo, en pulgadas.
@@ -234,11 +274,166 @@ func zoneTexts(text *ast.HeaderFooterText, variables map[string]interface{}) [3]
 	}
 }
 
-// zoneWidths reparte total entre las tres zonas. text dice cuáles llevan
-// texto; el logo ocupa logoW (con su aire) en la zona logoZone, o en ninguna
-// si logoW es 0. Una zona sin nada mide 0. Con algo en el centro, los dos
-// lados miden lo mismo para que quede centrado en la hoja.
-func zoneWidths(total float64, text [3]bool, logoZone int, logoW float64) [3]float64 {
+const (
+	// zoneFontPx es el tamaño de letra del encabezado, en PDF y DOCX.
+	zoneFontPx = pdfChromeFontPx
+	// zoneMaxLines es el tope de renglones de una zona: el encabezado va en
+	// todas las hojas y su alto se le quita al cuerpo.
+	zoneMaxLines = 6
+	// zonePadIn es lo que se descuenta del ancho de una zona por el aire a
+	// sus lados: el margen de las celdas en DOCX, algo menos en PDF.
+	zonePadIn = 0.15
+	// zoneCenteredLines es hasta cuántos renglones se acepta por conservar el
+	// centro en medio de la hoja.
+	zoneCenteredLines = 2
+	// zoneSnug es qué tanto de su ancho puede llenar un texto sin quedar
+	// justo: el ancho del texto es una estimación.
+	zoneSnug = 0.85
+	// zoneSampleRunes es cuánto de un texto se mira para repartir. Pasa de
+	// sobra de zoneMaxLines renglones a todo lo ancho de la hoja.
+	zoneSampleRunes = 2000
+)
+
+// splitZones reparte total entre las tres zonas: la izquierda va de 0 a a, el
+// centro de a a b y la derecha de b a total. Sin nada en el centro, a == b.
+// texts es lo que lleva cada una; el logo ocupa logoW (con su aire) en la
+// zona logoZone, o en ninguna si logoW es 0.
+//
+// Se queda el reparto parejo (defaultSplit) si otro no baja los renglones del
+// texto que más ocupa ni evita que uno se recorte o parta una palabra. El otro
+// se busca primero con el centro en medio de la hoja; si así alguno pasa de
+// zoneCenteredLines, o se recorta o parte una palabra, el centro se corre lo
+// necesario para que se lea.
+func splitZones(total float64, texts [3]string, logoZone int, logoW float64) (a, b float64) {
+	var used [3]bool
+	var textW [3]float64
+	var wordW [3][]float64
+	for i, t := range texts {
+		if r := []rune(t); len(r) > zoneSampleRunes {
+			t = string(r[:zoneSampleRunes])
+		}
+		words := strings.Fields(t)
+		for _, w := range words {
+			wordW[i] = append(wordW[i], textEm(w))
+		}
+		texts[i] = strings.Join(words, " ")
+		textW[i], used[i] = textEm(texts[i]), len(words) > 0
+	}
+	a, b = defaultSplit(total, used, logoZone, logoW)
+
+	// Lo que se minimiza, en orden: textos recortados, palabras partidas,
+	// renglones del que más ocupa, renglones en total, qué tan justo va el más
+	// apretado, qué tan lejos del medio queda el centro y, otra vez, la
+	// holgura.
+	type score [7]float64
+	const cut, broken, most, sum, snug, off, fill = 0, 1, 2, 3, 4, 5, 6
+	less := func(x, y score, fields int) bool {
+		for i := range fields {
+			if x[i] != y[i] {
+				return x[i] < y[i]
+			}
+		}
+		return false
+	}
+	// Los mismos anchos salen una y otra vez en la búsqueda.
+	type fitKey struct{ zone, em int }
+	type fit struct{ lines, broken int }
+	fits := map[fitKey]fit{}
+	fitOf := func(i int, em float64) fit {
+		k := fitKey{i, int(math.Round(em * 1000))}
+		f, ok := fits[k]
+		if !ok {
+			_, f.lines = wrapLines(texts[i], em, zoneMaxLines+1)
+			for _, w := range wordW[i] {
+				if w > em {
+					f.broken++
+				}
+			}
+			fits[k] = f
+		}
+		return f
+	}
+	rate := func(a, b float64) (score, bool) {
+		var s score
+		for i, w := range [3]float64{a, b - a, total - b} {
+			logo := 0.0
+			if logoW > 0 && i == logoZone {
+				logo = logoW
+			}
+			if w < logo-1e-9 {
+				return s, false
+			}
+			if !used[i] {
+				continue
+			}
+			if i != zoneCenter {
+				w -= logo
+			}
+			em := (w - zonePadIn) * 96 / zoneFontPx
+			if em < 1 {
+				return s, false
+			}
+			f := fitOf(i, em)
+			if f.lines > zoneMaxLines {
+				s[cut]++
+			}
+			s[broken] += float64(f.broken)
+			// Un texto que se recorta cuenta como zoneMaxLines: darle más o
+			// menos lugar no cambia eso.
+			lines := min(f.lines, zoneMaxLines)
+			s[most], s[sum] = max(s[most], float64(lines)), s[sum]+float64(lines)
+			s[fill] = max(s[fill], textW[i]/(em*float64(lines)))
+		}
+		s[snug], s[off] = max(s[fill], zoneSnug), math.Abs((a+b-total)/2)
+		return s, true
+	}
+	even, evenOK := rate(a, b)
+	if evenOK && even[most] <= 1 && even[broken] == 0 {
+		return a, b
+	}
+	evenA, evenB := a, b
+	best, ok := even, evenOK
+	try := func(x, y float64) {
+		if s, valid := rate(x, y); valid && (!ok || less(s, best, len(s))) {
+			best, ok, a, b = s, true, x, y
+		}
+	}
+	const steps = 200
+	switch {
+	case a == b: // nada al centro
+		if a > 0 && a < total {
+			for i := 1; i < steps; i++ {
+				try(total*float64(i)/steps, total*float64(i)/steps)
+			}
+		}
+	case a > 0:
+		for i := 1; i < steps/2; i++ {
+			x := total * float64(i) / steps
+			try(x, total-x)
+		}
+		if !ok || best[cut] > 0 || best[broken] > 0 || best[most] > zoneCenteredLines {
+			centered, centeredOK, centeredA, centeredB := best, ok, a, b
+			const coarse = steps / 2
+			for i := range coarse {
+				for j := i + 1; j <= coarse; j++ {
+					try(total*float64(i)/coarse, total*float64(j)/coarse)
+				}
+			}
+			if centeredOK && !less(best, centered, sum) {
+				best, a, b = centered, centeredA, centeredB
+			}
+		}
+	}
+	if evenOK && !less(best, even, sum) {
+		return evenA, evenB
+	}
+	return a, b
+}
+
+// defaultSplit es el reparto parejo: en tercios si hay algo al centro, y por
+// mitades si no, más el lugar del logo. Con algo al centro los dos lados
+// miden lo mismo, para que quede en medio de la hoja.
+func defaultSplit(total float64, text [3]bool, logoZone int, logoW float64) (a, b float64) {
 	logoAt := func(z int) float64 {
 		if logoW > 0 && z == logoZone {
 			return logoW
@@ -246,41 +441,32 @@ func zoneWidths(total float64, text [3]bool, logoZone int, logoW float64) [3]flo
 		return 0
 	}
 	used := func(z int) bool { return text[z] || logoAt(z) > 0 }
-
-	var w [3]float64
 	switch {
 	case used(zoneCenter):
 		side := 0.0
 		for _, z := range []int{zoneLeft, zoneRight} {
-			switch {
-			case text[z]:
+			if text[z] {
 				side = max(side, total/3, logoAt(z)+total/6)
-			default:
+			} else {
 				side = max(side, logoAt(z))
 			}
 		}
-		w[zoneCenter] = total - 2*side
-		for _, z := range []int{zoneLeft, zoneRight} {
-			if used(z) {
-				w[z] = side
-			}
-		}
+		side = min(side, total/2)
+		return side, total - side
 	case used(zoneLeft) && used(zoneRight):
-		rest := total - logoW
 		switch {
-		case text[zoneLeft] && text[zoneRight]:
-			w[zoneLeft], w[zoneRight] = rest/2+logoAt(zoneLeft), rest/2+logoAt(zoneRight)
-		case text[zoneLeft]:
-			w[zoneLeft], w[zoneRight] = rest, logoAt(zoneRight)
+		case !text[zoneRight]:
+			a = total - logoAt(zoneRight)
+		case !text[zoneLeft]:
+			a = logoAt(zoneLeft)
 		default:
-			w[zoneLeft], w[zoneRight] = logoAt(zoneLeft), rest
+			a = (total-logoW)/2 + logoAt(zoneLeft)
 		}
+		return a, a
 	case used(zoneLeft):
-		w[zoneLeft] = total
-	case used(zoneRight):
-		w[zoneRight] = total
+		return total, total
 	}
-	return w
+	return 0, 0
 }
 
 // textEm estima, con holgura, el ancho de s en veces su tamaño de letra. No
@@ -337,4 +523,9 @@ func wrapLines(s string, widthEm float64, maxLines int) (string, int) {
 		}
 	}
 	return out.String(), lines
+}
+
+// textWasCut dice si wrapLines recortó s al dar out.
+func textWasCut(out, s string) bool {
+	return strings.HasSuffix(out, "…") && !strings.HasSuffix(strings.TrimSpace(s), "…")
 }

@@ -4,8 +4,12 @@
 package generator
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"image"
 	"os"
+	"path/filepath"
 
 	docx "github.com/mmonterroca/docxgo/v2"
 	"github.com/mmonterroca/docxgo/v2/domain"
@@ -26,60 +30,29 @@ import (
 type docxHeaderLogo struct {
 	path string
 	size domain.ImageSize
-	alt  string
-	zone int
 }
 
 func (l *docxHeaderLogo) widthIn() float64 { return float64(l.size.WidthEMU) / 914400 }
 
-// docxChrome es el encabezado y el pie de un tramo de secciones, con su logo
-// ya resuelto.
-type docxChrome struct {
-	blockChrome
-	logo *docxHeaderLogo
-}
-
-// planChrome resuelve los encabezados del documento antes de escribir nada:
-// así un logo que falta se reporta sin la línea de ninguna sección.
-func (g *DOCXGenerator) planChrome(doc *ast.AST, hf *ast.HeaderFooterConfig) (chromes []docxChrome, of []int) {
-	variants, of := chromeVariants(blockChromes(doc, hf))
-	loadLogo := oncePerLogo(g.loadHeaderLogo)
-	for _, c := range variants {
-		chrome := docxChrome{blockChrome: c}
-		if c.Header != nil {
-			chrome.logo = loadLogo(c.Header.Logo)
-		}
-		chromes = append(chromes, chrome)
-	}
-	return chromes, of
-}
+// docxChrome es el encabezado y el pie de un tramo de secciones.
+type docxChrome = chromePlan[docxHeaderLogo]
 
 // loadHeaderLogo resuelve el logo con la política de las demás imágenes del
 // DOCX (prepareLocalImage): nunca se descarga y se lee confinado a la raíz de
 // assets. Uno que no se puede usar se omite, con su aviso, y se reporta como
 // no disponible; no deja marcador porque saldría en cada hoja, igual que en
 // el HTML.
+//
+// Se llama antes de escribir nada, así que se reporta sin la línea de ninguna
+// sección.
 func (g *DOCXGenerator) loadHeaderLogo(logo *ast.LogoConfig) *docxHeaderLogo {
 	source := docxBlockImagePath(renderer.ProcessVariables(logo.Source, g.variables))
-	path, natural, ok := g.prepareLocalImage(source, 0, false)
+	path, _, ok := g.prepareLocalImage(source, 0, false)
 	if !ok {
 		g.recordUnavailable(docxUnavailableImage, logo.Source)
 		return nil
 	}
-	w, h := headerLogoSize(logo, g.variables, float64(natural.WidthEMU)/float64(natural.HeightEMU), g.contentWidthIn, g.logger)
-	out := &docxHeaderLogo{
-		path: g.sharpSVGLogo(source, path, w, h),
-		size: imageSizeFromInches(w, h),
-		alt:  headerLogoAlt(logo, g.variables),
-		zone: zoneIndex(logo.Position, zoneLeft),
-	}
-	// docxgo vuelve a leer el archivo al insertarlo. Se comprueba aquí, en un
-	// documento aparte, para que uno que no acepta se omita como cualquier
-	// otra imagen en vez de detener el build a medio encabezado.
-	p, err := docx.NewDocument().AddParagraph()
-	if err == nil {
-		_, err = p.AddImageWithSize(out.path, out.size)
-	}
+	out, err := g.fitHeaderLogo(logo, source, path)
 	if err != nil {
 		g.logger.Warn("DOCX: header logo %q could not be inserted: %v", logo.Source, err)
 		g.recordUnavailable(docxUnavailableImage, logo.Source)
@@ -88,31 +61,88 @@ func (g *DOCXGenerator) loadHeaderLogo(logo *ast.LogoConfig) *docxHeaderLogo {
 	return out
 }
 
-// sharpSVGLogo devuelve el PNG de un logo SVG rasterizado al tamaño al que
-// va. prepareLocalImage lo rasteriza a su tamaño natural, y un SVG de 24 px
-// llevado a 10 mm salía borroso. Lo que no es SVG, o no se puede volver a
-// rasterizar, se queda en path.
-func (g *DOCXGenerator) sharpSVGLogo(source, path string, w, h float64) string {
-	svgPath := source
+// fitHeaderLogo da el logo a su tamaño. path es lo que dejó prepareLocalImage
+// para source: el archivo, o su PNG o JPEG si es SVG o WebP.
+func (g *DOCXGenerator) fitHeaderLogo(logo *ast.LogoConfig, source, path string) (*docxHeaderLogo, error) {
+	size := func(aspect float64) (float64, float64) {
+		return headerLogoSize(logo, g.variables, aspect, g.contentWidthIn, g.logger)
+	}
+	if svg, ok := g.headerLogoSVG(source); ok {
+		// prepareLocalImage lo rasterizó a su tamaño natural, y uno de 24 px
+		// llevado a 10 mm salía borroso.
+		sized, w, h, err := sizedSVG(svg)
+		if err != nil {
+			return nil, err
+		}
+		w, h = size(w / h)
+		if path, err = g.rasterizeSVGData(sized, w, h); err != nil {
+			return nil, err
+		}
+		return &docxHeaderLogo{path: path, size: imageSizeFromInches(w, h)}, nil
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	img, format, err := decodeHeaderLogo(data)
+	if err != nil {
+		return nil, err
+	}
+	if o := imageOrientation(data); o > 1 {
+		// Word no aplica la orientación EXIF: el logo entra ya girado, con
+		// los colores tal cual (el perfil ICC no pasa a la copia).
+		img = orientImage(img, o)
+		if path, err = g.writeOrientedLogo(img, data, format); err != nil {
+			return nil, err
+		}
+	}
+	b := img.Bounds()
+	w, h := size(float64(b.Dx()) / float64(b.Dy()))
+	out := &docxHeaderLogo{path: path, size: imageSizeFromInches(w, h)}
+	// docxgo vuelve a leer el archivo al insertarlo. Se comprueba aquí, en un
+	// documento aparte, para que uno que no acepta se omita como cualquier
+	// otra imagen en vez de detener el build a medio encabezado.
+	p, err := docx.NewDocument().AddParagraph()
+	if err == nil {
+		_, err = p.AddImageWithSize(out.path, out.size)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// headerLogoSVG lee source, ya aceptado por prepareLocalImage, si es un SVG.
+func (g *DOCXGenerator) headerLogoSVG(source string) ([]byte, bool) {
 	if g.assetRoot != "" {
 		confined, err := util.ResolveConfinedPathFrom(g.assetRoot, g.sourceDir, source)
 		if err != nil {
-			return path
+			return nil, false
 		}
-		svgPath = confined
+		source = confined
 	}
-	if !isSVGImageSource(svgPath) && !fileLooksLikeSVG(svgPath) {
-		return path
+	if !isSVGImageSource(source) && !fileLooksLikeSVG(source) {
+		return nil, false
 	}
-	data, err := os.ReadFile(svgPath)
+	data, err := os.ReadFile(source)
+	return data, err == nil
+}
+
+// writeOrientedLogo guarda img en el directorio temporal, en el formato del
+// archivo original.
+func (g *DOCXGenerator) writeOrientedLogo(img image.Image, original []byte, format string) (string, error) {
+	ext, encode := ".png", encodePNGWithICC
+	if format == "jpeg" {
+		ext, encode = ".jpg", encodeJPEGWithICC
+	}
+	data, err := encode(img, nil)
 	if err != nil {
-		return path
+		return "", err
 	}
-	sharp, err := g.rasterizeSVGData(data, w, h)
-	if err != nil {
-		return path
-	}
-	return sharp
+	sum := sha256.Sum256(original)
+	path := filepath.Join(g.tempDir, "logo_"+hex.EncodeToString(sum[:8])+ext)
+	return path, os.WriteFile(path, data, 0o644)
 }
 
 // startChromeSection cierra la sección en curso y abre otra en hoja nueva con
@@ -183,17 +213,12 @@ type headerColumn struct {
 
 // headerColumns acomoda el logo y los textos en una fila, como el PDF: el
 // logo en la orilla de su zona y el texto a su lado; al centro, el logo
-// arriba del texto.
+// arriba del texto. Un lado vacío junto a un centro ocupado conserva su lugar.
 func headerColumns(texts [3]string, logoZone int, logoW, total float64) []headerColumn {
 	aligns := [3]domain.Alignment{domain.AlignmentLeft, domain.AlignmentCenter, domain.AlignmentRight}
-	widths := zoneWidths(total, [3]bool{texts[0] != "", texts[1] != "", texts[2] != ""}, logoZone, logoW)
-	// Un lado vacío junto a un centro ocupado sigue ocupando su lugar.
-	if widths[zoneCenter] > 0 {
-		side := (total - widths[zoneCenter]) / 2
-		widths[zoneLeft], widths[zoneRight] = side, side
-	}
+	a, b := splitZones(total, texts, logoZone, logoW)
 	var cols []headerColumn
-	for z, w := range widths {
+	for z, w := range [3]float64{a, b - a, total - b} {
 		if w <= 0 {
 			continue
 		}
@@ -220,13 +245,23 @@ func headerColumns(texts [3]string, logoZone int, logoW, total float64) []header
 // renderLogoHeader escribe el encabezado con logo. Con una sola columna son
 // párrafos; con más, una tabla de una fila sin bordes: es la forma de poner
 // una imagen y texto lado a lado sin tabuladores, que docxgo no expone.
-func (g *DOCXGenerator) renderLogoHeader(header domain.Header, text *ast.HeaderFooterText, logo *docxHeaderLogo, variables map[string]interface{}) error {
+//
+// Un texto que pasa de zoneMaxLines renglones se recorta con aviso, como en
+// el PDF: el encabezado empuja al cuerpo en todas las hojas.
+func (g *DOCXGenerator) renderLogoHeader(header domain.Header, cfg *ast.HeaderConfig, logo *docxHeaderLogo, variables map[string]interface{}) error {
 	// El margen de celda de Word va por dentro del ancho de la columna.
 	const cellPad = 2 * float64(docxBoxCellMargin) / 1440
-	cols := headerColumns(zoneTexts(text, variables), logo.zone, logo.widthIn()+max(headerGapIn, cellPad), g.contentWidthIn)
+	cols := headerColumns(drawnTexts(cfg.Text, variables), zoneIndex(cfg.Logo.Position, zoneLeft), logo.widthIn()+max(headerGapIn, cellPad), g.contentWidthIn)
+	for i, col := range cols {
+		if text, _ := wrapLines(col.text, (col.width-cellPad)*96/zoneFontPx, zoneMaxLines); textWasCut(text, col.text) {
+			g.logger.Warn("DOCX: the page header text %q does not fit in %d lines and was cut", col.text, zoneMaxLines)
+			cols[i].text = text
+		}
+	}
+	alt := headerLogoAlt(cfg.Logo, variables)
 
 	if len(cols) == 1 {
-		paragraphs, err := g.renderHeaderColumn(header, cols[0], logo)
+		paragraphs, err := g.renderHeaderColumn(header, cols[0], logo, alt)
 		if err != nil {
 			return err
 		}
@@ -258,7 +293,7 @@ func (g *DOCXGenerator) renderLogoHeader(header domain.Header, text *ast.HeaderF
 		if err := cell.SetVerticalAlignment(domain.VerticalAlignCenter); err != nil {
 			return fmt.Errorf("invalid header cell alignment: %w", err)
 		}
-		paragraphs, err := g.renderHeaderColumn(cell, col, logo)
+		paragraphs, err := g.renderHeaderColumn(cell, col, logo, alt)
 		if err != nil {
 			return err
 		}
@@ -295,7 +330,7 @@ const docxLogoSpaceAfter = 120
 
 // renderHeaderColumn escribe el logo y el texto de col en target, cada uno en
 // su párrafo, con el estilo del encabezado.
-func (g *DOCXGenerator) renderHeaderColumn(target docxParagraphAdder, col headerColumn, logo *docxHeaderLogo) ([]domain.Paragraph, error) {
+func (g *DOCXGenerator) renderHeaderColumn(target docxParagraphAdder, col headerColumn, logo *docxHeaderLogo, alt string) ([]domain.Paragraph, error) {
 	var paragraphs []domain.Paragraph
 	add := func() (domain.Paragraph, error) {
 		p, err := target.AddParagraph()
@@ -314,7 +349,7 @@ func (g *DOCXGenerator) renderHeaderColumn(target docxParagraphAdder, col header
 		if err != nil {
 			return nil, fmt.Errorf("failed to insert header logo: %w", err)
 		}
-		setDOCXImageDescription(img, logo.alt)
+		setDOCXImageDescription(img, alt)
 	}
 	if col.text != "" || !col.logo {
 		p, err := add()
@@ -341,7 +376,7 @@ func hasSVGHeaderLogo(doc *ast.AST, variables map[string]interface{}) bool {
 		hf = doc.FrontMatter.HeaderFooter
 	}
 	for _, c := range blockChromes(doc, hf) {
-		if c.Header != nil && c.Header.Logo != nil && isSVGImageSource(renderer.ProcessVariables(c.Header.Logo.Source, variables)) {
+		if c.Header != nil && c.Header.Enabled && c.Header.Logo != nil && isSVGImageSource(renderer.ProcessVariables(c.Header.Logo.Source, variables)) {
 			return true
 		}
 	}

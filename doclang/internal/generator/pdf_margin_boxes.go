@@ -34,7 +34,7 @@ import (
 //     crece hasta donde haga falta y un texto fuera de medida se recorta con
 //     puntos suspensivos antes de llegar al CSS.
 //   - La imagen de `content: url()` sale a su tamaño en píxeles. El logo va
-//     como fondo de la caja, que sí acepta un alto.
+//     como fondo de la caja, que sí acepta un tamaño.
 //
 // Un cambio de encabezado empieza hoja: una hoja tiene una sola @page.
 
@@ -44,10 +44,9 @@ const (
 	pdfMarginPadIn = 3 / 25.4
 	// pdfChromeLineIn es el alto de un renglón: pdfChromeFontSize a 1.2.
 	pdfChromeLineIn = 12.0 / 96
-	// pdfChromeMaxLines es el tope de renglones de una zona.
-	pdfChromeMaxLines = 6
-	// pdfRemoteLogoAspect es la proporción que se reserva para un logo
-	// remoto (--allow-remote-images), que nadie midió antes de imprimir.
+	// pdfRemoteLogoAspect es la proporción de la caja que se reserva para un
+	// logo remoto (--allow-remote-images), que nadie midió antes de imprimir.
+	// Uno más ancho se reduce hasta caber en ella.
 	pdfRemoteLogoAspect = 4.0
 )
 
@@ -55,6 +54,8 @@ const (
 type pdfHeaderLogo struct {
 	src  string // data: o, con --allow-remote-images, http(s)
 	w, h float64
+	// remote: w y h son la caja reservada, no la proporción de la imagen.
+	remote bool
 }
 
 // loadPDFHeaderLogo resuelve el logo con la política de las demás imágenes
@@ -90,7 +91,7 @@ func loadPDFHeaderLogo(logo *ast.LogoConfig, variables map[string]interface{}, c
 			return fail("blocked: unsafe URL")
 		}
 		w, h := headerLogoSize(logo, variables, pdfRemoteLogoAspect, contentWidthIn, logger)
-		return &pdfHeaderLogo{src: src, w: w, h: h}
+		return &pdfHeaderLogo{src: src, w: w, h: h, remote: true}
 	}
 
 	if opts.AssetRoot == "" {
@@ -105,33 +106,35 @@ func loadPDFHeaderLogo(logo *ast.LogoConfig, variables map[string]interface{}, c
 	if err != nil {
 		return fail("could not be read: %v", err)
 	}
-	mime, aspect, err := headerLogoFormat(data)
+	mime, data, aspect, err := headerLogoFormat(data)
 	if err != nil {
 		return fail("could not be used: %v", err)
 	}
 	w, h := headerLogoSize(logo, variables, aspect, contentWidthIn, logger)
-	return &pdfHeaderLogo{src: "data:" + mime + ";base64," + encoded, w: w, h: h}
+	return &pdfHeaderLogo{src: "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), w: w, h: h}
 }
 
-// headerLogoFormat reconoce el logo por su contenido y da su tipo y su
-// proporción. Un archivo dañado como fondo de una caja de margen no deja
-// rastro en el PDF, así que se descarta aquí.
-func headerLogoFormat(data []byte) (mime string, aspect float64, err error) {
-	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		if !looksLikeSVG(data) {
-			return "", 0, fmt.Errorf("cannot read image dimensions (PNG, JPEG, GIF, WebP and SVG are supported): %w", err)
-		}
-		w, h, err := svgNaturalSizePx(data)
+// headerLogoFormat reconoce el logo por su contenido y da su tipo, los bytes
+// que van al PDF y la proporción a la que Chromium lo dibuja. Un archivo
+// dañado como fondo de una caja de margen no deja rastro en el PDF, así que
+// se descarta aquí.
+func headerLogoFormat(data []byte) (mime string, out []byte, aspect float64, err error) {
+	if _, _, err := image.DecodeConfig(bytes.NewReader(data)); err != nil && looksLikeSVG(data) {
+		sized, w, h, err := sizedSVG(data)
 		if err != nil {
-			return "", 0, err
+			return "", nil, 0, err
 		}
-		return "image/svg+xml", w / h, nil
+		return "image/svg+xml", sized, w / h, nil
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 {
-		return "", 0, fmt.Errorf("image has no pixels (%dx%d)", cfg.Width, cfg.Height)
+	img, format, err := decodeHeaderLogo(data)
+	if err != nil {
+		return "", nil, 0, err
 	}
-	return "image/" + format, float64(cfg.Width) / float64(cfg.Height), nil
+	w, h := float64(img.Bounds().Dx()), float64(img.Bounds().Dy())
+	if imageOrientation(data) >= 5 { // girada un cuarto de vuelta
+		w, h = h, w
+	}
+	return "image/" + format, data, w / h, nil
 }
 
 // pdfPageChrome es lo que se dibuja en los márgenes de un grupo de páginas.
@@ -157,7 +160,7 @@ func pdfHeaderZones(header *ast.HeaderConfig, logo *pdfHeaderLogo, docTitle stri
 	if header == nil {
 		return pdfZones{text: [3]string{zoneCenter: docTitle}}
 	}
-	z := pdfZones{text: zoneTexts(header.Text, variables)}
+	z := pdfZones{text: drawnTexts(header.Text, variables)}
 	if logo != nil && header.Logo != nil {
 		z.logo, z.logoZone = logo, zoneIndex(header.Logo.Position, zoneLeft)
 	}
@@ -170,7 +173,7 @@ func pdfFooterZones(footer *ast.FooterConfig, variables map[string]interface{}) 
 	if footer == nil {
 		return pdfZones{number: pdfDefaultNumberFormat, numberZone: zoneCenter}
 	}
-	z := pdfZones{text: zoneTexts(footer.Text, variables)}
+	z := pdfZones{text: drawnTexts(footer.Text, variables)}
 	if n := footer.PageNumbers; n != nil && n.Enabled {
 		z.number = n.Format
 		if z.number == "" {
@@ -188,7 +191,7 @@ const pdfDefaultNumberFormat = "{{current}} / {{total}}"
 // pdfMarginBoxesCSS arma las reglas @page de cada variante. La 0 es la @page
 // sin nombre: la llevan el título, el índice y la primera sección. Las demás
 // se llaman pdfPageName(i) y, como heredan de la primera, dicen siempre las
-// seis cajas y los dos márgenes.
+// cajas y los dos márgenes.
 func pdfMarginBoxesCSS(pages []pdfPageChrome, page renderer.PDFOptions, color string, logger util.Logger) string {
 	if color == "" {
 		color = "#000"
@@ -198,7 +201,7 @@ func pdfMarginBoxesCSS(pages []pdfPageChrome, page renderer.PDFOptions, color st
 	// llega. Esta la pide al cargar la página, sin ocupar lugar en ella.
 	var remote []string
 	for _, p := range pages {
-		if l := p.header.logo; l != nil && !strings.HasPrefix(l.src, "data:") {
+		if l := p.header.logo; l != nil && l.remote {
 			remote = append(remote, "url("+cssString(l.src)+")")
 		}
 	}
@@ -221,9 +224,9 @@ func pdfMarginBoxesCSS(pages []pdfPageChrome, page renderer.PDFOptions, color st
 func pdfPageName(variant int) string { return "doclang-page-" + strconv.Itoa(variant) }
 
 // writePDFMargin escribe el margen de un lado (edge es "top" o "bottom") y
-// sus tres cajas. El margen crece si su contenido no cabe, como lo hace Word
-// con el encabezado; si cabe, queda el del documento. Lo más que puede pedir
-// son unos 5 cm: headerLogoMaxIn y pdfChromeMaxLines lo acotan.
+// sus cajas. El margen crece si su contenido no cabe, como lo hace Word con
+// el encabezado; si cabe, queda el del documento. Lo más que puede pedir son
+// unos 5 cm: headerLogoMaxIn y zoneMaxLines lo acotan.
 func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.PDFOptions, margin float64, color string, logger util.Logger) {
 	margin = max(margin, 0)
 	total := max(page.PaperWidth-max(page.MarginLeft, 0)-max(page.MarginRight, 0), 0)
@@ -232,23 +235,23 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 	if z.logo != nil {
 		logoW, logoH = z.logo.w+headerGapIn, z.logo.h
 	}
-	var hasText [3]bool
-	for i, t := range z.text {
-		hasText[i] = strings.TrimSpace(t) != "" || (z.number != "" && z.numberZone == i)
+	number := strings.NewReplacer("{{current}}", "999", "{{total}}", "999").Replace(z.number)
+	sample := z.text
+	if number != "" {
+		sample[z.numberZone] += " " + number
 	}
-	widths := zoneWidths(total, hasText, z.logoZone, logoW)
+	// La zona i va de from[i] a to[i], desde la orilla izquierda del texto.
+	zoneA, zoneB := splitZones(total, sample, z.logoZone, logoW)
+	from, to := [3]float64{0, zoneA, zoneB}, [3]float64{zoneA, zoneB, total}
 
 	// Aire a los lados del texto: el logo, y el medio espacio que separa una
 	// zona de la siguiente.
 	var padL, padR [3]float64
-	for i, w := range widths {
-		if w <= 0 || w >= total {
-			continue
-		}
-		if i != zoneLeft {
+	for i := range from {
+		if from[i] > 0 {
 			padL[i] = headerGapIn / 2
 		}
-		if i != zoneRight {
+		if to[i] < total {
 			padR[i] = headerGapIn / 2
 		}
 	}
@@ -264,30 +267,25 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 	var lines [3]int
 	height := 0.0
 	for i := range z.text {
-		if !hasText[i] {
-			if z.logo != nil && z.logoZone == i {
-				height = max(height, logoH)
+		if sample[i] != "" {
+			em := (to[i] - from[i] - padL[i] - padR[i]) * 96 / pdfChromeFontPx
+			numberLines := 0
+			if z.number != "" && z.numberZone == i {
+				_, numberLines = wrapLines(number, em, zoneMaxLines)
 			}
-			continue
-		}
-		w := widths[i] - padL[i] - padR[i]
-		em := w * 96 / pdfChromeFontPx
-		numberLines := 0
-		if z.number != "" && z.numberZone == i {
-			sample := strings.NewReplacer("{{current}}", "999", "{{total}}", "999").Replace(z.number)
-			_, numberLines = wrapLines(sample, em, pdfChromeMaxLines)
-		}
-		var n int
-		if strings.TrimSpace(z.text[i]) != "" {
-			text[i], n = wrapLines(z.text[i], em, max(pdfChromeMaxLines-numberLines, 1))
-			if strings.HasSuffix(text[i], "…") && !strings.HasSuffix(strings.TrimSpace(z.text[i]), "…") {
-				logger.Warn("the page %s text %q does not fit in %d lines and was cut in the PDF", map[string]string{"top": "header", "bottom": "footer"}[edge], z.text[i], pdfChromeMaxLines)
+			lines[i] = numberLines
+			if z.text[i] != "" {
+				var n int
+				text[i], n = wrapLines(z.text[i], em, max(zoneMaxLines-numberLines, 1))
+				if textWasCut(text[i], z.text[i]) {
+					logger.Warn("the page %s text %q does not fit in %d lines and was cut in the PDF", map[string]string{"top": "header", "bottom": "footer"}[edge], z.text[i], zoneMaxLines)
+				}
+				lines[i] += n
 			}
 		}
-		lines[i] = n + numberLines
 		h := float64(lines[i]) * pdfChromeLineIn
 		if z.logo != nil && z.logoZone == i {
-			if i == zoneCenter {
+			if i == zoneCenter && lines[i] > 0 {
 				h += logoH + headerGapIn/2
 			} else {
 				h = max(h, logoH)
@@ -300,13 +298,14 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 	}
 	fmt.Fprintf(b, "  margin-%s: %s;\n", edge, cssInches(margin))
 
+	corner := "content: none; "
 	for i, side := range [3]string{"left", "center", "right"} {
 		fmt.Fprintf(b, "  @%s-%s { ", edge, side)
 		logo := z.logo
 		if z.logoZone != i {
 			logo = nil
 		}
-		if logo == nil && !hasText[i] {
+		if logo == nil && sample[i] == "" {
 			b.WriteString("content: none; }\n")
 			continue
 		}
@@ -328,29 +327,58 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 				content += ` " " ` + number
 			}
 		}
-		fmt.Fprintf(b, "content: %s; width: %s; box-sizing: border-box; margin: 0; border: 0; text-align: %s; vertical-align: middle; "+
-			"font-family: var(--doclang-font-main, sans-serif); font-size: %s; font-weight: %s; font-style: %s; line-height: 1.2; "+
-			"letter-spacing: normal; text-transform: none; white-space: normal; overflow-wrap: anywhere; color: %s; ",
-			content, cssInches(widths[i]), side, pdfChromeFontSize, weight, style, color)
-		padTop, position := 0.0, side+" center"
-		if logo != nil && i == zoneCenter && hasText[i] {
-			// El logo arriba y el texto debajo, los dos centrados en el alto
-			// del margen.
-			block := logo.h + headerGapIn/2 + float64(lines[i])*pdfChromeLineIn
-			top := max((margin-block)/2, 0)
-			padTop, position = top+logo.h+headerGapIn/2, "center "+cssInches(top)
-			b.WriteString("vertical-align: top; ")
+		// La caja del centro siempre queda en medio de la hoja: si la zona no
+		// lo está, la caja se ensancha hasta cubrirla y el relleno la corre.
+		boxFrom, boxTo := from[i], to[i]
+		if i == zoneCenter {
+			half := max(total/2-from[i], to[i]-total/2)
+			boxFrom, boxTo = total/2-half, total/2+half
 		}
-		if !hasText[i] {
-			padL[i], padR[i] = 0, 0
+		left, right, top := padL[i]+from[i]-boxFrom, padR[i]+boxTo-to[i], 0.0
+		logoX, logoY := 0.0, 0.0
+		valign := "middle"
+		if logo != nil {
+			logoY = (margin - logo.h) / 2
+			switch i {
+			case zoneCenter:
+				logoX = (from[i]+to[i]-logo.w)/2 - boxFrom
+				if sample[i] != "" {
+					// El logo arriba y el texto debajo, los dos centrados en
+					// el alto del margen.
+					block := logo.h + headerGapIn/2 + float64(lines[i])*pdfChromeLineIn
+					logoY = max((margin-block)/2, 0)
+					top, valign = logoY+logo.h+headerGapIn/2, "top"
+				}
+			case zoneRight:
+				logoX = boxTo - boxFrom - logo.w
+			}
 		}
-		fmt.Fprintf(b, "padding: %s %s 0 %s; ", cssInches(padTop), cssInches(padR[i]), cssInches(padL[i]))
-		if logo == nil {
-			b.WriteString("background: none; }\n")
-			continue
+		textBox := func(width, left, right float64) string {
+			return fmt.Sprintf("content: %s; width: %s; box-sizing: border-box; border: 0; text-align: %s; vertical-align: %s; "+
+				"font-family: var(--doclang-font-main, sans-serif); font-size: %s; font-weight: %s; font-style: %s; line-height: 1.2; "+
+				"letter-spacing: normal; text-transform: none; white-space: normal; overflow-wrap: anywhere; color: %s; padding: %s %s 0 %s; ",
+				content, cssInches(width), side, valign, pdfChromeFontSize, weight, style, color, cssInches(top), cssInches(right), cssInches(left))
 		}
-		fmt.Fprintf(b, "background: url(%s) no-repeat %s / auto %s; }\n", cssString(logo.src), position, cssInches(logo.h))
+		switch {
+		case logo == nil:
+			b.WriteString(textBox(boxTo-boxFrom, left, right) + "margin: 0; background: none; }\n")
+		case logo.remote:
+			// Solo "contain" acota una imagen de proporción desconocida, y lo
+			// hace contra la caja entera, sin lugar para el texto: el relleno
+			// deja como área la reservada y el texto va en la caja de la
+			// esquina, corrida hasta esta zona.
+			fmt.Fprintf(b, `content: ""; width: %s; box-sizing: border-box; margin: 0; border: 0; padding: %s %s %s %s; background: url(%s) no-repeat %s center / contain content-box; }`+"\n",
+				cssInches(boxTo-boxFrom), cssInches(logoY), cssInches(boxTo-boxFrom-logoX-logo.w), cssInches(margin-logoY-logo.h), cssInches(logoX), cssString(logo.src), side)
+			if sample[i] != "" {
+				corner = textBox(to[i]-from[i], padL[i], padR[i]) + fmt.Sprintf("margin: 0 0 0 %s; background: none; ", cssInches(from[i]-total))
+			}
+		default:
+			b.WriteString(textBox(boxTo-boxFrom, left, right))
+			fmt.Fprintf(b, "margin: 0; background: url(%s) no-repeat %s %s / %s %s; }\n",
+				cssString(logo.src), cssInches(logoX), cssInches(logoY), cssInches(logo.w), cssInches(logo.h))
+		}
 	}
+	fmt.Fprintf(b, "  @%s-right-corner { %s}\n", edge, corner)
 }
 
 // pdfChromeFontPx es pdfChromeFontSize como número.
@@ -406,7 +434,7 @@ func cssString(s string) string {
 // pdfGroupedHTML genera el HTML del cuerpo con cada tramo de secciones de una
 // misma variante dentro de un <div style="page: ...">, que es lo que lleva
 // una hoja a su @page. of dice la variante de cada sección (ver
-// chromeVariants); las de la variante 0 van sin <div>.
+// planChromes); las de la variante 0 van sin <div>.
 //
 // GenerateDocumentHTML escribe el cuerpo corrido, sin nada que separe una
 // sección de otra, así que donde cambia la variante se pone un párrafo con
