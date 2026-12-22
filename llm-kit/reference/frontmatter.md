@@ -325,8 +325,8 @@ hit a real limit of their own backend:
   margin grows if the logo or a long text doesn't fit in it. The three zones
   share the width by what each text needs; the center stays in the middle of
   the page unless it would then need more than 2 lines. Text longer than 6
-  lines is cut, with a warning. With a logo or differing headers the text
-  uses the theme's font. `header.height`, `background` and `border` have no effect; use `page.margins.top`/`bottom`
+  lines is cut, with a warning. A word wider than its zone is broken. With a
+  logo, differing headers or such a word, the text uses the theme's font. `header.height`, `background` and `border` have no effect; use `page.margins.top`/`bottom`
   if you need more room.
 - **DOCX.** Same rules as PDF for `logo` and `layout_defaults` (each change of
   header starts a new Word section on a new page). `{{current}}`/`{{total}}`

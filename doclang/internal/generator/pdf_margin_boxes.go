@@ -22,17 +22,20 @@ import (
 
 // Encabezado y pie del PDF con cajas de margen de CSS (@page { @top-left
 // {...} }). Se usan cuando hay algo que el HeaderTemplate de Chromium no
-// puede hacer: un logo, o un encabezado que cambia de una sección a otra.
+// puede hacer: un logo, un encabezado que cambia de una sección a otra o una
+// palabra más ancha que su zona, que ahí se sale de la hoja.
 // HeaderTemplate es uno solo para todo el PDF; una caja de margen pertenece a
 // una @page con nombre, y cada sección dice con `page:` en cuál va. Un
-// documento sin logo y con el mismo encabezado en todas sus secciones sigue
-// en HeaderTemplate/FooterTemplate (ver Generate), así que su PDF no cambia.
+// documento sin nada de eso sigue en HeaderTemplate/FooterTemplate (ver
+// Generate), así que su PDF no cambia.
 //
 // Lo que las cajas de margen de Chromium 152 no hacen, comprobado ahí:
 //   - No recortan: con overflow, clip-path o contain, el texto que no cabe
 //     se imprime encima del cuerpo. Por eso el alto se estima acá, el margen
 //     crece hasta donde haga falta y un texto fuera de medida se recorta con
 //     puntos suspensivos antes de llegar al CSS.
+//   - No parten una palabra con overflow-wrap ni con word-break (ver
+//     pdf_word_break.go).
 //   - La imagen de `content: url()` sale a su tamaño en píxeles. El logo va
 //     como fondo de la caja, que sí acepta un tamaño.
 //
@@ -223,30 +226,25 @@ func pdfMarginBoxesCSS(pages []pdfPageChrome, page renderer.PDFOptions, color st
 
 func pdfPageName(variant int) string { return "doclang-page-" + strconv.Itoa(variant) }
 
-// writePDFMargin escribe el margen de un lado (edge es "top" o "bottom") y
-// sus cajas. El margen crece si su contenido no cabe, como lo hace Word con
-// el encabezado; si cabe, queda el del documento. Lo más que puede pedir son
-// unos 5 cm: headerLogoMaxIn y zoneMaxLines lo acotan.
-func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.PDFOptions, margin float64, color string, logger util.Logger) {
-	margin = max(margin, 0)
-	total := max(page.PaperWidth-max(page.MarginLeft, 0)-max(page.MarginRight, 0), 0)
-
-	logoW, logoH := 0.0, 0.0
+// layout reparte total entre las zonas. number es la numeración con cifras de
+// muestra y sample, el texto de cada zona con ella. La zona i va de from[i] a
+// to[i], y su texto deja padL[i] y padR[i] a los lados.
+func (z pdfZones) layout(total float64) (number string, sample [3]string, from, to, padL, padR [3]float64) {
+	logoW := 0.0
 	if z.logo != nil {
-		logoW, logoH = z.logo.w+headerGapIn, z.logo.h
+		logoW = z.logo.w + headerGapIn
 	}
-	number := strings.NewReplacer("{{current}}", "999", "{{total}}", "999").Replace(z.number)
-	sample := z.text
+	number = strings.NewReplacer("{{current}}", "999", "{{total}}", "999").Replace(z.number)
+	sample = z.text
 	if number != "" {
 		sample[z.numberZone] += " " + number
 	}
 	// La zona i va de from[i] a to[i], desde la orilla izquierda del texto.
 	zoneA, zoneB := splitZones(total, sample, z.logoZone, logoW)
-	from, to := [3]float64{0, zoneA, zoneB}, [3]float64{zoneA, zoneB, total}
+	from, to = [3]float64{0, zoneA, zoneB}, [3]float64{zoneA, zoneB, total}
 
 	// Aire a los lados del texto: el logo, y el medio espacio que separa una
 	// zona de la siguiente.
-	var padL, padR [3]float64
 	for i := range from {
 		if from[i] > 0 {
 			padL[i] = headerGapIn / 2
@@ -261,26 +259,110 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 	if z.logo != nil && z.logoZone == zoneRight {
 		padR[zoneRight] = logoW
 	}
+	return number, sample, from, to, padL, padR
+}
+
+// content da el valor de content de la zona i en un ancho de em, sus
+// renglones y, si hubo que recortar algo, el texto entero. number es la
+// numeración con cifras de muestra.
+func (z pdfZones) content(i int, number string, em float64) (css string, lines int, cut string) {
+	text := z.text[i]
+	hasNumber := z.number != "" && z.numberZone == i
+	scale := 1.0
+	if hasNumber && text == "" && z.numberStyle == "bold" {
+		scale = pdfBoldEm
+	}
+	textGlyphs := pdfGlyphs(strings.Join(strings.Fields(text), " "), false, 1)
+	var numberGlyphs []pdfGlyph
+	if hasNumber {
+		numberGlyphs = pdfGlyphs(z.number, true, scale)
+	}
+
+	if !hasWideWord(textGlyphs, em) && !hasWideWord(numberGlyphs, em) {
+		numberLines := 0
+		if hasNumber {
+			_, numberLines = wrapLines(number, em, zoneMaxLines)
+			css = pdfNumberContent(z.number)
+		}
+		if text == "" {
+			return css, numberLines, ""
+		}
+		out, n := wrapLines(text, em, max(zoneMaxLines-numberLines, 1))
+		if textWasCut(out, text) {
+			cut = text
+		}
+		if hasNumber {
+			return cssString(out) + ` " " ` + css, numberLines + n, cut
+		}
+		return cssString(out), n, cut
+	}
+
+	numberLines := 0
+	if hasNumber {
+		most := zoneMaxLines
+		if text != "" {
+			most--
+		}
+		var wasCut bool
+		if numberGlyphs, numberLines, wasCut = wrapGlyphs(numberGlyphs, em, most); wasCut {
+			cut = z.number
+		}
+	}
+	glyphs := numberGlyphs
+	lines = numberLines
+	if text != "" {
+		out, n, wasCut := wrapGlyphs(textGlyphs, em, zoneMaxLines-numberLines)
+		if wasCut {
+			cut = text
+		}
+		if hasNumber {
+			out = append(append(out[:len(out):len(out)], pdfGlyph{text: " ", space: true}), numberGlyphs...)
+		}
+		glyphs, lines = out, lines+n
+	}
+	return glyphsContent(breakWideWords(glyphs, em)), lines, cut
+}
+
+// hasBrokenWord dice si alguna palabra no cabe en su zona. El
+// HeaderTemplate/FooterTemplate de Chromium no las parte y se salen de la
+// hoja; las cajas de margen, sí (ver pdf_word_break.go).
+func (z pdfZones) hasBrokenWord(total float64) bool {
+	_, sample, from, to, padL, padR := z.layout(total)
+	for i, text := range sample {
+		for _, w := range strings.Fields(text) {
+			if textEm(w) > (to[i]-from[i]-padL[i]-padR[i])*96/pdfChromeFontPx {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// writePDFMargin escribe el margen de un lado (edge es "top" o "bottom") y
+// sus cajas. El margen crece si su contenido no cabe, como lo hace Word con
+// el encabezado; si cabe, queda el del documento. Lo más que puede pedir son
+// unos 5 cm: headerLogoMaxIn y zoneMaxLines lo acotan.
+func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.PDFOptions, margin float64, color string, logger util.Logger) {
+	margin = max(margin, 0)
+	total := max(page.PaperWidth-max(page.MarginLeft, 0)-max(page.MarginRight, 0), 0)
+
+	logoH := 0.0
+	if z.logo != nil {
+		logoH = z.logo.h
+	}
+	number, sample, from, to, padL, padR := z.layout(total)
 
 	// Renglones de cada zona, y el alto de la más alta.
-	var text [3]string
+	content := [3]string{`""`, `""`, `""`} // con `content` vacío, el logo tampoco sale
 	var lines [3]int
 	height := 0.0
 	for i := range z.text {
 		if sample[i] != "" {
 			em := (to[i] - from[i] - padL[i] - padR[i]) * 96 / pdfChromeFontPx
-			numberLines := 0
-			if z.number != "" && z.numberZone == i {
-				_, numberLines = wrapLines(number, em, zoneMaxLines)
-			}
-			lines[i] = numberLines
-			if z.text[i] != "" {
-				var n int
-				text[i], n = wrapLines(z.text[i], em, max(zoneMaxLines-numberLines, 1))
-				if textWasCut(text[i], z.text[i]) {
-					logger.Warn("the page %s text %q does not fit in %d lines and was cut in the PDF", map[string]string{"top": "header", "bottom": "footer"}[edge], z.text[i], zoneMaxLines)
-				}
-				lines[i] += n
+			var cut string
+			content[i], lines[i], cut = z.content(i, number, em)
+			if cut != "" {
+				logger.Warn("the page %s text %q does not fit in %d lines and was cut in the PDF", map[string]string{"top": "header", "bottom": "footer"}[edge], cut, zoneMaxLines)
 			}
 		}
 		h := float64(lines[i]) * pdfChromeLineIn
@@ -310,21 +392,14 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 			continue
 		}
 		weight, style := "400", "normal"
-		content := cssString(text[i])
-		if z.number != "" && z.numberZone == i {
-			number := pdfNumberContent(z.number)
-			if text[i] == "" {
-				content = number
-				// Una caja tiene un solo estilo: con texto en la misma
-				// zona, bold y caption lo cambiarían también a él.
-				switch z.numberStyle {
-				case "bold":
-					weight = "700"
-				case "caption":
-					style = "italic"
-				}
-			} else {
-				content += ` " " ` + number
+		if z.number != "" && z.numberZone == i && z.text[i] == "" {
+			// Una caja tiene un solo estilo: con texto en la misma zona, bold
+			// y caption lo cambiarían también a él.
+			switch z.numberStyle {
+			case "bold":
+				weight = "700"
+			case "caption":
+				style = "italic"
 			}
 		}
 		// La caja del centro siempre queda en medio de la hoja: si la zona no
@@ -356,8 +431,8 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 		textBox := func(width, left, right float64) string {
 			return fmt.Sprintf("content: %s; width: %s; box-sizing: border-box; border: 0; text-align: %s; vertical-align: %s; "+
 				"font-family: var(--doclang-font-main, sans-serif); font-size: %s; font-weight: %s; font-style: %s; line-height: 1.2; "+
-				"letter-spacing: normal; text-transform: none; white-space: normal; overflow-wrap: anywhere; color: %s; padding: %s %s 0 %s; ",
-				content, cssInches(width), side, valign, pdfChromeFontSize, weight, style, color, cssInches(top), cssInches(right), cssInches(left))
+				"letter-spacing: normal; text-transform: none; white-space: normal; color: %s; padding: %s %s 0 %s; ",
+				content[i], cssInches(width), side, valign, pdfChromeFontSize, weight, style, color, cssInches(top), cssInches(right), cssInches(left))
 		}
 		switch {
 		case logo == nil:
