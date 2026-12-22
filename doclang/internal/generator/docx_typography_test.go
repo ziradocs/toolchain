@@ -818,6 +818,8 @@ func TestDOCXTypographyDefaultsMatchCore(t *testing.T) {
 		"var(--doclang-font-main, " + cssDefaultBodyFontStack + ")",
 		"var(--doclang-code-font, " + cssDefaultCodeFontStack + ")",
 		"break-after: var(--doclang-toc-break-after, auto)",
+		// La regla bajo h1 (themeH1Rule) y su aire.
+		"border-bottom: var(--doclang-h1-border, " + cssDefaultH1Border + ") var(--doclang-h1-border-color, " + cssDefaultH1BorderColor + "); padding-bottom: " + strconv.FormatFloat(cssH1PaddingBottomEm, 'g', -1, 64) + "em;",
 	} {
 		if !strings.Contains(compact, want) {
 			t.Errorf("core CSS has no %q", want)

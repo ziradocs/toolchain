@@ -382,7 +382,9 @@
     <w:p>
       <w:pPr>
         <w:pBdr>
+          <w:top w:val="single" w:sz="2" w:color="F2F2F2" w:space="9"></w:top>
           <w:left w:val="single" w:sz="64" w:color="F2F2F2"></w:left>
+          <w:bottom w:val="single" w:sz="2" w:color="F2F2F2" w:space="9"></w:bottom>
           <w:right w:val="single" w:sz="64" w:color="F2F2F2"></w:right>
         </w:pBdr>
         <w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"></w:shd>

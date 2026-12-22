@@ -173,8 +173,10 @@ func TestDOCXTableLayout_SuperficiesWideTableStaysAuto(t *testing.T) {
 	// Los anchos de autoajuste son una pista que Word recalcula. Cambiaron
 	// cuando el ancho mínimo de cada columna se empezó a medir al tamaño con
 	// que Word dibuja el cuerpo (antes se medía a 11 pt y Word dibujaba
-	// 12 pt; ver docxRenderedHalfPoints). Antes: [2391 2256 3069 1310].
-	if want := []int{2393, 2256, 3081, 1296}; !slicesEqual(tables[0].grid, want) {
+	// 12 pt; ver docxRenderedHalfPoints), y otra vez con wholeWordWidths:
+	// "Pendiente" no cabía en 1296 y LibreOffice la partía. Antes: [2391 2256
+	// 3069 1310] y [2393 2256 3081 1296].
+	if want := []int{2381, 2502, 2501, 1642}; !slicesEqual(tables[0].grid, want) {
 		t.Errorf("superficies widths = %v, want %v", tables[0].grid, want)
 	}
 	if !tables[1].fixed {
