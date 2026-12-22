@@ -14,6 +14,7 @@ import (
 	_ "image/gif"  // image.DecodeConfig de imágenes GIF
 	_ "image/jpeg" // image.DecodeConfig de imágenes JPEG
 	"image/png"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -111,6 +112,10 @@ type DOCXGenerator struct {
 	// lleva (los niveles del índice); finishDOCXPackage lo escribe, porque
 	// docxgo no escribe el interlineado de un estilo.
 	styleLines map[string]int
+	// borderFixes es lo que finishDOCXPackage le agrega a cada juego de
+	// bordes de párrafo escrito (w:space y w:between), porque docxgo no lo
+	// escribe (ver docx_borders.go).
+	borderFixes map[string]docxBorderFix
 }
 
 // runCtx es el contexto de la generación en curso, o Background fuera de
@@ -277,6 +282,7 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 
 	// Crear documento con docxgo v2
 	doc := docx.NewDocument()
+	g.borderFixes = nil
 	if err := g.applyPageGeometry(doc); err != nil {
 		return err
 	}
@@ -539,7 +545,9 @@ func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatt
 	case plan.hoistedBlock >= 0:
 		// Sigue siendo el Heading1 de su sección (el panel de navegación y
 		// el TOC lo leen), con el tamaño y el peso del título.
-		if err := g.renderHeadingParagraph(doc, plan.headingText, plan.headingAnchor, g.style.TitleSize, cssTitleLineHeight, g.style.TitleBold, 0, g.parseTwips(g.style.H1SpaceAfter)/2); err != nil {
+		// Sin la regla de h1: en el HTML el título elevado la pierde
+		// (.doc-title-block .doc-title).
+		if _, err := g.renderHeadingParagraph(doc, plan.headingText, plan.headingAnchor, g.style.TitleSize, cssTitleLineHeight, g.style.TitleBold, 0, g.parseTwips(g.style.H1SpaceAfter)/2); err != nil {
 			return err
 		}
 	case plan.omitTitle:
@@ -1398,44 +1406,66 @@ func sectionHeadingText(title string, num int) string {
 // nativo de Word: es lo que lee el panel de navegación y el campo TOC.
 // anchor es su id en el HTML, el destino de un link #anchor.
 func (g *DOCXGenerator) renderSectionHeading(doc domain.Document, text, anchor string) error {
-	return g.renderHeadingParagraph(doc, text, anchor, g.style.H1Size, cssH1LineHeight, g.style.H1Bold, g.parseTwips(g.style.H1SpaceBefore), g.parseTwips(g.style.H1SpaceAfter))
+	p, err := g.renderHeadingParagraph(doc, text, anchor, g.style.H1Size, cssH1LineHeight, g.style.H1Bold, g.parseTwips(g.style.H1SpaceBefore), g.parseTwips(g.style.H1SpaceAfter))
+	if err != nil {
+		return err
+	}
+	return g.setH1Rule(p)
+}
+
+// setH1Rule pone bajo el h1 p la regla del tema (H1Rule), como el
+// border-bottom de h1 en el CSS, con el aire de su padding-bottom. Va como
+// formato del párrafo y no en el estilo Heading1, porque el título elevado
+// al bloque de título también es Heading1 y en el HTML no lleva regla.
+func (g *DOCXGenerator) setH1Rule(p domain.Paragraph) error {
+	rule := g.style.H1Rule
+	if rule.Sz <= 0 {
+		return nil
+	}
+	b := domain.ParagraphBorders{Bottom: domain.BorderStyle{Style: rule.Style, Width: rule.Sz, Color: g.parseColor(rule.Color)}}
+	// El w:between igual: dos h1 seguidos quedan en una caja y sin él el
+	// primero perdería su regla.
+	if err := g.setParagraphBorders(p, b, docxBorderFix{space: docxBorderSpace{"bottom": rule.SpacePt}, betweenLikeBottom: true}); err != nil {
+		return fmt.Errorf("invalid heading rule: %w", err)
+	}
+	return nil
 }
 
 // renderHeadingParagraph es renderSectionHeading con el tamaño, la negrita y
 // el espacio antes y después dados: el encabezado elevado al bloque de título
 // lleva el tamaño y el peso del título.
-func (g *DOCXGenerator) renderHeadingParagraph(doc domain.Document, text, anchor, size string, lineHeight float64, bold bool, before, after int) error {
+func (g *DOCXGenerator) renderHeadingParagraph(doc domain.Document, text, anchor, size string, lineHeight float64, bold bool, before, after int) (domain.Paragraph, error) {
 	p, err := doc.AddParagraph()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	g.recordHeadingAnchor(p, anchor)
 
 	_ = p.SetStyle(domain.StyleIDHeading1)
 	if err := p.SetSpacingBefore(before); err != nil {
-		return fmt.Errorf("invalid spacing before: %w", err)
+		return nil, fmt.Errorf("invalid spacing before: %w", err)
 	}
 	if err := p.SetSpacingAfter(after); err != nil {
-		return fmt.Errorf("invalid spacing after: %w", err)
+		return nil, fmt.Errorf("invalid spacing after: %w", err)
 	}
 	if err := g.setHeadingLineSpacing(p, lineHeight, size); err != nil {
-		return err
+		return nil, err
 	}
 
 	r, err := p.AddRun()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	_ = r.SetText(text)
 	if err := r.SetSize(g.parseSize(size)); err != nil {
-		return fmt.Errorf("invalid font size: %w", err)
+		return nil, fmt.Errorf("invalid font size: %w", err)
 	}
 	_ = r.SetColor(g.parseColor(g.style.H1Color))
 	_ = r.SetFont(domain.Font{Name: g.style.HeadingFontFamily})
 	_ = r.SetBold(bold)
 
 	// TODO: Agregar bookmark para TOC
-	return nil
+	return p, nil
 }
 
 // setHeadingLineSpacing da a un título el interlineado de su nivel en el CSS
@@ -1785,6 +1815,11 @@ func (g *DOCXGenerator) renderHeadingWithImageAlts(doc domain.Document, text str
 
 	if err := g.renderHeadingInline(p, text, imageAlts, size, color, bold); err != nil {
 		return err
+	}
+	if level == 1 {
+		if err := g.setH1Rule(p); err != nil {
+			return err
+		}
 	}
 
 	// TODO: Agregar bookmark
@@ -2872,30 +2907,61 @@ func (g *DOCXGenerator) renderCode(doc domain.Document, elem *ast.CodeElement) e
 // más largo se deja partir, porque forzarlo dejaría media página en blanco.
 const codeBlockKeepTogetherMaxLines = 20
 
-// codeBlockPaddingTwips es el aire arriba y abajo del bloque, dentro del
-// fondo: el sombreado de párrafo cubre también su espaciado.
-const codeBlockPaddingTwips = 80
+// codeBlockMarginTwips es el espacio antes de la primera línea y después de
+// la última, afuera del fondo: Word no sombrea el espaciado de un párrafo
+// (antes de que el bloque llevara aire arriba y abajo, este espaciado era
+// lo único que lo separaba de lo de alrededor, y la banda gris quedaba
+// pegada al texto).
+const codeBlockMarginTwips = 80
 
 // codeBlockSidePadTwips es el aire a los lados, dentro del fondo. El
-// sombreado de un párrafo empieza donde empieza su texto y docxgo no escribe
-// el w:space de un borde, así que el aire es un borde del color del fondo, de
-// ese ancho, a cada lado: Word junta los bordes iguales de líneas seguidas y
-// el bloque se lee como una banda con el texto separado de su orilla. El
-// texto queda a codeBlockSidePadTwips del margen, que es donde empieza la
-// banda. No lleva además el borde fino del HTML: cada lado admite un solo
-// borde, y una caja con arriba y abajo saldría con sus lados fuera del orden
-// del esquema (docxgo escribe top, bottom, left, right).
+// sombreado de un párrafo empieza donde empieza su texto, así que el aire
+// es un borde del color del fondo, de ese ancho, a cada lado: el texto
+// queda a codeBlockSidePadTwips del margen, que es donde empieza la banda.
 const codeBlockSidePadTwips = 160
+
+// El aire arriba y abajo de pre en el CSS de core: padding de 0.9em sobre
+// su font-size de 0.92em del cuerpo (padding: 0.9em 1.1em; font-size:
+// 0.92em).
+const (
+	cssPreFontSizeEm = 0.92
+	cssPrePaddingVEm = 0.9
+)
+
+// codeBlockVerticalPad es el aire arriba y abajo de un bloque de código
+// sobre un cuerpo de bodyPt puntos (el padding de pre), como un borde
+// arriba y otro abajo del color del fondo: w:space (puntos enteros, hasta
+// 31) más el grosor del borde (octavos de punto, de 2 a 96), que se suman.
+// Con el cuerpo de professional (10.5pt) el padding es de 8.69pt: w:space
+// de 8 y un borde de 6 octavos, 8.75pt.
+func codeBlockVerticalPad(bodyPt float64) (spacePt, sz int) {
+	pad := cssPrePaddingVEm * cssPreFontSizeEm * bodyPt
+	spacePt = min(int(math.Floor(pad)), docxMaxBorderSpacePt)
+	sz = min(max(int(math.Round((pad-float64(spacePt))*8)), 2), 96)
+	return spacePt, sz
+}
 
 // renderCodeLines escribe un bloque de código como un párrafo por línea,
 // todos con el fondo CodeBlockBg del tema y sin espacio entre ellos, para
 // que se lean como una sola banda. Sin el fondo, el texto claro del tema
 // professional (D4D4D4, pensado para un fondo 1E1E1E) quedaba gris sobre
 // blanco.
+//
+// Cada línea lleva los mismos cuatro bordes, todos del color del fondo: a
+// los lados el aire horizontal (codeBlockSidePadTwips) y arriba y abajo el
+// vertical (codeBlockVerticalPad), con w:space. Word junta los párrafos
+// seguidos con bordes y sangrías iguales en una sola caja: dibuja el borde
+// de arriba sobre la primera línea y el de abajo bajo la última, sin nada
+// entre líneas, y el sombreado llega hasta los bordes, w:space incluido. Las
+// esquinas redondeadas y el borde fino del HTML (border-radius y border de
+// pre) no tienen equivalente en el sombreado y los bordes de un párrafo de
+// Word: el bloque sale como banda de esquinas rectas, y el código sigue
+// siendo texto editable (una tabla o un dibujo lo darían a costa de eso).
 func (g *DOCXGenerator) renderCodeLines(doc domain.Document, content string) error {
 	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
 	bg := g.parseColor(g.style.CodeBlockBg)
 	keepTogether := len(lines) <= codeBlockKeepTogetherMaxLines
+	padSpace, padSz := codeBlockVerticalPad(g.style.BodySizePt)
 
 	for i, line := range lines {
 		p, err := doc.AddParagraph()
@@ -2906,19 +2972,18 @@ func (g *DOCXGenerator) renderCodeLines(doc domain.Document, content string) err
 		if err := p.SetIndent(domain.Indentation{Left: codeBlockSidePadTwips, Right: codeBlockSidePadTwips}); err != nil {
 			return fmt.Errorf("invalid indent: %w", err)
 		}
-		pad := domain.BorderStyle{Style: domain.BorderSingle, Width: codeBlockSidePadTwips * 8 / 20, Color: bg}
-		if err := p.SetBorderLeft(pad); err != nil {
-			return fmt.Errorf("invalid code block padding: %w", err)
-		}
-		if err := p.SetBorderRight(pad); err != nil {
+		side := domain.BorderStyle{Style: domain.BorderSingle, Width: codeBlockSidePadTwips * 8 / 20, Color: bg}
+		edge := domain.BorderStyle{Style: domain.BorderSingle, Width: padSz, Color: bg}
+		borders := domain.ParagraphBorders{Top: edge, Left: side, Bottom: edge, Right: side}
+		if err := g.setParagraphBorders(p, borders, docxBorderFix{space: docxBorderSpace{"top": padSpace, "bottom": padSpace}}); err != nil {
 			return fmt.Errorf("invalid code block padding: %w", err)
 		}
 		before, after := 0, 0
 		if i == 0 {
-			before = codeBlockPaddingTwips
+			before = codeBlockMarginTwips
 		}
 		if i == len(lines)-1 {
-			after = codeBlockPaddingTwips
+			after = codeBlockMarginTwips
 		}
 		if err := p.SetSpacingBefore(before); err != nil {
 			return fmt.Errorf("invalid spacing before: %w", err)

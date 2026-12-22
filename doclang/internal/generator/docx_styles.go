@@ -107,6 +107,9 @@ type DOCXStyle struct {
 	// --doclang-toc-break-after, sí; con ella, solo con page, always, left,
 	// right, recto o verso.
 	TOCBreakAfter bool
+	// H1Rule es la regla bajo cada h1 (--doclang-h1-border y
+	// --doclang-h1-border-color, ver themeH1Rule); Sz 0 es sin regla.
+	H1Rule docxRule
 
 	// Avisos (bloques especiales), uno por tipo. Un tipo desconocido usa
 	// el de info.

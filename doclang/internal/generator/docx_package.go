@@ -27,7 +27,7 @@ import (
 //     EmbedFonts, las fuentes incrustadas, su relación, su tipo de contenido
 //     y w:embedTrueTypeFonts en settings.xml (ver docx_fonts.go).
 //
-// Las partes conservan su orden; las nuevas van al final.
+// Las partes y sus elementos salen en un orden fijo (docx_reproducible.go).
 func (g *DOCXGenerator) finishDOCXPackage(data []byte) ([]byte, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -64,6 +64,13 @@ func (g *DOCXGenerator) finishDOCXPackage(data []byte) ([]byte, error) {
 			}
 		}
 		parts["word/styles.xml"] = restoreStyleSizes(parts["word/styles.xml"], g.styleSizes)
+	}
+
+	// El aire y el orden de los bordes de párrafo (docx_borders.go).
+	for name, data := range parts {
+		if docxRunPart(name) {
+			parts[name] = fixParagraphBorders(data, g.borderFixes, func(msg string) { g.logger.Warn(msg) })
+		}
 	}
 
 	if len(g.styleLines) > 0 {
@@ -114,23 +121,34 @@ func (g *DOCXGenerator) finishDOCXPackage(data []byte) ([]byte, error) {
 		parts["word/settings.xml"] = settings
 	}
 
-	var out bytes.Buffer
-	zw := zip.NewWriter(&out)
-	write := func(name string, method uint16, b []byte) error {
-		w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: method})
-		if err != nil {
-			return err
-		}
-		_, err = w.Write(b)
-		return err
-	}
+	// Orden fijo de los elementos y de las partes, y entradas sin fecha: la
+	// misma entrada da los mismos bytes (ver docx_reproducible.go).
+	methods := map[string]uint16{}
 	for _, f := range order {
-		if err := write(f.Name, f.Method, parts[f.Name]); err != nil {
-			return nil, err
-		}
+		methods[f.Name] = f.Method
 	}
 	for _, name := range added {
-		if err := write(name, zip.Deflate, parts[name]); err != nil {
+		methods[name] = zip.Deflate
+	}
+	names := make([]string, 0, len(methods))
+	for name := range methods {
+		names = append(names, name)
+		if out, ok := canonicalDOCXPart(name, parts[name]); ok {
+			parts[name] = out
+		} else {
+			g.logger.Warn("DOCX: " + name + " has an unexpected shape; its element order is left as docxgo wrote it")
+		}
+	}
+	slices.SortFunc(names, docxPartOrder)
+
+	var out bytes.Buffer
+	zw := zip.NewWriter(&out)
+	for _, name := range names {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: methods[name]})
+		if err != nil {
+			return nil, err
+		}
+		if _, err := w.Write(parts[name]); err != nil {
 			return nil, err
 		}
 	}
@@ -283,8 +301,13 @@ func setStyleLineSpacing(styles []byte, lines map[string]int) []byte {
 // tomaría el tamaño del cuerpo.
 func restoreStyleSizes(styles []byte, sizes map[string]int) []byte {
 	s := string(styles)
-	for id, size := range sizes {
-		if size != docxgoDefaultSize {
+	ids := make([]string, 0, len(sizes))
+	for id := range sizes {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		if sizes[id] != docxgoDefaultSize {
 			continue
 		}
 		i := strings.Index(s, `w:styleId="`+id+`"`)
