@@ -334,16 +334,17 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 		return fmt.Errorf("error rendering frontmatter: %w", err)
 	}
 
-	// header:/footer: nativos de Word (issue #117): a diferencia de HTML/PDF,
-	// DOCX nunca tuvo chrome propio, así que opts.HeaderFooter == nil no
-	// necesita ningún fallback legado.
-	if err := g.renderHeaderFooter(doc, opts.HeaderFooter, astDoc.FrontMatter.BuildVariables()); err != nil {
-		return fmt.Errorf("error rendering header/footer: %w", err)
+	// header:/footer: nativos de Word (issue #117) y watermark (issue #179)
+	// de la primera sección, que es también la del título y el índice. A
+	// diferencia de HTML/PDF, DOCX nunca tuvo chrome propio, así que
+	// opts.HeaderFooter == nil no necesita ningún fallback legado.
+	chromes, chromeOf := g.planChrome(astDoc, opts.HeaderFooter)
+	firstSection, err := doc.DefaultSection()
+	if err != nil {
+		return fmt.Errorf("failed to get default section: %w", err)
 	}
-
-	// Watermark (issue #179): rasterizado, ver renderWatermark.
-	if err := g.renderWatermark(doc, opts.Watermark, astDoc.FrontMatter.BuildVariables()); err != nil {
-		return fmt.Errorf("error rendering watermark: %w", err)
+	if err := g.renderSectionChrome(firstSection, chromes[0], opts.Watermark, len(chromes) > 1); err != nil {
+		return err
 	}
 
 	// Renderizar TOC (opts.TOC, issue #115 follow-up: antes se emitía
@@ -384,6 +385,15 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 		}
 		if numbered {
 			sectionNum++
+		}
+
+		// La sección que sigue lleva otro encabezado: sección de Word nueva,
+		// que ya empieza hoja.
+		if i < len(astDoc.ContentBlocks)-1 && chromeOf[i+1] != chromeOf[i] {
+			if err := g.startChromeSection(doc, chromes[chromeOf[i+1]], opts.Watermark); err != nil {
+				return err
+			}
+			continue
 		}
 
 		// Page break entre secciones (opts.PageBreaks), mismo punto del
@@ -628,54 +638,45 @@ type docxParagraphAdder interface {
 }
 
 // renderHeaderFooter escribe el header/footer nativo de Word (issue #117)
-// vía section.Header(domain.HeaderDefault)/Footer(domain.FooterDefault).
-// hf == nil (nunca hubo `header:`/`footer:` en el front matter) no escribe
-// nada — a diferencia de HTML/PDF, DOCX nunca tuvo chrome propio, así que
-// no hay ningún fallback legado que preservar acá.
+// de una sección, vía section.Header(domain.HeaderDefault)/
+// Footer(domain.FooterDefault). Sin `header:`/`footer:` en el front matter no
+// escribe nada — a diferencia de HTML/PDF, DOCX nunca tuvo chrome propio, así
+// que no hay ningún fallback legado que preservar acá.
 //
-// Solo Text y PageNumbers se traducen a este backend: Logo/Border/Height/
-// Background no tienen equivalente en la superficie que expone
-// domain.Section (PageSize/Margins/Orientation/Columns/Header/Footer, ver
-// github.com/mmonterroca/docxgo/v2/domain/section.go) — no hay una API de
-// bordes o imágenes de página que envolver, así que se omiten en vez de
-// fingir soportarlos.
-//
-// layout_defaults tampoco aplica: un section.Header/Footer de Word es
-// global para toda la sección (no hay noción de "el bloque que abre esta
-// página" al momento de generar el documento, igual que en el backend de
-// PDF — ver pdfChromeZonesHTML), así que solo se lee el header/footer
-// GLOBAL del front matter.
-func (g *DOCXGenerator) renderHeaderFooter(doc domain.Document, hf *ast.HeaderFooterConfig, variables map[string]interface{}) error {
-	if hf == nil {
-		return nil
-	}
-
-	section, err := doc.DefaultSection()
-	if err != nil {
-		return fmt.Errorf("failed to get default section: %w", err)
-	}
-
-	if hf.Header != nil && hf.Header.Enabled {
+// Se traducen Text, PageNumbers y Logo (renderLogoHeader). Border/Height/
+// Background no tienen equivalente en la superficie que expone domain.Section
+// (PageSize/Margins/Orientation/Columns/Header/Footer, ver
+// github.com/mmonterroca/docxgo/v2/domain/section.go), así que se omiten en
+// vez de fingir soportarlos. El alto del encabezado lo pone su contenido: uno
+// más alto que el margen empuja al cuerpo.
+func (g *DOCXGenerator) renderHeaderFooter(section domain.Section, chrome docxChrome, variables map[string]interface{}) error {
+	if chrome.Header != nil && chrome.Header.Enabled {
 		header, err := section.Header(domain.HeaderDefault)
 		if err != nil {
 			return fmt.Errorf("failed to get header: %w", err)
 		}
-		if err := renderHeaderFooterZones(header, hf.Header.Text, variables); err != nil {
-			return fmt.Errorf("failed to render header text: %w", err)
+		if chrome.logo != nil {
+			if err := g.renderLogoHeader(header, chrome.Header.Text, chrome.logo, variables); err != nil {
+				return fmt.Errorf("failed to render header logo: %w", err)
+			}
+		} else {
+			if err := renderHeaderFooterZones(header, chrome.Header.Text, variables); err != nil {
+				return fmt.Errorf("failed to render header text: %w", err)
+			}
+			g.setRunsFont(header.Paragraphs(), domain.StyleIDHeader)
 		}
-		g.setRunsFont(header.Paragraphs(), domain.StyleIDHeader)
 	}
 
-	if hf.Footer != nil && hf.Footer.Enabled {
+	if chrome.Footer != nil && chrome.Footer.Enabled {
 		footer, err := section.Footer(domain.FooterDefault)
 		if err != nil {
 			return fmt.Errorf("failed to get footer: %w", err)
 		}
-		if err := renderHeaderFooterZones(footer, hf.Footer.Text, variables); err != nil {
+		if err := renderHeaderFooterZones(footer, chrome.Footer.Text, variables); err != nil {
 			return fmt.Errorf("failed to render footer text: %w", err)
 		}
-		if hf.Footer.PageNumbers != nil && hf.Footer.PageNumbers.Enabled {
-			if err := renderFooterPageNumbers(footer, hf.Footer.PageNumbers, variables, g.opts.SkipFieldUpdateOnOpen); err != nil {
+		if chrome.Footer.PageNumbers != nil && chrome.Footer.PageNumbers.Enabled {
+			if err := renderFooterPageNumbers(footer, chrome.Footer.PageNumbers, variables, g.opts.SkipFieldUpdateOnOpen); err != nil {
 				return fmt.Errorf("failed to render footer page numbers: %w", err)
 			}
 		}
@@ -719,7 +720,7 @@ func docxChromeHalfPoints() int {
 
 // renderWatermark rasteriza cfg (issue #179) a un PNG a tamaño de página
 // completo y lo ancla como imagen flotante DETRÁS del texto, en el header
-// del documento — docxgo no expone w:pict/VML (el mecanismo nativo de
+// de la sección — docxgo no expone w:pict/VML (el mecanismo nativo de
 // Word para un watermark de texto vectorial), así que rasterizar es la
 // única forma de llegar a un resultado visualmente equivalente. La
 // tipografía sale de la fuente Go Regular embebida (ver
@@ -728,15 +729,13 @@ func docxChromeHalfPoints() int {
 //
 // El tamaño sale de section.PageSize() (twips), la misma geometría
 // que usa Word y que se resuelve al crear el documento.
-func (g *DOCXGenerator) renderWatermark(doc domain.Document, cfg *ast.WatermarkConfig, variables map[string]interface{}) error {
+//
+// Va en el header de cada sección del documento: uno propio no hereda la
+// marca del de la sección anterior.
+func (g *DOCXGenerator) renderWatermark(section domain.Section, cfg *ast.WatermarkConfig, variables map[string]interface{}) error {
 	rw, ok := renderer.ResolveWatermark(cfg, variables)
 	if !ok {
 		return nil
-	}
-
-	section, err := doc.DefaultSection()
-	if err != nil {
-		return fmt.Errorf("failed to get default section: %w", err)
 	}
 
 	// dpi es la resolución de RASTERIZADO (independiente del tamaño de
@@ -792,6 +791,7 @@ func (g *DOCXGenerator) renderWatermark(doc domain.Document, cfg *ast.WatermarkC
 // (ver domain/paragraph.go) — sin eso no hay forma de poner las tres zonas
 // en una sola línea como hacen HTML/PDF, así que cada una ocupa su propia
 // línea; limitación documentada del backend DOCX, no un recorte de este PR.
+// Un encabezado con logo sí las pone en una fila (ver renderLogoHeader).
 func renderHeaderFooterZones(target docxParagraphAdder, text *ast.HeaderFooterText, variables map[string]interface{}) error {
 	if text == nil {
 		return nil

@@ -23,6 +23,8 @@ import (
 //   - El índice con un párrafo por entrada (docxgo escribe el resultado de un
 //     campo dentro de un solo párrafo; ver renderTOC) y, si el tema lo pide,
 //     el salto de página después de él (addTOCPageBreak).
+//   - El aire de las imágenes en línea del encabezado (ver
+//     zeroInlineImageMargins).
 //   - La tabla de fuentes (docxgo la deja fija con Calibri) y, con
 //     EmbedFonts, las fuentes incrustadas, su relación, su tipo de contenido
 //     y w:embedTrueTypeFonts en settings.xml (ver docx_fonts.go).
@@ -64,6 +66,12 @@ func (g *DOCXGenerator) finishDOCXPackage(data []byte) ([]byte, error) {
 			}
 		}
 		parts["word/styles.xml"] = restoreStyleSizes(parts["word/styles.xml"], g.styleSizes)
+	}
+
+	for name, data := range parts {
+		if strings.HasPrefix(name, "word/header") {
+			parts[name] = zeroInlineImageMargins(data)
+		}
 	}
 
 	if len(g.styleLines) > 0 {
@@ -138,6 +146,14 @@ func (g *DOCXGenerator) finishDOCXPackage(data []byte) ([]byte, error) {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+// zeroInlineImageMargins declara en cero el aire alrededor de las imágenes en
+// línea de un encabezado (el logo). docxgo no escribe distL ni distR; Word los
+// toma como 0, pero LibreOffice les da 1/8 de pulgada y el logo salía corrido
+// y recortado contra su celda.
+func zeroInlineImageMargins(header []byte) []byte {
+	return bytes.ReplaceAll(header, []byte("<wp:inline>"), []byte(`<wp:inline distT="0" distB="0" distL="0" distR="0">`))
 }
 
 // docxgoDefaultSize es el tamaño por defecto de docxgo (11pt): un run o un
