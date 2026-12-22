@@ -44,6 +44,8 @@ func maxGlyphEm(g string) float64 {
 	switch {
 	case r >= 0x1F000: // emoji
 		return 1.4
+	case r >= 0xFF01 && r <= 0xFF60: // letras y cifras de ancho completo
+		return 1.05
 	case strings.ContainsRune("mwMW@%ÆŒæœ©®½¼¾—…‰™ЖМФШЩЫЮжмфшщыюΜΦΨΩφψω", r):
 		return 1.05
 	case strings.ContainsRune("+=<>~^#|&¬±×÷", r):
@@ -143,7 +145,9 @@ func eachWord(glyphs []pdfGlyph, f func(from, to int, em float64)) {
 // breaksBefore dice si Chromium puede cortar entre los grafemas i-1 e i, sin
 // espacio de por medio: tras un guion o un "?", y entre los caracteres de una
 // escritura que no separa las palabras. Comprobado en cajas de margen de
-// Chromium 152; ahí no corta en "/", "." ni "_".
+// Chromium 152; ahí no corta en "/", "." ni "_". El tailandés y sus vecinos
+// los corta por palabras de su diccionario, cortas para cualquier zona: se
+// dan por cortables en cualquier letra para no partirlas a media palabra.
 func breaksBefore(glyphs []pdfGlyph, i int) bool {
 	at := func(i int) rune {
 		switch {

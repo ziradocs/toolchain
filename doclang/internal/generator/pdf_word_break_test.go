@@ -49,6 +49,7 @@ func TestPDFZones_BreaksOnlyWideWords(t *testing.T) {
 		{"abcdefghijklmnopqe\u0301r", "", `"abcdefghijklmno` + zw + `pqe\301 r"`, 2},
 		{"abcdefghijklmnoe\u0301e\u0301", "", `"abcdefghijklmno` + zw + `e\301 e\301 "`, 2},
 		{"abcdefghijklmno👩\u200d💻", "", `"abcdefghijklmno` + zw + `\1f469 \200d \1f4bb "`, 2},
+		{"ＡＢＣＤＥＦＧＨＩＪＫ", "", `"` + strings.Trim(cssString("ＡＢＣＤＥＦＧＨＩ"), `"`) + zw + strings.Trim(cssString("ＪＫ"), `"`) + `"`, 2},
 		// Chromium ya corta tras el guion y entre ideogramas.
 		{"www.empresa-ejemplo.com.mx", "", `"www.empresa-ejemplo.com.mx"`, 2},
 		{"漢字仮名交文章漢字漢字漢字。", "", cssString("漢字仮名交文章漢字漢字漢字。"), 2},
