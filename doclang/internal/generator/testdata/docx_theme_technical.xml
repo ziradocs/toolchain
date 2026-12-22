@@ -442,12 +442,14 @@
         <w:spacing w:before="80" w:after="80" w:line="330" w:lineRule="atLeast"></w:spacing>
         <w:ind w:left="160" w:right="160"></w:ind>
       </w:pPr>
+      <w:bookmarkStart w:id="1" w:name="_Code1_go"></w:bookmarkStart>
       <w:r>
         <w:rPr>
           <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"></w:rFonts>
         </w:rPr>
         <w:t>package main</w:t>
       </w:r>
+      <w:bookmarkEnd w:id="1"></w:bookmarkEnd>
     </w:p>
     <w:p>
       <w:pPr>

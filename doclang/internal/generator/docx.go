@@ -102,6 +102,9 @@ type DOCXGenerator struct {
 	// docx_hyperlinks.go).
 	anchorLinks   []docxAnchorLink
 	anchorTargets []docxAnchorTarget
+	// codeMarks son los bloques de código escritos, en orden de documento,
+	// para markCodeBlocks (ver docx_code_marks.go).
+	codeMarks []docxCodeMark
 	// tocEntries son las entradas del índice escrito, que finishDOCXPackage
 	// reparte en un párrafo por entrada (ver renderTOC); nil sin índice.
 	tocEntries []TOCEntry
@@ -235,6 +238,7 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	g.opts = opts
 	g.unavailable = unavailableCollector{}
 	g.anchorLinks, g.anchorTargets = nil, nil
+	g.codeMarks = nil
 	g.headingInner = nil
 	g.lastTableSpacer = nil
 	g.logger.Info("DOCX", "Building DOCX document...")
@@ -430,7 +434,7 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 
 	// Los links internos apuntan al marcador de su encabezado, que docxgo
 	// asigna al guardar (ver docx_hyperlinks.go).
-	g.resolveAnchorLinks(doc)
+	g.markCodeBlocks(g.resolveAnchorLinks(doc))
 
 	// Guardar documento. docxgo arma el paquete en memoria y
 	// finishDOCXPackage le agrega lo que docxgo no escribe (interlineado
@@ -2899,7 +2903,7 @@ func (g *DOCXGenerator) renderCode(doc domain.Document, elem *ast.CodeElement) e
 		_ = r.SetFont(domain.Font{Name: g.style.CodeFontFamily})
 	}
 
-	if err := g.renderCodeLines(doc, elem.Content); err != nil {
+	if err := g.renderCodeLines(doc, elem.Language, elem.Content); err != nil {
 		return err
 	}
 
@@ -2977,7 +2981,9 @@ func codeBlockVerticalPad(bodyPt float64) (spacePt, sz int) {
 // pre) no tienen equivalente en el sombreado y los bordes de un párrafo de
 // Word: el bloque sale como banda de esquinas rectas, y el código sigue
 // siendo texto editable (una tabla o un dibujo lo darían a costa de eso).
-func (g *DOCXGenerator) renderCodeLines(doc domain.Document, content string) error {
+//
+// language no se ve: queda en un marcador (ver docx_code_marks.go).
+func (g *DOCXGenerator) renderCodeLines(doc domain.Document, language, content string) error {
 	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
 	bg := g.parseColor(g.style.CodeBlockBg)
 	keepTogether := len(lines) <= codeBlockKeepTogetherMaxLines
@@ -3000,6 +3006,7 @@ func (g *DOCXGenerator) renderCodeLines(doc domain.Document, content string) err
 		}
 		before, after := 0, 0
 		if i == 0 {
+			g.codeMarks = append(g.codeMarks, docxCodeMark{para: p, language: language})
 			before = codeBlockMarginTwips
 		}
 		if i == len(lines)-1 {
@@ -4910,7 +4917,7 @@ func (g *DOCXGenerator) renderCodeGroup(doc domain.Document, elem *ast.CodeGroup
 		}
 
 		// Bloque de código, con el mismo fondo que un bloque suelto.
-		if err := g.renderCodeLines(doc, block.Content); err != nil {
+		if err := g.renderCodeLines(doc, block.Language, block.Content); err != nil {
 			return err
 		}
 	}
