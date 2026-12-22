@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -34,7 +35,11 @@ import (
 // área de texto, o el de la caja si va dentro de un aviso o una cita), la
 // tabla lo rebasaría con seguridad, aunque fuera solo hacia el margen, y
 // pasa a ancho fijo con el reparto de docxTextMeter.fixedColumnWidths. Una
-// tabla dudosa se queda como estaba.
+// tabla dudosa se queda en autoajuste.
+//
+// En autoajuste los anchos escritos también importan: LibreOffice los toma
+// como la verdad. Si alguno no alcanza para una palabra que se puede
+// proteger, se reparten de nuevo (ver docxTextMeter.wholeWordWidths).
 
 // docxGlyphAdvance es el avance de cada carácter ASCII imprimible (de U+0020
 // a U+007E), en centésimas de em, normal y en negrita.
@@ -85,6 +90,11 @@ const (
 	// angosta (Calibri mide cerca de 8 % menos) haría pasar a fijo una tabla
 	// que con autoajuste cabía. Una monoespaciada se mide exacta.
 	docxFitLowerBound = 0.90
+
+	// docxSubstituteFactor es cuánto más ancha que la del tema puede ser la
+	// fuente con que se dibuja de verdad si la del tema no está: Noto Sans, la
+	// sustituta de Segoe UI en LibreOffice para Linux, mide hasta 8 % más.
+	docxSubstituteFactor = 1.08
 
 	// docxMonoEm es el avance de una fuente monoespaciada (Courier New, Menlo,
 	// DejaVu Sans Mono y casi todas miden 0.6 em); docxConsolasEm, el de
@@ -147,11 +157,13 @@ type docxStyledRune struct {
 // docxTextMeter mide texto de tabla como lo dibuja Word: con la tabla de
 // avances (o el ancho fijo de una monoespaciada) y al tamaño que Word usa de
 // verdad. Las medidas son en twips. Con lower, el texto en fuente
-// proporcional se mide con docxFitLowerBound.
+// proporcional se mide con docxFitLowerBound; con substitute, con
+// docxSubstituteFactor.
 type docxTextMeter struct {
 	bodyEm, codeEm     float64 // twips por em del cuerpo y del código en línea
 	bodyMono, codeMono float64 // avance de la monoespaciada en em, o 0
 	lower              bool
+	substitute         bool
 }
 
 func (g *DOCXGenerator) docxTableMeter() docxTextMeter {
@@ -185,8 +197,11 @@ func (m docxTextMeter) advance(r rune, kind docxTextKind) float64 {
 }
 
 func (m docxTextMeter) proportionalFactor() float64 {
-	if m.lower {
+	switch {
+	case m.lower:
 		return docxFitLowerBound
+	case m.substitute:
+		return docxSubstituteFactor
 	}
 	return 1
 }
@@ -288,14 +303,49 @@ func (m docxTextMeter) whole(rs []docxStyledRune) float64 {
 	return w
 }
 
-// docxHeaderRunes es el texto de un encabezado tal como sale (todo en
-// negrita, sin Markdown en línea; ver renderTable).
+// docxInlineSyntax son los patrones del Markdown en línea, solo para saber
+// qué tramos reconoce el DOCX: no se usa su apply.
+var docxInlineSyntax = sync.OnceValue(func() []docxInlinePattern {
+	return (&DOCXGenerator{}).docxInlinePatterns()
+})
+
+// docxHeaderRunes es el texto que se ve de un encabezado, con su estilo: todo
+// en negrita menos el código (ver renderTable). Solo los tramos que el DOCX
+// reconoce como Markdown se leen sin marcas (docxCellRunes); lo demás sale
+// tal cual y así se mide: "__init__", "Costo [USD]" y "2**3" ocupan todos sus
+// caracteres.
 func docxHeaderRunes(header string) []docxStyledRune {
 	var out []docxStyledRune
-	for _, r := range docxUnescapeDelimiters(header) {
-		out = append(out, docxStyledRune{r, docxTextBold})
+	for _, seg := range docxInlineSegments(header, docxInlineSyntax()) {
+		text := header[seg.start:seg.end]
+		if seg.pattern < 0 {
+			for _, r := range docxUnescapeDelimiters(text) {
+				out = append(out, docxStyledRune{r, docxTextBold})
+			}
+			continue
+		}
+		if docxInlineSyntax()[seg.pattern].emphasis {
+			out = append(out, docxHeaderRunes(seg.inner)...)
+			continue
+		}
+		for _, sr := range docxCellRunes(text) {
+			if sr.kind == docxTextPlain {
+				sr.kind = docxTextBold
+			}
+			out = append(out, sr)
+		}
 	}
 	return out
+}
+
+// docxHeaderText es el texto que se ve de un encabezado, sin las marcas del
+// Markdown en línea: el que cuenta para el ancho de su columna.
+func docxHeaderText(header string) string {
+	var b strings.Builder
+	for _, sr := range docxHeaderRunes(header) {
+		b.WriteRune(sr.r)
+	}
+	return b.String()
 }
 
 // docxCellAutolink es un autolink de CommonMark (<https://...>): sale el
@@ -448,6 +498,57 @@ func (m docxTextMeter) fixedColumnWidths(elem *ast.TableElement, numCols, availa
 	return docxSpreadColumns(docxColumnWeights(elem, numCols), mins, available)
 }
 
+// wholeWordWidths corrige los anchos de una tabla con autoajuste (widths, los
+// de docxTableColumnWidths) cuando dejan partida una palabra que cabe en otro
+// reparto. La tabla sigue en autoajuste.
+//
+// Word ensancha solo la columna de una palabra que no cabe, pero LibreOffice
+// respeta el ancho escrito y la parte. docxTableColumnWidths cuenta
+// caracteres, del lado holgado: en una tabla de seis columnas su suma no
+// cabía, la última columna perdía toda su protección y salía "Implementad/o:"
+// aunque, medidas, las palabras de las seis cabían.
+//
+// Se comparan los anchos que ya había con los de fixedColumnWidths, medidos
+// con la fuente del tema y con una sustituta más ancha (docxSubstituteFactor):
+// donde no está Segoe UI, LibreOffice dibuja con otra, y un reparto justo para
+// la del tema partía palabras que antes salían enteras. Gana el que parte
+// menos palabras contando las dos medidas; si empatan, el que ya había. A una
+// columna le puede faltar la holgura que docxCellPaddingTwips tiene sobre el
+// relleno del XML sin partir nada.
+func (m docxTextMeter) wholeWordWidths(elem *ast.TableElement, numCols, available int, widths []int) []int {
+	wide := m
+	wide.substitute = true
+	meters := []docxTextMeter{wide, m}
+	needs := make([][]int, numCols) // de cada palabra protegible, por columna
+	for _, meter := range meters {
+		meter.protectedNeeds(elem, numCols, available, func(j, need int) {
+			needs[j] = append(needs[j], need-(docxCellPaddingTwips-docxCellTextPadTwips))
+		})
+	}
+	broken := func(ws []int) int {
+		n := 0
+		for j, w := range ws {
+			for _, need := range needs[j] {
+				if w < need {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	best, fewest := widths, broken(widths)
+	for _, meter := range meters {
+		if fewest == 0 {
+			break
+		}
+		ws := meter.fixedColumnWidths(elem, numCols, available)
+		if n := broken(ws); n < fewest {
+			best, fewest = ws, n
+		}
+	}
+	return best
+}
+
 // fixedColumnNeeds es, por columna, el ancho que deja entera su pieza
 // protegible más ancha (docxColumnNeed), y nunca menos que el piso: los
 // márgenes de la celda y un em a 12 pt (docxFixedMinColumnTwips), o la parte
@@ -463,14 +564,23 @@ func (m docxTextMeter) fixedColumnWidths(elem *ast.TableElement, numCols, availa
 // columna sin piezas protegibles pide el piso.
 func (m docxTextMeter) fixedColumnNeeds(elem *ast.TableElement, numCols, available int) []int {
 	floor := min(docxFixedMinColumnTwips, available/numCols)
-	limit := min(available/2, 2*available/numCols)
 	needs := make([]int, numCols)
 	for j := range needs {
 		needs[j] = floor
 	}
+	m.protectedNeeds(elem, numCols, available, func(j, need int) {
+		needs[j] = max(needs[j], need)
+	})
+	return needs
+}
+
+// protectedNeeds llama a visit con la columna y el need de cada pieza
+// protegible de la tabla (ver fixedColumnNeeds), una vez por aparición.
+func (m docxTextMeter) protectedNeeds(elem *ast.TableElement, numCols, available int, visit func(j, need int)) {
+	limit := min(available/2, 2*available/numCols)
 	take := func(j int, w float64) {
 		if n := docxColumnNeed(w); n <= limit {
-			needs[j] = max(needs[j], n)
+			visit(j, n)
 		}
 	}
 	for j, h := range elem.Headers {
@@ -489,7 +599,6 @@ func (m docxTextMeter) fixedColumnNeeds(elem *ast.TableElement, numCols, availab
 			}
 		}
 	}
-	return needs
 }
 
 // docxColumnNeed es el ancho de una columna donde un texto de w twips cabe
