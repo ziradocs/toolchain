@@ -46,9 +46,6 @@ const (
 	pdfChromeLineIn = 12.0 / 96
 	// pdfChromeMaxLines es el tope de renglones de una zona.
 	pdfChromeMaxLines = 6
-	// pdfMarginMaxShare es hasta qué parte del alto de la hoja puede crecer
-	// un margen por su contenido.
-	pdfMarginMaxShare = 0.3
 	// pdfRemoteLogoAspect es la proporción que se reserva para un logo
 	// remoto (--allow-remote-images), que nadie midió antes de imprimir.
 	pdfRemoteLogoAspect = 4.0
@@ -63,12 +60,8 @@ type pdfHeaderLogo struct {
 // loadPDFHeaderLogo resuelve el logo con la política de las demás imágenes
 // del PDF: uno remoto no se pide sin --allow-remote-images, y uno local se
 // lee confinado a AssetRoot. Uno que falta, queda fuera de la raíz o no se
-// puede medir se omite con un aviso y se reporta como no disponible. Devuelve
-// nil si no hay logo que dibujar.
+// puede medir se omite con un aviso, se reporta como no disponible y da nil.
 func loadPDFHeaderLogo(logo *ast.LogoConfig, variables map[string]interface{}, contentWidthIn float64, ctx *renderer.RenderContext, opts GeneratorOptions, unavailable *unavailableCollector, logger util.Logger) *pdfHeaderLogo {
-	if logo == nil {
-		return nil
-	}
 	fail := func(format string, args ...interface{}) *pdfHeaderLogo {
 		if format != "" {
 			logger.Warn("[IMAGE] header logo %q "+format, append([]interface{}{logo.Source}, args...)...)
@@ -218,7 +211,8 @@ func pdfPageName(variant int) string { return "doclang-page-" + strconv.Itoa(var
 
 // writePDFMargin escribe el margen de un lado (edge es "top" o "bottom") y
 // sus tres cajas. El margen crece si su contenido no cabe, como lo hace Word
-// con el encabezado; si cabe, queda el del documento.
+// con el encabezado; si cabe, queda el del documento. Lo más que puede pedir
+// son unos 5 cm: headerLogoMaxIn y pdfChromeMaxLines lo acotan.
 func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.PDFOptions, margin float64, color string, logger util.Logger) {
 	margin = max(margin, 0)
 	total := max(page.PaperWidth-max(page.MarginLeft, 0)-max(page.MarginRight, 0), 0)
@@ -291,8 +285,7 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 		height = max(height, h)
 	}
 	if height > 0 {
-		need := min(height+2*pdfMarginPadIn, page.PaperHeight*pdfMarginMaxShare)
-		margin = max(margin, need)
+		margin = max(margin, height+2*pdfMarginPadIn)
 	}
 	fmt.Fprintf(b, "  margin-%s: %s;\n", edge, cssInches(margin))
 

@@ -307,26 +307,36 @@ hit a real limit of their own backend:
   `.document-page` containers HTML paginates into, which is not
   necessarily the same as how many sheets a browser's print dialog would
   actually produce for that content.
-- **PDF.** Chromium's print header/footer is one template for the *entire*
-  PDF, decided once before any page exists — `layout_defaults` has no
-  effect (there's no per-page config to select from at that point), only
-  the top-level `header:`/`footer:` apply. `{{current}}`/`{{total}}` are
-  real: they resolve to Chromium's own page-number counters, not a static
-  count. `height`/`background`/`logo`/`border` have no effect: Chromium's
-  print API reserves header/footer space from the page's own top/bottom
-  margins (`page.margins`), not from anything declared under `header`/
-  `footer`, and doesn't expose a logo-image or border primitive for its
-  print header/footer at all — bump `page.margins.top`/`bottom` if you
-  need more room, not `header.height`.
-- **DOCX.** Same PDF-style limitation on `layout_defaults` (Word sections
-  are global, not per-page-block). `{{current}}`/`{{total}}` are also
-  real — Word's native page-number fields, recalculated on open/print, not
-  a static count. `logo`/`border`/`height`/`background` have no DOCX
-  equivalent and are silently ignored — `docxgo` (the underlying library)
-  exposes no page-border or page-chrome-image API to map them onto. Each
-  non-empty `text:` zone (`left`/`center`/`right`) becomes its own
-  aligned paragraph rather than one line, since Word's default header/
-  footer style has no tab stops to place three zones side by side.
+- **PDF.** `header`, `footer`, `text`, `page_numbers` and `logo` are drawn in
+  the page margins, on every page. `{{current}}`/`{{total}}` are real: they
+  are Chromium's own page counters, not a static count. `layout_defaults`
+  applies: when a section's header or footer differs from the one before it,
+  that section starts on a new page, so `layout_defaults.title.header:
+  {enabled: false}` gives a cover without a header. The title block and the
+  table of contents come before the first section and take its header. The
+  count is not restarted: a cover without a footer is still page 1.
+  A `logo` (PNG, JPEG, GIF, WebP or SVG) sits at the edge of its `position`
+  with that zone's text next to it, or above the text when centered.
+  `logo.height` takes `cm`, `mm`, `in`, `pt`, `px` or `rem` (default 10mm);
+  it is capped at 25mm and a quarter of the text width, keeping its
+  proportions. The page's top margin grows if the logo or a long text doesn't
+  fit in it; text longer than 6 lines is cut, with a warning. With a logo or
+  differing headers the text uses the theme's font. `header.height`,
+  `background` and `border` have no effect; use `page.margins.top`/`bottom`
+  if you need more room.
+- **DOCX.** Same rules as PDF for `logo` and `layout_defaults` (each change of
+  header starts a new Word section on a new page). `{{current}}`/`{{total}}`
+  are Word's native page-number fields. `border`/`height`/`background` have
+  no DOCX equivalent and are silently ignored. Without a logo, each non-empty
+  `text:` zone (`left`/`center`/`right`) becomes its own aligned paragraph
+  rather than one line, since `docxgo` (the underlying library) exposes no
+  tab stops; with a logo, the logo and the zones share one row. An SVG logo is
+  rasterized with Chromium, like any SVG image.
+- **Missing logos (PDF and DOCX).** The logo follows the rules of the
+  document's images: read only from inside `--asset-root`, never downloaded
+  for DOCX, downloaded for PDF only with `--allow-remote-images`. One that
+  can't be used is left out with a warning, with no marker on the page, and
+  counts for `--fail-on-unavailable`.
 - **Markdown.** No page concept exists, so `header:`/`footer:`/
   `layout_defaults:` are round-tripped back into the front matter verbatim
   (so a build → re-parse cycle doesn't lose them) but nothing is rendered
@@ -336,7 +346,8 @@ hit a real limit of their own backend:
   shared AST but has no frontmatter or DSL syntax that produces it in
   either slidelang or doclang — it's reachable only by constructing/
   decoding an AST directly (e.g. from JSON). Nothing you write in a
-  `.slidelang`/`.doclang` file can set it today.
+  `.slidelang`/`.doclang` file can set it today. doclang's PDF and DOCX
+  output honour it, ahead of `layout_defaults`; its HTML output does not.
 
 ## `watermark` (repeating overlay, both CLIs)
 

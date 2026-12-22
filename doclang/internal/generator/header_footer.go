@@ -129,6 +129,23 @@ next:
 	return variants, of
 }
 
+// oncePerLogo envuelve load para que un logo que llevan varios encabezados se
+// lea, y se reporte si falta, una sola vez.
+func oncePerLogo[T any](load func(*ast.LogoConfig) *T) func(*ast.LogoConfig) *T {
+	loaded := map[ast.LogoConfig]*T{}
+	return func(logo *ast.LogoConfig) *T {
+		if logo == nil {
+			return nil
+		}
+		l, ok := loaded[*logo]
+		if !ok {
+			l = load(logo)
+			loaded[*logo] = l
+		}
+		return l
+	}
+}
+
 // Tamaño del logo, en pulgadas.
 const (
 	// headerLogoDefaultIn es el alto de un logo sin height, o con uno que no

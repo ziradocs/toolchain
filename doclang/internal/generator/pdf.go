@@ -71,8 +71,7 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 	// ShowHeaders/ShowFooters/HeaderFooter se dejan en su default (false/
 	// nil) a propósito: el chrome de un PDF va en los márgenes de la hoja
 	// (pdfOpts.HeaderTemplate/FooterTemplate o cajas de margen, más abajo),
-	// no en los
-	// <div class="page-header">/<div class="page-footer"> que
+	// no en los <div class="page-header">/<div class="page-footer"> que
 	// generatePageViewBody hornearía dentro del HTML impreso — pedirle
 	// ambos a la vez producía un header/footer duplicado (issue #117).
 	//
@@ -217,10 +216,13 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 	// eso, en el HeaderTemplate/FooterTemplate de Chromium, como siempre.
 	contentWidth := pdfOpts.PaperWidth - pdfOpts.MarginLeft - pdfOpts.MarginRight
 	logos := make([]*pdfHeaderLogo, len(variants))
+	loadLogo := oncePerLogo(func(logo *ast.LogoConfig) *pdfHeaderLogo {
+		return loadPDFHeaderLogo(logo, variables, contentWidth, ctx, opts, unavailable, p.logger)
+	})
 	marginBoxes := len(variants) > 1
 	for i, c := range variants {
 		if showHeaderOf(c) && c.Header != nil {
-			logos[i] = loadPDFHeaderLogo(c.Header.Logo, variables, contentWidth, ctx, opts, unavailable, p.logger)
+			logos[i] = loadLogo(c.Header.Logo)
 		}
 		marginBoxes = marginBoxes || logos[i] != nil
 	}

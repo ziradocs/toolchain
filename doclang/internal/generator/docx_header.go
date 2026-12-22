@@ -43,10 +43,11 @@ type docxChrome struct {
 // así un logo que falta se reporta sin la línea de ninguna sección.
 func (g *DOCXGenerator) planChrome(doc *ast.AST, hf *ast.HeaderFooterConfig) (chromes []docxChrome, of []int) {
 	variants, of := chromeVariants(blockChromes(doc, hf))
+	loadLogo := oncePerLogo(g.loadHeaderLogo)
 	for _, c := range variants {
 		chrome := docxChrome{blockChrome: c}
 		if c.Header != nil {
-			chrome.logo = g.loadHeaderLogo(c.Header.Logo)
+			chrome.logo = loadLogo(c.Header.Logo)
 		}
 		chromes = append(chromes, chrome)
 	}
@@ -59,9 +60,6 @@ func (g *DOCXGenerator) planChrome(doc *ast.AST, hf *ast.HeaderFooterConfig) (ch
 // no disponible; no deja marcador porque saldría en cada hoja, igual que en
 // el HTML.
 func (g *DOCXGenerator) loadHeaderLogo(logo *ast.LogoConfig) *docxHeaderLogo {
-	if logo == nil {
-		return nil
-	}
 	source := docxBlockImagePath(renderer.ProcessVariables(logo.Source, g.variables))
 	path, natural, ok := g.prepareLocalImage(source, 0, false)
 	if !ok {
