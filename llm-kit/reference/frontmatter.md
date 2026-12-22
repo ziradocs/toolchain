@@ -334,8 +334,8 @@ hit a real limit of their own backend:
   no DOCX equivalent and are silently ignored. Without a logo, each non-empty
   `text:` zone (`left`/`center`/`right`) becomes its own aligned paragraph
   rather than one line, since `docxgo` (the underlying library) exposes no
-  tab stops; with a logo, the logo and the zones share one row, with the
-  widths and the 6-line limit of the PDF. An SVG logo is rasterized with
+  tab stops; with a logo, the logo and the zones share one row, by the
+  same rules as the PDF (its page margins differ, so the widths can too). An SVG logo is rasterized with
   Chromium, like any SVG image.
 - **Missing logos (PDF and DOCX).** The logo follows the rules of the
   document's images: read only from inside `--asset-root`, never downloaded
