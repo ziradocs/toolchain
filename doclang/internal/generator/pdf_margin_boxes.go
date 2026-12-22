@@ -194,6 +194,17 @@ func pdfMarginBoxesCSS(pages []pdfPageChrome, page renderer.PDFOptions, color st
 		color = "#000"
 	}
 	var b strings.Builder
+	// Una caja de margen pide su imagen al imprimir, y una remota ya no
+	// llega. Esta la pide al cargar la página, sin ocupar lugar en ella.
+	var remote []string
+	for _, p := range pages {
+		if l := p.header.logo; l != nil && !strings.HasPrefix(l.src, "data:") {
+			remote = append(remote, "url("+cssString(l.src)+")")
+		}
+	}
+	if len(remote) > 0 {
+		fmt.Fprintf(&b, "html::after { content: \"\"; position: absolute; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; background-image: %s; }\n", strings.Join(remote, ", "))
+	}
 	for i, p := range pages {
 		name := ""
 		if i > 0 {

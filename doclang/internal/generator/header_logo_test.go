@@ -259,6 +259,38 @@ func TestPDFMarginBoxesCSS_HostileText(t *testing.T) {
 	}
 }
 
+// TestPDFMarginBoxesCSS_RemoteLogo: el logo remoto se pide también al cargar
+// la página, porque una caja de margen lo pide al imprimir y ya no llega.
+// Comprobado con la CLI contra una imagen https; en una prueba no se puede,
+// Chromium no pide nada a 127.0.0.1 desde about:blank.
+func TestPDFMarginBoxesCSS_RemoteLogo(t *testing.T) {
+	css := func(src string) string {
+		p := pdfPageChrome{header: pdfZones{logo: &pdfHeaderLogo{src: src, w: 1, h: 0.4}}}
+		return pdfMarginBoxesCSS([]pdfPageChrome{p}, renderer.DefaultPDFOptions(), "", newTestLogger())
+	}
+	if got := css("https://example.com/l.png"); !strings.HasPrefix(got, "html::after") || strings.Count(got, `url("https://example.com/l.png")`) != 2 {
+		t.Errorf("remote logo is not requested on load:\n%s", got)
+	}
+	if got := css("data:image/png;base64,AA=="); strings.Contains(got, "html::after") {
+		t.Error("a data: logo needs no early request")
+	}
+}
+
+// TestPDFMarginForChrome_HostileColor: el color del texto va sin comillas en
+// las cajas de margen, así que de un tema solo pasa lo que es un color.
+func TestPDFMarginForChrome_HostileColor(t *testing.T) {
+	for _, c := range []string{"#000; } body { display: none", "#000}", "#000</style>", `"x"`, "url(x)", "#000 /*", `\22 `, "var(--x)", "#000,red", "expression(1)"} {
+		vars := map[string]string{"--doclang-print-margin-bg": "#ffffff", "--doclang-text-color": c}
+		if _, got := pdfMarginForChrome(vars, vars); got != "" {
+			t.Errorf("%q reaches the CSS as %q", c, got)
+		}
+	}
+	vars := map[string]string{"--doclang-print-margin-bg": "#ffffff", "--doclang-text-color": "#111111"}
+	if _, got := pdfMarginForChrome(vars, vars); got != "#111111" {
+		t.Errorf("a plain color = %q", got)
+	}
+}
+
 func TestPDFNumberContent(t *testing.T) {
 	for format, want := range map[string]string{
 		"{{current}} / {{total}}":         `counter(page) " / " counter(pages)`,
@@ -372,7 +404,7 @@ func readZip(t *testing.T, path string) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer zr.Close()
+	defer func() { _ = zr.Close() }()
 	parts := map[string]string{}
 	for _, f := range zr.File {
 		rc, err := f.Open()
