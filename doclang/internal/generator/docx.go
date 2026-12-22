@@ -2903,7 +2903,15 @@ func (g *DOCXGenerator) renderCode(doc domain.Document, elem *ast.CodeElement) e
 		return err
 	}
 
-	// Espacio después del bloque
+	return g.addCodeSpacer(doc)
+}
+
+// addCodeSpacer escribe el párrafo vacío que va después de un bloque de
+// código suelto o del último de un grupo. Además del aire, corta la banda:
+// Word junta en una sola caja los párrafos seguidos con bordes y sangrías
+// iguales, así que dos bloques sin un párrafo en medio se verían, y se
+// leerían, como uno.
+func (g *DOCXGenerator) addCodeSpacer(doc domain.Document) error {
 	spacer, err := doc.AddParagraph()
 	if err != nil {
 		return err
@@ -2911,7 +2919,6 @@ func (g *DOCXGenerator) renderCode(doc domain.Document, elem *ast.CodeElement) e
 	if err := spacer.SetSpacingAfter(g.parseTwips(g.style.TextSpaceAfter)); err != nil {
 		return fmt.Errorf("invalid spacing after: %w", err)
 	}
-
 	return nil
 }
 
@@ -4907,8 +4914,13 @@ func (g *DOCXGenerator) renderCodeGroup(doc domain.Document, elem *ast.CodeGroup
 			return err
 		}
 	}
+	if len(elem.CodeBlocks) == 0 {
+		return nil
+	}
 
-	return nil
+	// Entre bloques los separa la etiqueta; después del último, lo mismo que
+	// después de un bloque suelto.
+	return g.addCodeSpacer(doc)
 }
 
 // renderPlantUML renderiza diagramas PlantUML descargando un PNG del mismo
