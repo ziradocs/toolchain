@@ -3067,11 +3067,14 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 		room += 2 * docxBoxPadH
 	}
 	colWidths := docxTableColumnWidths(elem, numCols, available, g.parseSize(g.style.FontSizeBase))
-	if meter := g.docxTableMeter(); meter.tableOverflows(elem, numCols, room, colWidths) {
+	meter := g.docxTableMeter()
+	if meter.tableOverflows(elem, numCols, room, colWidths) {
 		colWidths = meter.fixedColumnWidths(elem, numCols, available)
 		if err := table.SetLayout(domain.TableLayoutFixed); err != nil {
 			return fmt.Errorf("invalid table layout: %w", err)
 		}
+	} else {
+		colWidths = meter.wholeWordWidths(elem, numCols, available, colWidths)
 	}
 	total := 0
 	for _, w := range colWidths {
@@ -3124,17 +3127,21 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 			continue
 		}
 
-		r, err := p.AddRun()
+		// El encabezado lleva Markdown en línea, como las celdas y como el
+		// <th> del HTML: antes "**Nombre**" salía con los asteriscos. La
+		// negrita y el color del encabezado se ponen al final en cada run,
+		// también en la de un enlace o de código, porque los colores de esos
+		// estilos están pensados para el fondo de la página y no para el del
+		// encabezado.
+		g.inlineImageMaxWidthIn = docxCellImageWidthIn(colWidths[j])
+		err = g.walkDocxInlinePatterns(p, header, g.docxInlinePatterns(), func(r domain.Run) error {
+			_ = r.SetBold(true)
+			return r.SetColor(g.parseColor(g.style.TableHeaderColor))
+		})
+		g.inlineImageMaxWidthIn = 0
 		if err != nil {
-			continue
+			return err
 		}
-		_ = r.SetText(docxUnescapeDelimiters(header))
-		_ = r.SetBold(true)
-		if err := r.SetSize(g.parseSize(g.style.FontSizeBase)); err != nil {
-			continue
-		}
-		_ = r.SetColor(g.parseColor(g.style.TableHeaderColor))
-		_ = r.SetFont(domain.Font{Name: g.style.FontFamily})
 	}
 
 	// Data rows
@@ -3164,11 +3171,7 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 				continue
 			}
 
-			pad := docxCellPaddingTwips
-			if colWidths[j] < docxCellPadMinWidth {
-				pad -= 2 * docxCellPadH
-			}
-			g.inlineImageMaxWidthIn = float64(colWidths[j]-pad) / 1440
+			g.inlineImageMaxWidthIn = docxCellImageWidthIn(colWidths[j])
 			err = g.renderInlineMarkdown(p, row[j])
 			g.inlineImageMaxWidthIn = 0
 			if err != nil {
@@ -3271,6 +3274,17 @@ func (g *DOCXGenerator) addTableCellParagraph(cell domain.TableCell, columnAlign
 	return p, nil
 }
 
+// docxCellImageWidthIn es el ancho, en pulgadas, que una imagen en línea
+// puede ocupar en una celda de width twips: el de la columna menos el
+// relleno de la celda.
+func docxCellImageWidthIn(width int) float64 {
+	pad := docxCellPaddingTwips
+	if width < docxCellPadMinWidth {
+		pad -= 2 * docxCellPadH
+	}
+	return float64(width-pad) / 1440
+}
+
 // docxTableColumnWidths reparte el ancho de la caja de texto (twips) entre
 // las columnas según el texto más largo de cada una, acotado para que una
 // columna de una celda larguísima no deje a las demás sin espacio ni una
@@ -3289,7 +3303,7 @@ func docxTableColumnWidths(elem *ast.TableElement, numCols, available, headerHal
 
 	mins := make([]int, numCols)
 	for j := 0; j < numCols && j < len(elem.Headers); j++ {
-		mins[j] = docxHeaderMinWidth(elem.Headers[j], headerHalfPoints)
+		mins[j] = docxHeaderMinWidth(docxHeaderText(elem.Headers[j]), headerHalfPoints)
 	}
 	// Una celda que es un ID corto ("RF-12", "NFR-SEG-3") tampoco se puede
 	// partir: Word corta en el guion igual que Chromium, y con cinco
@@ -3350,7 +3364,7 @@ func docxColumnWeights(elem *ast.TableElement, numCols int) []int {
 		}
 	}
 	for j, h := range elem.Headers {
-		measure(j, h)
+		measure(j, docxHeaderText(h))
 	}
 	for _, row := range elem.Rows {
 		for j := 0; j < numCols && j < len(row); j++ {
