@@ -180,6 +180,24 @@ func pdfLogoBox(t *testing.T, pdf string) (blue, red [4]float64) {
 	return blue, red
 }
 
+// pdfWordBox da la caja, en mm, de una palabra de la primera hoja.
+func pdfWordBox(t *testing.T, pdf, word string) (box [4]float64) {
+	t.Helper()
+	out, err := exec.Command("pdftotext", "-bbox", "-l", "1", pdf, "-").Output()
+	if err != nil {
+		t.Skipf("needs pdftotext: %v", err)
+	}
+	m := regexp.MustCompile(`xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">` + regexp.QuoteMeta(word) + `<`).FindSubmatch(out)
+	if m == nil {
+		t.Fatalf("no %q in the page", word)
+	}
+	for i := range box {
+		v, _ := strconv.ParseFloat(string(m[i+1]), 64)
+		box[i] = v / 72 * 25.4
+	}
+	return box
+}
+
 // checkLogoBox: el azul en el primer tercio de una caja de w x h mm y el
 // rojo en lo demás.
 func checkLogoBox(t *testing.T, name string, blue, red [4]float64, w, h float64) {
@@ -238,16 +256,8 @@ func TestPDF_LogoKeepsItsBox(t *testing.T) {
 		}
 		blue, red := pdfLogoBox(t, pdf)
 		checkLogoBox(t, name, blue, red, 36, 12)
-		bbox, err := exec.Command("pdftotext", "-bbox", "-l", "1", pdf, "-").Output()
-		if err != nil {
-			t.Fatal(err)
-		}
-		m := regexp.MustCompile(`xMin="([\d.]+)"[^>]*>Rev\.<`).FindSubmatch(bbox)
-		if m == nil {
-			t.Fatalf("%s: no header text", name)
-		}
-		if x, _ := strconv.ParseFloat(string(m[1]), 64); x/72*25.4 < max(blue[2], red[2])+1 {
-			t.Errorf("%s: the text starts at %.1f mm, under a logo that ends at %.1f", name, x/72*25.4, max(blue[2], red[2]))
+		if x := pdfWordBox(t, pdf, "Rev."); x[0] < red[2]+1 {
+			t.Errorf("%s: the text starts at %.1f mm, under a logo that ends at %.1f", name, x[0], red[2])
 		}
 	}
 }
@@ -343,11 +353,13 @@ func TestPDF_RemoteLogoStaysInItsBox(t *testing.T) {
 			blue, red := pdfLogoBox(t, pdf)
 			name := position + " " + strconv.FormatFloat(aspect, 'f', -1, 64) + ":1"
 			checkLogoBox(t, name, blue, red, w, h)
-			if text, err := exec.Command("pdftotext", "-layout", pdf, "-").Output(); err == nil {
-				for _, want := range page.header.text {
-					if !strings.Contains(string(text), want) {
-						t.Errorf("%s: the header lost %q: %q", name, want, text)
-					}
+			left, center, right := pdfWordBox(t, pdf, "Uno"), pdfWordBox(t, pdf, "Dos"), pdfWordBox(t, pdf, "Tres")
+			if !(left[2] < center[0] && center[2] < right[0]) || right[2] > opts.PaperWidth*25.4 {
+				t.Errorf("%s: the texts overlap or are out of order: %.1f %.1f %.1f", name, left, center, right)
+			}
+			for _, w := range [][4]float64{left, center, right} {
+				if w[0] < red[2] && w[2] > blue[0] && w[1] < red[3] && w[3] > red[1] {
+					t.Errorf("%s: a text at %.1f is over the logo, %.1f to %.1f", name, w, blue, red)
 				}
 			}
 		}

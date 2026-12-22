@@ -132,8 +132,9 @@ func planChromes[L comparable](doc *ast.AST, hf *ast.HeaderFooterConfig, s chrom
 		if f := p.Footer; f != nil && f.Enabled {
 			k.footer = drawnTexts(f.Text, s.variables)
 			if n := f.PageNumbers; n != nil && n.Enabled {
-				k.number = renderer.ProcessVariables(firstNonBlank(n.Format, pdfDefaultNumberFormat), s.variables)
-				k.numberZone, k.numberStyle = zoneIndex(n.Position, zoneRight), n.Style
+				if number := renderer.ProcessVariables(firstNonBlank(n.Format, pdfDefaultNumberFormat), s.variables); strings.TrimSpace(number) != "" {
+					k.number, k.numberZone, k.numberStyle = number, zoneIndex(n.Position, zoneRight), n.Style
+				}
 			}
 		}
 		return k

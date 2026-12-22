@@ -115,6 +115,21 @@ func TestPlanChromes_SameDrawing(t *testing.T) {
 			t.Errorf("header %d after a legacy one: %d plans, want 2", i, len(plans))
 		}
 	}
+	footers := []*ast.FooterConfig{
+		{}, {Enabled: true}, {Text: &ast.HeaderFooterText{Left: "apagado"}, PageNumbers: &ast.PageNumbersConfig{Enabled: true}},
+		{Enabled: true, Text: &ast.HeaderFooterText{Right: "{{nada}}"}, PageNumbers: &ast.PageNumbersConfig{Format: "{{current}}"}},
+		{Enabled: true, PageNumbers: &ast.PageNumbersConfig{Enabled: true, Format: "{{nada}}", Position: "left", Style: "bold"}},
+	}
+	for i, f := range footers {
+		d := doc(nil, nil)
+		d.ContentBlocks[1].HeaderFooterOverride = &ast.ContentBlockHeaderFooterOverride{Footer: f}
+		if plans, _ := planChromes(d, nil, chromeSettings{variables: vars}, noLogo); len(plans) != 1 {
+			t.Errorf("footer %d: %d plans, want 1", i, len(plans))
+		}
+		if plans, _ := planChromes(d, nil, chromeSettings{variables: vars, legacyFooter: true}, noLogo); len(plans) != 2 {
+			t.Errorf("footer %d after a legacy one: %d plans, want 2", i, len(plans))
+		}
+	}
 	loads := 0
 	load := func(l *ast.LogoConfig) *pdfHeaderLogo {
 		loads++
