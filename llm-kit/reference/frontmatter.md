@@ -312,17 +312,21 @@ hit a real limit of their own backend:
   are Chromium's own page counters, not a static count. `layout_defaults`
   applies: when a section's header or footer differs from the one before it,
   that section starts on a new page, so `layout_defaults.title.header:
-  {enabled: false}` gives a cover without a header. The title block and the
+  {enabled: false}` gives a cover without a header. What counts is what is
+  drawn: a header that is disabled, empty, or whose variables resolve to
+  nothing is the same as no header, and opens no page. The title block and the
   table of contents come before the first section and take its header. The
   count is not restarted: a cover without a footer is still page 1.
   A `logo` (PNG, JPEG, GIF, WebP or SVG) sits at the edge of its `position`
   with that zone's text next to it, or above the text when centered.
   `logo.height` takes `cm`, `mm`, `in`, `pt`, `px` or `rem` (default 10mm);
   it is capped at 25mm and a quarter of the text width, keeping its
-  proportions. The page's top margin grows if the logo or a long text doesn't
-  fit in it; text longer than 6 lines is cut, with a warning. With a logo or
-  differing headers the text uses the theme's font. `header.height`,
-  `background` and `border` have no effect; use `page.margins.top`/`bottom`
+  proportions (a JPEG's or PNG's EXIF orientation is applied). The page's top
+  margin grows if the logo or a long text doesn't fit in it. The three zones
+  share the width by what each text needs; the center stays in the middle of
+  the page unless it would then need more than 2 lines. Text longer than 6
+  lines is cut, with a warning. With a logo or differing headers the text
+  uses the theme's font. `header.height`, `background` and `border` have no effect; use `page.margins.top`/`bottom`
   if you need more room.
 - **DOCX.** Same rules as PDF for `logo` and `layout_defaults` (each change of
   header starts a new Word section on a new page). `{{current}}`/`{{total}}`
@@ -330,13 +334,18 @@ hit a real limit of their own backend:
   no DOCX equivalent and are silently ignored. Without a logo, each non-empty
   `text:` zone (`left`/`center`/`right`) becomes its own aligned paragraph
   rather than one line, since `docxgo` (the underlying library) exposes no
-  tab stops; with a logo, the logo and the zones share one row. An SVG logo is
-  rasterized with Chromium, like any SVG image.
+  tab stops; with a logo, the logo and the zones share one row, with the
+  widths and the 6-line limit of the PDF. An SVG logo is rasterized with
+  Chromium, like any SVG image.
 - **Missing logos (PDF and DOCX).** The logo follows the rules of the
   document's images: read only from inside `--asset-root`, never downloaded
   for DOCX, downloaded for PDF only with `--allow-remote-images`. One that
-  can't be used is left out with a warning, with no marker on the page, and
-  counts for `--fail-on-unavailable`.
+  can't be used (missing, damaged, over 40 megapixels) is left out with a
+  warning, with no marker on the page, and counts for
+  `--fail-on-unavailable`. A remote logo is not checked: Chromium downloads it
+  while printing, so one that answers 404 leaves its space empty, with no
+  warning. Its proportions aren't known either, so it is fitted inside a 4:1
+  box of `logo.height`.
 - **Markdown.** No page concept exists, so `header:`/`footer:`/
   `layout_defaults:` are round-tripped back into the front matter verbatim
   (so a build → re-parse cycle doesn't lose them) but nothing is rendered
