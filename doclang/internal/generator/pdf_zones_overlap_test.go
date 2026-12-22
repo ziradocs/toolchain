@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"html"
 	"image/png"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,7 +49,7 @@ func pdfTextBoxes(t *testing.T, pdf string) []textBox {
 		for i := range v {
 			v[i], _ = strconv.ParseFloat(m[i+1], 64)
 		}
-		boxes = append(boxes, textBox{strings.Trim(m[5], "\u200b"), v[0], v[1], v[2], v[3], 0})
+		boxes = append(boxes, textBox{strings.Trim(html.UnescapeString(m[5]), "\u200b"), v[0], v[1], v[2], v[3], 0})
 		if b := &boxes[len(boxes)-1]; strings.HasSuffix(m[5], "\u200b") {
 			b.joint = (b.x1-b.x0)/float64(utf8.RuneCountInString(m[5])) + 0.5
 		}
@@ -117,6 +119,8 @@ func TestPDF_ZonesDoNotOverlap(t *testing.T) {
 		"url":    {longURL, "", "Confidencial"},
 		"codes":  {longCode, "", longCode},
 		"center": {"Rev", longURL, "Confidencial"},
+		"both":   {"", longURL, longCode},
+		"quotes": {`C:\ruta\"cita"\` + strings.Repeat("abcdefghij", 12), "", strings.Repeat("0123456789", 12)},
 		"wide":   {wide, "", wideM},
 		"mixed":  {"Rev. 3 " + wide, "Manual", "Planta " + wideM + " Norte"},
 	}
@@ -134,9 +138,9 @@ func TestPDF_ZonesDoNotOverlap(t *testing.T) {
 						header: pdfZones{text: text, logo: logo, logoZone: zone},
 						footer: pdfZones{text: [3]string{text[0], "", ""}, number: "Documento" + longCode + "{{current}}/{{total}}", numberZone: zoneRight, numberStyle: "bold"},
 					}
-					html := "<html><style>:root { --doclang-font-main: " + font + "; }" + pdfMarginBoxesCSS([]pdfPageChrome{page}, opts, "", newTestLogger()) + "</style><body style=\"margin:0\">Cuerpo</body></html>"
+					doc := "<html><style>:root { --doclang-font-main: " + font + "; }" + pdfMarginBoxesCSS([]pdfPageChrome{page}, opts, "", newTestLogger()) + "</style><body style=\"margin:0\">Cuerpo</body></html>"
 					pdf := filepath.Join(t.TempDir(), "z.pdf")
-					if err := r.RenderHTMLToPDF(context.Background(), html, pdf, opts); err != nil {
+					if err := r.RenderHTMLToPDF(context.Background(), doc, pdf, opts); err != nil {
 						t.Fatal(err)
 					}
 					boxes := pdfTextBoxes(t, pdf)
@@ -157,19 +161,25 @@ func TestPDF_ZonesDoNotOverlap(t *testing.T) {
 	}
 }
 
-// TestPDF_LongWordWithoutLogo (Chromium real): lo mismo con el documento
-// entero y sin logo, que sin una palabra así usa el template de Chromium.
+// TestPDF_LongWordWithoutLogo (Chromium real): un documento sin logo y con un
+// solo encabezado sigue en el template de Chromium aunque una palabra no
+// quepa: el texto empieza a 10 mm de la orilla, el relleno del template, y no
+// en el margen de la hoja, y va sin U+200B.
 func TestPDF_LongWordWithoutLogo(t *testing.T) {
 	hf := &ast.HeaderFooterConfig{
-		Header: &ast.HeaderConfig{Enabled: true, Text: &ast.HeaderFooterText{Left: longCode, Right: longCode}},
-		Footer: &ast.FooterConfig{Enabled: true, Text: &ast.HeaderFooterText{Left: longURL}, PageNumbers: &ast.PageNumbersConfig{Enabled: true, Format: longCode + "-{{current}}"}},
+		Header: &ast.HeaderConfig{Enabled: true, Text: &ast.HeaderFooterText{Left: longURL, Right: longCode}},
+		Footer: &ast.FooterConfig{Enabled: true, PageNumbers: &ast.PageNumbersConfig{Enabled: true}},
 	}
-	_, data := pdfPagesText(t, parseInline(t, coverSource), GeneratorOptions{HeaderFooter: hf, Page: &ast.PageConfig{Size: "A5"}})
+	pages, data := pdfPagesText(t, parseInline(t, coverSource), GeneratorOptions{HeaderFooter: hf, Page: &ast.PageConfig{Size: "A5", Margins: &ast.PageMargins{Left: "2cm", Right: "2cm"}}})
 	pdf := filepath.Join(t.TempDir(), "s.pdf")
 	if err := os.WriteFile(pdf, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	opts := renderer.DefaultPDFOptions()
-	opts.PaperWidth, opts.PaperHeight = 148/25.4, 210/25.4
-	checkTextBoxes(t, "no logo", pdfTextBoxes(t, pdf), opts, longCode+longCode+longURL+longCode)
+	boxes := pdfTextBoxes(t, pdf)
+	if len(boxes) == 0 || !strings.HasPrefix(boxes[0].text, "https://") || math.Abs(boxes[0].x0/72*25.4-10) > 0.5 {
+		t.Errorf("the header does not start at 10 mm: %+v", boxes)
+	}
+	if strings.Contains(strings.Join(pages, ""), "\u200b") {
+		t.Error("the header has a zero width space")
+	}
 }

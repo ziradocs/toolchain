@@ -204,22 +204,12 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 	}
 	showChrome := false
 	// Con un logo, o con secciones de encabezado distinto, el encabezado y el
-	// pie van en cajas de margen de CSS (pdf_margin_boxes.go); también si una
-	// palabra no cabe en su zona. Sin nada de eso, en el
-	// HeaderTemplate/FooterTemplate de Chromium, como siempre.
+	// pie van en cajas de margen de CSS (pdf_margin_boxes.go). Sin nada de
+	// eso, en el HeaderTemplate/FooterTemplate de Chromium, como siempre.
 	marginBoxes := len(plans) > 1
-	pages := make([]pdfPageChrome, len(plans))
-	for i, c := range plans {
+	for _, c := range plans {
 		showChrome = showChrome || showHeaderOf(c) || showFooterOf(c)
 		marginBoxes = marginBoxes || c.logo != nil
-		if showHeaderOf(c) {
-			pages[i].header = pdfHeaderZones(c.Header, c.logo, title, variables)
-		}
-		if showFooterOf(c) {
-			pages[i].footer = pdfFooterZones(c.Footer, variables)
-		}
-		templateWidth := pdfOpts.PaperWidth - pdfTemplatePadIn
-		marginBoxes = marginBoxes || pages[i].header.hasBrokenWord(templateWidth) || pages[i].footer.hasBrokenWord(templateWidth)
 	}
 
 	// Con header/footer, Chromium imprime su texto en el margen, que un tema
@@ -231,6 +221,15 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 	}
 
 	if marginBoxes {
+		pages := make([]pdfPageChrome, len(plans))
+		for i, c := range plans {
+			if showHeaderOf(c) {
+				pages[i].header = pdfHeaderZones(c.Header, c.logo, title, variables)
+			}
+			if showFooterOf(c) {
+				pages[i].footer = pdfFooterZones(c.Footer, variables)
+			}
+		}
 		renderOpts.CustomCSS = pdfMarginBoxesCSS(pages, pdfOpts, chromeColor, p.logger)
 	}
 
@@ -284,9 +283,6 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 // Chromium: tres zonas repartidas con flex (mismo criterio visual que las
 // tres zonas de HTML/page-view, ver core/renderer/document_html.go).
 const pdfChromeStyle = `font-size:` + pdfChromeFontSize + `; width:100%; padding:0 10mm; box-sizing:border-box; display:flex; justify-content:space-between;`
-
-// pdfTemplatePadIn es el relleno de pdfChromeStyle, los dos lados juntos.
-const pdfTemplatePadIn = 20 / 25.4
 
 // pdfChromeFontSize es el tamaño de la letra del encabezado y el pie del
 // PDF. El DOCX usa el mismo (docxChromeHalfPoints).
@@ -342,9 +338,9 @@ func buildPDFFooterTemplate(footer *ast.FooterConfig, variables map[string]inter
 // buildPDFFooterTemplate) son responsables de no dejar pasar ese "" hasta
 // PDFOptions cuando DisplayHeaderFooter es true (ver pdfBlankChromeTemplate).
 //
-// El logo no pasa por acá: un documento con logo, con encabezados distintos
-// por sección o con una palabra que no cabe en su zona no usa este template
-// sino cajas de margen (ver pdf_margin_boxes.go).
+// El logo no pasa por acá: un documento con logo, o con encabezados distintos
+// por sección, no usa este template sino cajas de margen (ver
+// pdf_margin_boxes.go).
 //
 // StartFrom/ExcludeTitleSlides/ExcludeClosingSlides de PageNumbersConfig NO
 // se evalúan en el PDF, por ninguno de los dos caminos. Para quitar la

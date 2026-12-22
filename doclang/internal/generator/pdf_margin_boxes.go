@@ -22,12 +22,12 @@ import (
 
 // Encabezado y pie del PDF con cajas de margen de CSS (@page { @top-left
 // {...} }). Se usan cuando hay algo que el HeaderTemplate de Chromium no
-// puede hacer: un logo, un encabezado que cambia de una sección a otra o una
-// palabra más ancha que su zona, que ahí se sale de la hoja.
+// puede hacer: un logo, o un encabezado que cambia de una sección a otra.
 // HeaderTemplate es uno solo para todo el PDF; una caja de margen pertenece a
 // una @page con nombre, y cada sección dice con `page:` en cuál va. Un
-// documento sin nada de eso sigue en HeaderTemplate/FooterTemplate (ver
-// Generate), así que su PDF no cambia.
+// documento sin logo y con el mismo encabezado en todas sus secciones sigue
+// en HeaderTemplate/FooterTemplate (ver Generate), así que su PDF no cambia.
+// Ahí una palabra más ancha que su zona no se parte.
 //
 // Lo que las cajas de margen de Chromium 152 no hacen, comprobado ahí:
 //   - No recortan: con overflow, clip-path o contain, el texto que no cabe
@@ -321,21 +321,6 @@ func (z pdfZones) content(i int, number string, em float64) (css string, lines i
 		glyphs, lines = out, lines+n
 	}
 	return glyphsContent(breakWideWords(glyphs, em)), lines, cut
-}
-
-// hasBrokenWord dice si alguna palabra no cabe en su zona. El
-// HeaderTemplate/FooterTemplate de Chromium no las parte y se salen de la
-// hoja; las cajas de margen, sí (ver pdf_word_break.go).
-func (z pdfZones) hasBrokenWord(total float64) bool {
-	_, sample, from, to, padL, padR := z.layout(total)
-	for i, text := range sample {
-		for _, w := range strings.Fields(text) {
-			if textEm(w) > (to[i]-from[i]-padL[i]-padR[i])*96/pdfChromeFontPx {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // writePDFMargin escribe el margen de un lado (edge es "top" o "bottom") y
