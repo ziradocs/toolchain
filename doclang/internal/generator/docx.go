@@ -44,6 +44,10 @@ type DOCXGenerator struct {
 	tempDir          string
 	style            DOCXStyle
 	diagramTheme     renderer.DiagramThemeColors
+	// watermarkPNG es la última marca de agua dibujada y watermarkKey, lo que
+	// la define (ver renderWatermark).
+	watermarkPNG []byte
+	watermarkKey string
 	// pendingLabel es la etiqueta de un aviso sin título ("Advertencia"),
 	// que va en negritas al principio de su primer párrafo (ver
 	// renderSpecialBlock); nil cuando no hay ninguna pendiente.
@@ -718,6 +722,10 @@ func docxChromeHalfPoints() int {
 	return docxHalfPoints(pt)
 }
 
+// renderWatermarkPNG se cambia en las pruebas para contar cuántas veces se
+// dibuja la marca de agua.
+var renderWatermarkPNG = renderer.RenderWatermarkPNG
+
 // renderWatermark rasteriza cfg (issue #179) a un PNG a tamaño de página
 // completo y lo ancla como imagen flotante DETRÁS del texto, en el header
 // de la sección — docxgo no expone w:pict/VML (el mecanismo nativo de
@@ -751,9 +759,14 @@ func (g *DOCXGenerator) renderWatermark(section domain.Section, cfg *ast.Waterma
 	widthPx := pageSize.Width * dpi / twipsPerInch
 	heightPx := pageSize.Height * dpi / twipsPerInch
 
-	imageData, err := renderer.RenderWatermarkPNG(rw, widthPx, heightPx, dpi)
-	if err != nil {
-		return fmt.Errorf("failed to rasterize watermark: %w", err)
+	// Todas las secciones llevan la misma: se dibuja una vez por documento.
+	key := fmt.Sprintf("%+v|%dx%d", rw, widthPx, heightPx)
+	if g.watermarkKey != key {
+		png, err := renderWatermarkPNG(rw, widthPx, heightPx, dpi)
+		if err != nil {
+			return fmt.Errorf("failed to rasterize watermark: %w", err)
+		}
+		g.watermarkKey, g.watermarkPNG = key, png
 	}
 
 	header, err := section.Header(domain.HeaderDefault)
@@ -778,7 +791,7 @@ func (g *DOCXGenerator) renderWatermark(section domain.Section, cfg *ast.Waterma
 		HAlign:     domain.HAlignCenter,
 		VAlign:     domain.VAlignCenter,
 	}
-	img, err := para.AddImageFromBytesWithPosition(imageData, domain.ImageFormatPNG, size, position)
+	img, err := para.AddImageFromBytesWithPosition(g.watermarkPNG, domain.ImageFormatPNG, size, position)
 	if err != nil {
 		return fmt.Errorf("failed to embed watermark image: %w", err)
 	}
