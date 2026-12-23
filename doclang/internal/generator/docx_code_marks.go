@@ -28,8 +28,10 @@ import (
 // codificación por ciento de una URL con _ en lugar de %, así que
 // decodeURIComponent(s.replaceAll("_", "%")) lo lee.
 //
-// Un bloque sin lenguaje no lleva marcador, y tampoco uno cuyo nombre no
-// cabe: cortarlo daría otro lenguaje.
+// El lenguaje es todo lo que la cerca dice antes del nombre de archivo, también
+// {1,3-5} o [etiqueta]. Si así no cabe, el marcador trae solo su primera
+// palabra: python de "python {1,3-5} [app.py]". Si tampoco cabe, el bloque no
+// lleva marcador (cortarla daría otro lenguaje), igual que uno sin lenguaje.
 
 // docxMaxBookmarkName es el largo máximo del nombre de un marcador en Word.
 const docxMaxBookmarkName = 40
@@ -40,14 +42,26 @@ type docxCodeMark struct {
 	language string
 }
 
-// codeMarkName es el nombre del marcador del bloque n; ok es false si el
-// lenguaje está vacío, no es UTF-8 válido o no cabe.
+// codeMarkName es el nombre del marcador del bloque n: con el lenguaje entero
+// o, si no cabe, con su primera palabra. ok es false si el lenguaje está
+// vacío, no es UTF-8 válido o tampoco cabe esa palabra.
 func codeMarkName(n int, language string) (name string, ok bool) {
-	if language == "" || !utf8.ValidString(language) {
+	words := strings.Fields(language)
+	if len(words) == 0 || !utf8.ValidString(language) {
 		return "", false
 	}
+	for _, l := range []string{language, words[0]} {
+		if name = "_Code" + strconv.Itoa(n) + "_" + escapeCodeLanguage(l); len(name) <= docxMaxBookmarkName {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// escapeCodeLanguage deja las letras y los dígitos ASCII y escribe cada otro
+// byte como _XX.
+func escapeCodeLanguage(language string) string {
 	var b strings.Builder
-	b.WriteString("_Code" + strconv.Itoa(n) + "_")
 	for i := 0; i < len(language); i++ {
 		c := language[i]
 		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
@@ -56,7 +70,7 @@ func codeMarkName(n int, language string) (name string, ok bool) {
 			fmt.Fprintf(&b, "_%02X", c)
 		}
 	}
-	return b.String(), b.Len() <= docxMaxBookmarkName
+	return b.String()
 }
 
 // markCodeBlocks pone los marcadores de los bloques de código, con w:id desde

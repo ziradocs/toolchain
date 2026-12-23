@@ -40,6 +40,13 @@ func decodeCodeMark(t *testing.T, name string) string {
 	return lang
 }
 
+// escapedLanguage es la codificación completa del lenguaje, quepa o no.
+func escapedLanguage(language string) string {
+	return regexp.MustCompile(`[^A-Za-z0-9]`).ReplaceAllStringFunc(language, func(c string) string {
+		return strings.Repeat("_XX", len(c))
+	})
+}
+
 // docxCodeMarks son los marcadores de bloques de código de xml, en orden: el
 // nombre y el texto de su párrafo.
 func docxCodeMarks(xml string) (names, lines []string) {
@@ -74,6 +81,11 @@ func TestCodeMarkName(t *testing.T) {
 		{9, strings.Repeat("x", 33), "_Code9_" + strings.Repeat("x", 33)}, // 40 justos
 		{10, strings.Repeat("x", 33), ""},
 		{1, strings.Repeat("+", 12), ""},
+		// Lo que no cabe entero guarda su primera palabra, si esa cabe.
+		{1, "python {1,3-5} [app.py]", "_Code1_python"},
+		{1, "c++ {1,3-5,8-12,20-31}", "_Code1_c_2B_2B"},
+		{1, strings.Repeat("x", 34) + " {1}", ""},
+		{1, strings.Repeat(" ", 12), ""},
 	} {
 		got, ok := codeMarkName(tc.n, tc.language)
 		if !ok {
@@ -89,7 +101,8 @@ func TestCodeMarkName(t *testing.T) {
 		if !word.MatchString(got) {
 			t.Errorf("%q is not a valid Word bookmark name", got)
 		}
-		if back := decodeCodeMark(t, got); back != tc.language {
+		back := decodeCodeMark(t, got)
+		if first := strings.Fields(tc.language)[0]; back != tc.language && (back != first || len(escapedLanguage(tc.language)) <= 33) {
 			t.Errorf("%q decodes to %q, want %q", got, back, tc.language)
 		}
 	}
@@ -116,13 +129,14 @@ func TestDOCXCodeMarks_LanguageOfEachBlock(t *testing.T) {
 		),
 		callout,
 		code("sql", ""),
+		code("python {1,3-5} [app.py]", "siete"),
 	), GeneratorOptions{})
 
 	names, lines := docxCodeMarks(xml)
-	if want := []string{"_Code1_go", "_Code2_go", "_Code3_c_2B_2B", "_Code4_objective_2Dc", "_Code5_f_23", "_Code6_sql"}; !reflect.DeepEqual(names, want) {
+	if want := []string{"_Code1_go", "_Code2_go", "_Code3_c_2B_2B", "_Code4_objective_2Dc", "_Code5_f_23", "_Code6_sql", "_Code7_python"}; !reflect.DeepEqual(names, want) {
 		t.Errorf("bookmarks = %q, want %q", names, want)
 	}
-	if want := []string{"uno", "tres", "cuatro", "seis", "en aviso", ""}; !reflect.DeepEqual(lines, want) {
+	if want := []string{"uno", "tres", "cuatro", "seis", "en aviso", "", "siete"}; !reflect.DeepEqual(lines, want) {
 		t.Errorf("bookmarked lines = %q, want %q", lines, want)
 	}
 }

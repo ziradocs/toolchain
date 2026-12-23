@@ -158,9 +158,11 @@ ones. In `<language>`, ASCII letters and digits are as written, and every other 
 `_` included, is `_XX` in uppercase hexadecimal: `go` is `_Code1_go`, `c++` is `_Code2_c_2B_2B`,
 `objective-c` is `_Code3_objective_2Dc`. To read it, take what follows `_Code<n>_`, replace `_` with
 `%` and decode it as a URL component. The language is all that the fence says before a file name, so
-```` ```python {1,3-5} ```` gives `_Code1_python_20_7B1_2C3_2D5_7D`. A block without a language has
-no bookmark, and neither does one whose name would pass Word's 40 characters (33 for the encoded
-language in the first nine blocks, one less for each further digit of `n`).
+```` ```python {1,3-5} ```` gives `_Code1_python_20_7B1_2C3_2D5_7D`. A bookmark name has at most 40
+characters in Word (33 for the encoded language in the first nine blocks, one less for each further
+digit of `n`). When all of it does not fit, the bookmark has only the first word: ```` ```python
+{1,3-5} [app.py] ```` gives `_Code1_python`, with nothing to tell that the rest was left out. A
+block without a language, or whose first word does not fit either, has no bookmark.
 
 A heading with no Latin letters or digits gets the base id `seccion` (v2.61 gave it `id=""`)
 and counts in document order like any other heading, so it can take the id of a later heading
