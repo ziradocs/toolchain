@@ -147,15 +147,18 @@ bookmark, so `[x](#notas)` could reach a `### Notas` in a column in Word and the
 outside it in HTML. **Markdown** is partial —
 it skips PlantUML, maps and code groups, and emits charts as a placeholder fence.
 
-A code block in DOCX (alone or in a `:::code-group`) is one paragraph per line, all with the same
-background and borders, and an empty paragraph after it (inside a special block, not after the last
-one), 1pt high at the end of the document and before a page or section break. So a program that
-reads the file can take each run of those paragraphs as one block. The language is not visible, and
-goes in the name of a bookmark on the first line: `_Code<n>_<language>`, where `n` goes up from 1 in
-document order and only makes the name unique (it does not count blocks without the bookmark, and
-can skip a number). Word does not list bookmarks that start with `_` unless asked to show hidden
-ones. In `<language>`, ASCII letters and digits are as written, and every other byte of its UTF-8,
-`_` included, is `_XX` in uppercase hexadecimal: `go` is `_Code1_go`, `c++` is `_Code2_c_2B_2B`,
+A code block in DOCX (alone, in a `:::code-group`, in a special block or in a typed grid column) is
+one paragraph per line, all with the same background and borders, and an empty paragraph after it
+(inside a special block, not after the last one), 1pt high at the end of the document and before a
+page or section break. So a program that reads the file can take each run of those paragraphs as one
+block. Two cases leave no such paragraphs: a fence in a grid column that is not `typed` comes out as
+plain text, with its ```` ``` ```` lines and without background or bookmark, and a block with no
+content at the end of a special block is left out. The language is not visible, and goes in the name
+of a bookmark on the first line: `_Code<n>_<language>`, where `n` goes up from 1 in document order
+and only makes the name unique (it does not count blocks without the bookmark, and can skip a
+number). Word does not list bookmarks that start with `_` unless asked to show hidden ones. In
+`<language>`, ASCII letters and digits are as written, and every other byte of its UTF-8, `_`
+included, is `_XX` in uppercase hexadecimal: `go` is `_Code1_go`, `c++` is `_Code2_c_2B_2B`,
 `objective-c` is `_Code3_objective_2Dc`. To read it, take what follows `_Code<n>_`, replace `_` with
 `%` and decode it as a URL component. The language is all that the fence says before a file name, so
 ```` ```python {1,3-5} ```` gives `_Code1_python_20_7B1_2C3_2D5_7D`. A bookmark name has at most 40

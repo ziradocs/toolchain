@@ -302,3 +302,32 @@ func TestDOCXCodeMarks_Reproducible(t *testing.T) {
 		}
 	}
 }
+
+// TestDOCXCodeMarks_WhereThereIsNoBlock: los dos casos que el README deja
+// fuera: una cerca en una columna de grid sin typed es texto, y un bloque
+// vacío al final de un aviso no deja párrafo.
+func TestDOCXCodeMarks_WhereThereIsNoBlock(t *testing.T) {
+	bg := GetStyleForTheme("professional", newTestLogger()).CodeBlockBg
+	for name, tc := range map[string]struct {
+		src, text string
+		bands     int
+	}{
+		"untyped column":              {"# S\n\n::: grid\n::: column\n```go\na := 1\n```\n:::\n:::\n", "```goa := 1```", 0},
+		"empty block ends a callout":  {"# S\n\n:::info\nHola.\n\n```go\n```\n:::\n", "Hola.", 0},
+		"empty block inside callout":  {"# S\n\n:::info\n```go\n```\n\nHola.\n:::\n", "Hola.", 1},
+		"block with code ends it too": {"# S\n\n:::info\nHola.\n\n```go\na := 1\n```\n:::\n", "Hola.a := 1", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			xml, _ := generateDocxFromSource(t, tc.src, GeneratorOptions{})
+			if bands := docxCodeBands(xml, bg); len(bands) != tc.bands {
+				t.Errorf("code blocks = %q, want %d", bands, tc.bands)
+			}
+			if names, _ := docxCodeMarks(xml); len(names) != tc.bands {
+				t.Errorf("bookmarks = %q, want %d", names, tc.bands)
+			}
+			if text := docxVisibleText(xml); !strings.Contains(text, tc.text) {
+				t.Errorf("text %q, want it to contain %q", text, tc.text)
+			}
+		})
+	}
+}
