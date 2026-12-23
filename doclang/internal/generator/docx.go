@@ -94,6 +94,10 @@ type DOCXGenerator struct {
 	renderLine int
 	// lastTableSpacer identifica el último párrafo vacío agregado por renderTable.
 	lastTableSpacer domain.Paragraph
+	// codeSpacers son los separadores de después del código (addCodeSpacer)
+	// y blockSpacers los párrafos vacíos que cierran una sección o un grid,
+	// para compactCodeSpacers.
+	codeSpacers, blockSpacers map[domain.Paragraph]bool
 	// unavailable junta lo que quedó como marcador (docx_unavailable.go).
 	unavailable unavailableCollector
 	// anchorLinks son los runs de links internos (#ancla) y anchorTargets
@@ -241,6 +245,8 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	g.codeMarks = nil
 	g.headingInner = nil
 	g.lastTableSpacer = nil
+	g.codeSpacers = map[domain.Paragraph]bool{}
+	g.blockSpacers = map[domain.Paragraph]bool{}
 	g.logger.Info("DOCX", "Building DOCX document...")
 	// Listas nativas (docx_lists.go): un numbering.xml por documento.
 	g.numbering = &docxNumbering{}
@@ -421,6 +427,9 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 
 	if err := g.compactTrailingTableSpacer(doc); err != nil {
 		return fmt.Errorf("error formatting final table spacer: %w", err)
+	}
+	if err := g.compactCodeSpacers(doc); err != nil {
+		return fmt.Errorf("error formatting code spacers: %w", err)
 	}
 	if err := g.attachNumbering(doc); err != nil {
 		return err
@@ -1533,7 +1542,7 @@ func (g *DOCXGenerator) renderSection(doc domain.Document, section *ast.ContentB
 	if err != nil {
 		return err
 	}
-	_ = p // Párrafo vacío
+	g.blockSpacers[p] = true
 
 	return nil
 }
@@ -2914,7 +2923,8 @@ func (g *DOCXGenerator) renderCode(doc domain.Document, elem *ast.CodeElement) e
 // código suelto o del último de un grupo. Además del aire, corta la banda:
 // Word junta en una sola caja los párrafos seguidos con bordes y sangrías
 // iguales, así que dos bloques sin un párrafo en medio se verían, y se
-// leerían, como uno.
+// leerían, como uno. Al final de una hoja, compactCodeSpacers lo deja en un
+// punto.
 func (g *DOCXGenerator) addCodeSpacer(doc domain.Document) error {
 	spacer, err := doc.AddParagraph()
 	if err != nil {
@@ -2923,7 +2933,65 @@ func (g *DOCXGenerator) addCodeSpacer(doc domain.Document) error {
 	if err := spacer.SetSpacingAfter(g.parseTwips(g.style.TextSpaceAfter)); err != nil {
 		return fmt.Errorf("invalid spacing after: %w", err)
 	}
+	g.codeSpacers[spacer] = true
 	return nil
+}
+
+// compactCodeSpacers deja en un punto el separador de un bloque de código
+// cuando después ya no hay contenido en la hoja: cierra el cuerpo o le sigue
+// un salto de página o de sección. Con su altura normal, un bloque que llena
+// la hoja mandaba el separador a la siguiente y dejaba una en blanco. Los
+// párrafos vacíos que cierran la sección o el grid, si van entre el separador
+// y el salto, también quedan en un punto, y la última línea del código pierde
+// su margen de abajo: con ellos a su altura, el separador todavía podía abrir
+// una hoja.
+func (g *DOCXGenerator) compactCodeSpacers(doc domain.Document) error {
+	if len(g.codeSpacers) == 0 {
+		return nil
+	}
+	// Los separadores de dentro de una celda no están en Blocks.
+	blocks := doc.Blocks()
+	for i := 1; i < len(blocks); i++ {
+		if !g.codeSpacers[blocks[i].Paragraph] {
+			continue
+		}
+		end := i + 1
+		for end < len(blocks) && g.blockSpacers[blocks[end].Paragraph] {
+			end++
+		}
+		if end < len(blocks) && blocks[end].SectionBreak == nil && !docxPageBreak(blocks[end].Paragraph) {
+			continue
+		}
+		if err := blocks[i-1].Paragraph.SetSpacingAfter(0); err != nil {
+			return err
+		}
+		for _, b := range blocks[i:end] {
+			if err := compactSpacer(b.Paragraph); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// docxPageBreak dice si p empieza con un salto de página (AddPageBreak).
+func docxPageBreak(p domain.Paragraph) bool {
+	if p == nil {
+		return false
+	}
+	runs := p.Runs()
+	return len(runs) > 0 && runs[0].Text() == "" && slices.Contains(runs[0].Breaks(), domain.BreakTypePage)
+}
+
+// compactSpacer deja un párrafo vacío en un punto de alto.
+func compactSpacer(spacer domain.Paragraph) error {
+	if err := spacer.SetSpacingBefore(0); err != nil {
+		return err
+	}
+	if err := spacer.SetSpacingAfter(0); err != nil {
+		return err
+	}
+	return spacer.SetLineSpacing(domain.LineSpacing{Rule: domain.LineSpacingExact, Value: 20})
 }
 
 // codeBlockKeepTogetherMaxLines: un bloque de hasta este número de líneas se
@@ -3238,13 +3306,7 @@ func (g *DOCXGenerator) compactTrailingTableSpacer(doc domain.Document) error {
 	if last < 1 || blocks[last].Paragraph != spacer || blocks[last-1].Table == nil {
 		return nil
 	}
-	if err := spacer.SetSpacingBefore(0); err != nil {
-		return err
-	}
-	if err := spacer.SetSpacingAfter(0); err != nil {
-		return err
-	}
-	return spacer.SetLineSpacing(domain.LineSpacing{Rule: domain.LineSpacingExact, Value: 20})
+	return compactSpacer(spacer)
 }
 
 // renderTableCaption escribe el pie de una tabla, que antes no salía en el
@@ -5151,6 +5213,7 @@ func (g *DOCXGenerator) renderGrid(doc domain.Document, elem *ast.GridElement) e
 	if err := spacer.SetSpacingAfter(240); err != nil {
 		return fmt.Errorf("invalid spacing after: %w", err)
 	}
+	g.blockSpacers[spacer] = true
 
 	return nil
 }

@@ -149,18 +149,18 @@ it skips PlantUML, maps and code groups, and emits charts as a placeholder fence
 
 A code block in DOCX (alone or in a `:::code-group`) is one paragraph per line, all with the same
 background and borders, and an empty paragraph after it (inside a special block, not after the last
-one). So a program that reads the file can take each run of those paragraphs as one block. The
-language is not visible, and goes in the name of a bookmark on the first line:
-`_Code<n>_<language>`, where `n` goes up from 1 in document order and only makes the name unique (it
-does not count blocks without the bookmark, and can skip a number). Word does not list bookmarks
-that start with `_` unless asked to show hidden ones. In `<language>`, ASCII letters and digits are
-as written, and every other byte of its UTF-8, `_` included, is `_XX` in uppercase hexadecimal: `go`
-is `_Code1_go`, `c++` is `_Code2_c_2B_2B`, `objective-c` is `_Code3_objective_2Dc`. To read it, take
-what follows `_Code<n>_`, replace `_` with `%` and decode it as a URL component. The language is all
-that the fence says before a file name, so ```` ```python {1,3-5} ```` gives
-`_Code1_python_20_7B1_2C3_2D5_7D`. A block without a language has no bookmark, and neither does one
-whose name would pass Word's 40 characters (33 for the encoded language in the first nine blocks,
-one less for each further digit of `n`).
+one), 1pt high at the end of the document and before a page or section break. So a program that
+reads the file can take each run of those paragraphs as one block. The language is not visible, and
+goes in the name of a bookmark on the first line: `_Code<n>_<language>`, where `n` goes up from 1 in
+document order and only makes the name unique (it does not count blocks without the bookmark, and
+can skip a number). Word does not list bookmarks that start with `_` unless asked to show hidden
+ones. In `<language>`, ASCII letters and digits are as written, and every other byte of its UTF-8,
+`_` included, is `_XX` in uppercase hexadecimal: `go` is `_Code1_go`, `c++` is `_Code2_c_2B_2B`,
+`objective-c` is `_Code3_objective_2Dc`. To read it, take what follows `_Code<n>_`, replace `_` with
+`%` and decode it as a URL component. The language is all that the fence says before a file name, so
+```` ```python {1,3-5} ```` gives `_Code1_python_20_7B1_2C3_2D5_7D`. A block without a language has
+no bookmark, and neither does one whose name would pass Word's 40 characters (33 for the encoded
+language in the first nine blocks, one less for each further digit of `n`).
 
 A heading with no Latin letters or digits gets the base id `seccion` (v2.61 gave it `id=""`)
 and counts in document order like any other heading, so it can take the id of a later heading

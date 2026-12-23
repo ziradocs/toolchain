@@ -247,3 +247,78 @@ func TestDOCXGenerator_CodeGroup_SameSpacerAsBlock(t *testing.T) {
 		t.Errorf("spacer after a group:\n%s\nwant the one after a block:\n%s", group, block)
 	}
 }
+
+// TestDOCXGenerator_CodeSpacer_CompactAtPageEnd: el separador de después de
+// un bloque de código queda en un punto cuando cierra el cuerpo o le sigue un
+// salto de página o de sección, junto con los párrafos vacíos que haya entre
+// los dos. Con su altura normal, un bloque que llenaba la hoja dejaba una en
+// blanco. El separador sigue ahí, y si después hay contenido no cambia.
+func TestDOCXGenerator_CodeSpacer_CompactAtPageEnd(t *testing.T) {
+	pos := diagnostics.NewPosition(6, 1)
+	code := ast.NewCodeElement(pos, "go", "a := 1\nb := 2")
+	group := codeGroup(ast.CodeBlock{Language: "go", Content: "a := 1\nb := 2"})
+	text := ast.NewTextElement(pos, "Texto.")
+	section := func(title string, elems ...ast.Element) ast.ContentBlock {
+		b := ast.NewContentBlock(pos, "content")
+		b.Title, b.Elements = title, elems
+		return *b
+	}
+	ownHeader := func(b ast.ContentBlock) ast.ContentBlock {
+		b.HeaderFooterOverride = &ast.ContentBlockHeaderFooterOverride{Header: &ast.HeaderConfig{Enabled: true, Text: &ast.HeaderFooterText{Left: "Otro"}}}
+		return b
+	}
+	breakPattern := regexp.MustCompile(`<w:br w:type="page"|<w:sectPr`)
+
+	for kind, elem := range map[string]ast.Element{"block": code, "group": group} {
+		grid := ast.NewGridElement(pos)
+		grid.Columns = []ast.ColumnElement{{Elements: []ast.Element{elem}}}
+		for name, tc := range map[string]struct {
+			sections []ast.ContentBlock
+			opts     GeneratorOptions
+			// want es, por cada párrafo vacío que sigue al código, si queda
+			// en un punto.
+			want []bool
+		}{
+			"end of the body":            {[]ast.ContentBlock{section("Uno", elem)}, GeneratorOptions{}, []bool{true}},
+			"end of the body in a grid":  {[]ast.ContentBlock{section("Uno", grid)}, GeneratorOptions{}, []bool{true, true}},
+			"page break":                 {[]ast.ContentBlock{section("Uno", elem), section("Dos", text)}, GeneratorOptions{PageBreaks: true}, []bool{true, true}},
+			"section break":              {[]ast.ContentBlock{section("Uno", elem), ownHeader(section("Dos", text))}, GeneratorOptions{}, []bool{true, true}},
+			"text after it":              {[]ast.ContentBlock{section("Uno", elem, text)}, GeneratorOptions{}, []bool{false}},
+			"section on the same page":   {[]ast.ContentBlock{section("Uno", elem), section("Dos", text)}, GeneratorOptions{}, []bool{false, false}},
+			"text before the page break": {[]ast.ContentBlock{section("Uno", elem, text), section("Dos", text)}, GeneratorOptions{PageBreaks: true}, []bool{false}},
+		} {
+			t.Run(kind+", "+name, func(t *testing.T) {
+				doc := astWithElements()
+				doc.ContentBlocks = tc.sections
+				xml := buildDOCXXML(t, doc, tc.opts)
+				paras := docxParagraphPattern.FindAllString(xml, -1)
+				last := -1
+				for i, p := range paras {
+					if docxVisibleText(p) == "b := 2" {
+						last = i
+					}
+				}
+				if last < 0 {
+					t.Fatal("no code in the document")
+				}
+				var got []bool
+				for _, p := range paras[last+1:] {
+					if docxVisibleText(p) != "" || breakPattern.MatchString(p) {
+						break
+					}
+					got = append(got, strings.Contains(p, `w:line="20" w:lineRule="exact"`) && !docxSpacingAround.MatchString(p))
+				}
+				if !reflect.DeepEqual(got, tc.want) {
+					t.Errorf("empty paragraphs after the code, compact = %v, want %v:\n%s", got, tc.want, strings.Join(paras[last:], "\n"))
+				}
+				// El margen de abajo del código se quita con el separador.
+				if margin := docxSpacingAround.MatchString(paras[last]); margin == tc.want[0] {
+					t.Errorf("last code line keeps its margin: %v, want %v:\n%s", margin, !tc.want[0], paras[last])
+				}
+			})
+		}
+	}
+}
+
+// docxSpacingAround es un espacio antes o después de un párrafo mayor que 0.
+var docxSpacingAround = regexp.MustCompile(`<w:spacing [^>]*w:(before|after)="[1-9]`)
