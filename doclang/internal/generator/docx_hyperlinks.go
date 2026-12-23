@@ -139,8 +139,9 @@ func (g *DOCXGenerator) withLabelAnchor(doc domain.Document, label string, numbe
 // pasa a minúsculas ni se translitera, como en el HTML. Un ancla sin destino (un id que no
 // existe) se queda como texto con estilo de link, con un aviso: un w:anchor
 // sin marcador no lleva a ningún lado. Un objeto etiquetado recibe su
-// marcador solo si un link llega a él.
-func (g *DOCXGenerator) resolveAnchorLinks(doc domain.Document) {
+// marcador solo si un link llega a él. Devuelve el primer w:id de marcador que
+// queda libre.
+func (g *DOCXGenerator) resolveAnchorLinks(doc domain.Document) (nextID int) {
 	tocName := map[domain.Paragraph]string{}
 	headings := 0
 	for _, p := range doc.Paragraphs() {
@@ -172,7 +173,7 @@ func (g *DOCXGenerator) resolveAnchorLinks(doc domain.Document) {
 		headings++
 	}
 	if len(g.anchorLinks) == 0 {
-		return
+		return headings
 	}
 	first := map[string]docxAnchorTarget{}
 	firstHeading := map[string]docxAnchorTarget{}
@@ -237,6 +238,7 @@ func (g *DOCXGenerator) resolveAnchorLinks(doc domain.Document) {
 			g.logger.Debug("DOCX", "link to #%s left as styled text: %v", l.anchor, err)
 		}
 	}
+	return headings + len(labelName)
 }
 
 // percentDecodeFragment decodifica el fragmento de un vínculo como lo hace

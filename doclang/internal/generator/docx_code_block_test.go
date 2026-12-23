@@ -5,6 +5,7 @@ package generator
 
 import (
 	"math"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -136,3 +137,188 @@ func TestCodeBlockVerticalPad(t *testing.T) {
 		}
 	}
 }
+
+var docxCodeBandToken = regexp.MustCompile(`(?s)<w:p>.*?</w:p>|<w:p [^>]*>.*?</w:p>|</w:tc>`)
+
+// docxCodeBands lee los bloques de código como un programa que abre el DOCX
+// (y como los dibuja Word): los párrafos seguidos con el fondo y los bordes
+// del código son un solo bloque, y cualquier otro párrafo o el fin de una
+// celda lo termina. Devuelve las líneas de cada bloque.
+func docxCodeBands(xml, bg string) [][]string {
+	var bands [][]string
+	open := false
+	for _, p := range docxCodeBandToken.FindAllString(xml, -1) {
+		if !strings.Contains(p, `w:fill="`+bg+`"`) || !strings.Contains(p, "<w:pBdr>") {
+			open = false
+			continue
+		}
+		if !open {
+			bands = append(bands, nil)
+			open = true
+		}
+		bands[len(bands)-1] = append(bands[len(bands)-1], docxVisibleText(p))
+	}
+	return bands
+}
+
+func codeGroup(blocks ...ast.CodeBlock) *ast.CodeGroupElement {
+	group := ast.NewCodeGroupElement(diagnostics.NewPosition(6, 1))
+	group.CodeBlocks = blocks
+	return group
+}
+
+// TestDOCXGenerator_CodeGroup_SeparatedFromWhatFollows: después del último
+// bloque de un grupo va el mismo párrafo separador que después de un bloque
+// suelto. Sin él, un bloque justo después del grupo tenía los mismos bordes
+// en el párrafo siguiente y Word los juntaba en una sola caja.
+func TestDOCXGenerator_CodeGroup_SeparatedFromWhatFollows(t *testing.T) {
+	pos := diagnostics.NewPosition(6, 1)
+	group := func() ast.Element {
+		return codeGroup(
+			ast.CodeBlock{Language: "go", Content: "a := 1\nb := 2"},
+			ast.CodeBlock{Language: "python", Content: "a = 1"},
+		)
+	}
+	groupBands := [][]string{{"a := 1", "b := 2"}, {"a = 1"}}
+	block := ast.NewCodeElement(pos, "bash", "echo uno\necho dos\n")
+	callout := ast.NewSpecialBlockElement(pos, "info", "")
+	callout.Elements = []ast.Element{group(), block}
+	grid := ast.NewGridElement(pos)
+	grid.Columns = []ast.ColumnElement{{Elements: []ast.Element{group(), block}}}
+
+	for name, tc := range map[string]struct {
+		elems []ast.Element
+		want  [][]string
+		// spacers son los separadores que se esperan, sin contar el párrafo
+		// vacío que cierra cada sección; -1 no los cuenta (un aviso quita
+		// los del final y una columna agrega el suyo).
+		spacers int
+	}{
+		"block after the group":   {[]ast.Element{group(), block}, append(groupBands[:2:2], []string{"echo uno", "echo dos"}), 2},
+		"group at the end":        {[]ast.Element{group()}, groupBands, 1},
+		"group after the block":   {[]ast.Element{block, group()}, [][]string{{"echo uno", "echo dos"}, groupBands[0], groupBands[1]}, 2},
+		"two groups":              {[]ast.Element{group(), group()}, append(groupBands[:2:2], groupBands...), 2},
+		"empty group":             {[]ast.Element{codeGroup(), block}, [][]string{{"echo uno", "echo dos"}}, 1},
+		"inside a callout":        {[]ast.Element{callout}, append(groupBands[:2:2], []string{"echo uno", "echo dos"}), -1},
+		"inside a typed column":   {[]ast.Element{grid}, append(groupBands[:2:2], []string{"echo uno", "echo dos"}), -1},
+		"text after the group":    {[]ast.Element{group(), ast.NewTextElement(pos, "Fin.")}, groupBands, 1},
+		"single block, no groups": {[]ast.Element{block}, [][]string{{"echo uno", "echo dos"}}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bg := GetStyleForTheme("professional", newTestLogger()).CodeBlockBg
+			xml := buildDOCXXML(t, astWithElements(tc.elems...), GeneratorOptions{})
+			if got := docxCodeBands(xml, bg); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("code blocks = %q, want %q", got, tc.want)
+			}
+			if tc.spacers < 0 {
+				return
+			}
+			spacers := -1 // el que cierra la sección
+			for _, p := range docxParagraphPattern.FindAllString(xml, -1) {
+				if docxVisibleText(p) == "" && !strings.Contains(p, "<w:pBdr>") {
+					spacers++
+				}
+			}
+			if spacers != tc.spacers {
+				t.Errorf("got %d spacer paragraphs, want %d:\n%s", spacers, tc.spacers, xml)
+			}
+		})
+	}
+}
+
+// TestDOCXGenerator_CodeGroup_SameSpacerAsBlock: el separador de un grupo es
+// el de un bloque suelto, con el espacio del tema.
+func TestDOCXGenerator_CodeGroup_SameSpacerAsBlock(t *testing.T) {
+	pos := diagnostics.NewPosition(6, 1)
+	last := func(elem ast.Element) string {
+		xml := buildDOCXXML(t, astWithElements(elem, ast.NewTextElement(pos, "Fin.")), GeneratorOptions{})
+		paras := docxParagraphPattern.FindAllString(xml, -1)
+		for i, p := range paras {
+			if docxVisibleText(p) == "Fin." && i > 0 {
+				return paras[i-1]
+			}
+		}
+		t.Fatal("no paragraph after the code")
+		return ""
+	}
+	block := last(ast.NewCodeElement(pos, "go", "a := 1"))
+	group := last(codeGroup(ast.CodeBlock{Language: "go", Content: "a := 1"}))
+	if group != block {
+		t.Errorf("spacer after a group:\n%s\nwant the one after a block:\n%s", group, block)
+	}
+}
+
+// TestDOCXGenerator_CodeSpacer_CompactAtPageEnd: el separador de después de
+// un bloque de código queda en un punto cuando cierra el cuerpo o le sigue un
+// salto de página o de sección, junto con los párrafos vacíos que haya entre
+// los dos. Con su altura normal, un bloque que llenaba la hoja dejaba una en
+// blanco. El separador sigue ahí, y si después hay contenido no cambia.
+func TestDOCXGenerator_CodeSpacer_CompactAtPageEnd(t *testing.T) {
+	pos := diagnostics.NewPosition(6, 1)
+	code := ast.NewCodeElement(pos, "go", "a := 1\nb := 2")
+	group := codeGroup(ast.CodeBlock{Language: "go", Content: "a := 1\nb := 2"})
+	text := ast.NewTextElement(pos, "Texto.")
+	section := func(title string, elems ...ast.Element) ast.ContentBlock {
+		b := ast.NewContentBlock(pos, "content")
+		b.Title, b.Elements = title, elems
+		return *b
+	}
+	ownHeader := func(b ast.ContentBlock) ast.ContentBlock {
+		b.HeaderFooterOverride = &ast.ContentBlockHeaderFooterOverride{Header: &ast.HeaderConfig{Enabled: true, Text: &ast.HeaderFooterText{Left: "Otro"}}}
+		return b
+	}
+	breakPattern := regexp.MustCompile(`<w:br w:type="page"|<w:sectPr`)
+
+	for kind, elem := range map[string]ast.Element{"block": code, "group": group} {
+		grid := ast.NewGridElement(pos)
+		grid.Columns = []ast.ColumnElement{{Elements: []ast.Element{elem}}}
+		for name, tc := range map[string]struct {
+			sections []ast.ContentBlock
+			opts     GeneratorOptions
+			// want es, por cada párrafo vacío que sigue al código, si queda
+			// en un punto.
+			want []bool
+		}{
+			"end of the body":            {[]ast.ContentBlock{section("Uno", elem)}, GeneratorOptions{}, []bool{true}},
+			"end of the body in a grid":  {[]ast.ContentBlock{section("Uno", grid)}, GeneratorOptions{}, []bool{true, true}},
+			"page break":                 {[]ast.ContentBlock{section("Uno", elem), section("Dos", text)}, GeneratorOptions{PageBreaks: true}, []bool{true, true}},
+			"section break":              {[]ast.ContentBlock{section("Uno", elem), ownHeader(section("Dos", text))}, GeneratorOptions{}, []bool{true, true}},
+			"text after it":              {[]ast.ContentBlock{section("Uno", elem, text)}, GeneratorOptions{}, []bool{false}},
+			"section on the same page":   {[]ast.ContentBlock{section("Uno", elem), section("Dos", text)}, GeneratorOptions{}, []bool{false, false}},
+			"text before the page break": {[]ast.ContentBlock{section("Uno", elem, text), section("Dos", text)}, GeneratorOptions{PageBreaks: true}, []bool{false}},
+		} {
+			t.Run(kind+", "+name, func(t *testing.T) {
+				doc := astWithElements()
+				doc.ContentBlocks = tc.sections
+				xml := buildDOCXXML(t, doc, tc.opts)
+				paras := docxParagraphPattern.FindAllString(xml, -1)
+				last := -1
+				for i, p := range paras {
+					if docxVisibleText(p) == "b := 2" {
+						last = i
+					}
+				}
+				if last < 0 {
+					t.Fatal("no code in the document")
+				}
+				var got []bool
+				for _, p := range paras[last+1:] {
+					if docxVisibleText(p) != "" || breakPattern.MatchString(p) {
+						break
+					}
+					got = append(got, strings.Contains(p, `w:line="20" w:lineRule="exact"`) && !docxSpacingAround.MatchString(p))
+				}
+				if !reflect.DeepEqual(got, tc.want) {
+					t.Errorf("empty paragraphs after the code, compact = %v, want %v:\n%s", got, tc.want, strings.Join(paras[last:], "\n"))
+				}
+				// El margen de abajo del código se quita con el separador.
+				if margin := docxSpacingAround.MatchString(paras[last]); margin == tc.want[0] {
+					t.Errorf("last code line keeps its margin: %v, want %v:\n%s", margin, !tc.want[0], paras[last])
+				}
+			})
+		}
+	}
+}
+
+// docxSpacingAround es un espacio antes o después de un párrafo mayor que 0.
+var docxSpacingAround = regexp.MustCompile(`<w:spacing [^>]*w:(before|after)="[1-9]`)
