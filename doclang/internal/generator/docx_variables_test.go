@@ -156,7 +156,7 @@ func TestDOCXVariablesMatchInlinedValues(t *testing.T) {
 	if coreWritesVariablesAsText(t) && docxFecha(t) != "2026-01-15" {
 		t.Errorf("{{fecha}} = %q, want 2026-01-15", docxFecha(t))
 	}
-	for _, want := range []string{"1. Anexo Informe", "Nivel 6 1500", "el " + docxFecha(t) + ",", "Más texto de Informe.", "Diagrama de ACME", "Video de ACME", "Columna de ACME", "Col Informe", "Tipada de Ana."} {
+	for _, want := range []string{"1. Resumen ACME", "2. Anexo Informe", "Nivel 6 1500", "el " + docxFecha(t) + ",", "Más texto de Informe.", "Diagrama de ACME", "Video de ACME", "Columna de ACME", "Col Informe", "Tipada de Ana."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q:\n%s", want, text)
 		}

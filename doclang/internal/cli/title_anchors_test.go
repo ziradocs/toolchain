@@ -122,7 +122,8 @@ func TestTitleFlagDOCXLinksFollowHeadingIDs(t *testing.T) {
 // respaldo (seccion, seccion-N) y ningún vínculo apunta ahí, así que no
 // declaran {#id}, que GFM mostraría en el título, y la tabla de contenido
 // enlaza el título en minúsculas, que GFM y Pandoc resuelven. Las cadenas
-// esperadas son la salida de doclang en main (a1ce36a).
+// esperadas son la salida de doclang en main (a1ce36a), salvo los números con
+// front matter: la primera sección se numera porque title: dice otra cosa.
 func TestMarkdownFallbackAnchorsWithoutLinksMatchMain(t *testing.T) {
 	const body = "# Введение\n\nТекст.\n\n## Цели\n\nТекст.\n\n# Результаты\n\nТекст.\n"
 	for _, tc := range []struct {
@@ -131,7 +132,7 @@ func TestMarkdownFallbackAnchorsWithoutLinksMatchMain(t *testing.T) {
 		want      string
 	}{
 		{"front matter", "---\ntitle: Отчёт\n---\n\n" + body, nil,
-			"---\ntitle: Отчёт\n---\n\n# Отчёт\n\n## Tabla de Contenidos\n\n- [Введение](#введение)\n- [1. Результаты](#результаты)\n\n## Введение\n\nТекст.\n\n### Цели\n\n\nТекст.\n\n## 1. Результаты\n\nТекст.\n\n"},
+			"---\ntitle: Отчёт\n---\n\n# Отчёт\n\n## Tabla de Contenidos\n\n- [1. Введение](#введение)\n- [2. Результаты](#результаты)\n\n## 1. Введение\n\nТекст.\n\n### Цели\n\n\nТекст.\n\n## 2. Результаты\n\nТекст.\n\n"},
 		{"sin front matter", body, nil,
 			"# Введение\n\nТекст.\n\n## Цели\n\n\nТекст.\n\n# Результаты\n\nТекст.\n\n"},
 		{"sin front matter con --toc", body, []string{"--toc"},

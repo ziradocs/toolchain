@@ -381,14 +381,15 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 
 	// Renderizar secciones del documento. sectionNum replica el loop de
 	// markdown.go's Generate (mismo ast.ContentBlock.SectionTitle
-	// compartido): el contador solo avanza en bloques "numbered" (los que
-	// vinieron de block.Title, no del preámbulo con block.Heading), así que
-	// el preámbulo nunca corre la numeración del resto — el bug que #100
-	// arregló para HTML/Markdown y que DOCX nunca tuvo hasta ahora.
+	// compartido): el contador solo avanza en las secciones que se numeran
+	// (renderer.NumberedSections, la misma regla del HTML y el Markdown), así
+	// que el título del documento no corre la numeración del resto (#100).
+	numberedSections := renderer.NumberedSections(astDoc)
 	sectionNum := 1
 	for i := range astDoc.ContentBlocks {
 		block := &astDoc.ContentBlocks[i]
-		title, numbered := block.SectionTitle()
+		title, _ := block.SectionTitle()
+		numbered := numberedSections[i]
 		// El título de la sección con sus {{variables}}, como el <h1> del
 		// HTML (sin Markdown, fuera de sus code spans).
 		title = fieldVariables(title, flatVariables(g.variables))
@@ -503,11 +504,11 @@ func planDocumentTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string,
 	}
 	flat := flatVariables(variables)
 	want := normalizeTitle(fieldVariables(astDoc.FrontMatter.Title, flat))
-	sectionNum := 1
+	numberedSections := renderer.NumberedSections(astDoc)
 	contentBefore := false
 	for i := range astDoc.ContentBlocks {
 		block := &astDoc.ContentBlocks[i]
-		title, numbered := block.SectionTitle()
+		title, _ := block.SectionTitle()
 		title = fieldVariables(title, flat)
 		if title == "" {
 			if len(block.Elements) > 0 {
@@ -524,9 +525,10 @@ func planDocumentTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string,
 			plan.omitTitle = true
 			return plan
 		}
+		// Es el primer encabezado: si se numera, es el 1.
 		num := 0
-		if numbering && numbered {
-			num = sectionNum
+		if numbering && numberedSections[i] {
+			num = 1
 		}
 		plan.hoistedBlock = i
 		plan.headingText = sectionHeadingText(title, num)
@@ -539,8 +541,7 @@ func planDocumentTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string,
 // normalizeTitle compara títulos sin distinguir mayúsculas, espacios
 // repetidos ni marcas de énfasis Markdown (**, _, `).
 func normalizeTitle(s string) string {
-	s = strings.NewReplacer("*", "", "_", "", "`", "").Replace(s)
-	return strings.ToLower(strings.Join(strings.Fields(s), " "))
+	return renderer.TitleKey(s)
 }
 
 // resolveDOCXThemeName aplica la misma precedencia que HTML y PDF: el theme
@@ -1050,10 +1051,12 @@ func (g *DOCXGenerator) collectHeadings(astDoc *ast.AST, numbering bool) []TOCEn
 
 	g.logger.Info("DOCX", "📋 Collecting headings from %d content blocks", len(astDoc.ContentBlocks))
 
+	numberedSections := renderer.NumberedSections(astDoc)
 	sectionNum := 1
-	for _, block := range astDoc.ContentBlocks {
+	for i, block := range astDoc.ContentBlocks {
 		// H1 (section title, o Heading si es el bloque de preámbulo)
-		title, numbered := block.SectionTitle()
+		title, _ := block.SectionTitle()
+		numbered := numberedSections[i]
 		title = fieldVariables(title, flatVariables(g.variables))
 		if title != "" {
 			entryTitle := title
@@ -1514,8 +1517,8 @@ func (g *DOCXGenerator) setHeadingLineSpacing(p domain.Paragraph, lineHeight flo
 // directamente: eso es lo que hace que un ContentBlock de preámbulo (Title
 // vacío, Heading poblado — ver SectionTitle) también reciba su encabezado,
 // igual que ya hacían los generadores HTML y Markdown; num == 0 significa
-// "sin numerar" (numbering deshabilitado, o esta sección no numera — el
-// preámbulo).
+// "sin numerar" (numbering deshabilitado, o el encabezado es el título del
+// documento, ver renderer.NumberedSections).
 func (g *DOCXGenerator) renderSection(doc domain.Document, section *ast.ContentBlock, title string, num int, anchor string, last bool) error {
 	// Título de la sección (H1)
 	if title != "" {
@@ -4234,7 +4237,9 @@ func (g *DOCXGenerator) renderChart(doc domain.Document, elem *ast.ChartElement)
 	// Chrome del pipeline") — sin este intento, ese camino dejaría
 	// g.chromiumRenderer en nil y el chart desaparecería en silencio.
 	var pngBytes []byte
-	if data, ok, err := renderer.RenderChartNativePNG(elem, 2400, 1500); ok && err == nil {
+	// La imagen va sin título: sale abajo, como leyenda.
+	bare := renderer.ChartWithoutTitle(elem)
+	if data, ok, err := renderer.RenderChartNativePNG(bare, 2400, 1500); ok && err == nil {
 		g.logger.Info("DOCX", "Rendering chart (%s) natively (no Chromium)...", elem.ChartType)
 		pngBytes = data
 	} else {
@@ -4248,7 +4253,7 @@ func (g *DOCXGenerator) renderChart(doc domain.Document, elem *ast.ChartElement)
 		g.logger.Info("DOCX", "Rendering Chart.js chart (%s)...", elem.ChartType)
 
 		// Generar configuración de Chart.js optimizada para exportación a PNG
-		chartConfig := renderer.GenerateChartConfigForExport(elem)
+		chartConfig := renderer.GenerateChartConfigForExport(bare)
 
 		// Renderizar a PNG usando ChromiumRenderer con alta resolución para mejor calidad en Word
 		// 2400x1500 pixels = buena calidad para impresión y pantalla
@@ -4274,6 +4279,12 @@ func (g *DOCXGenerator) renderChart(doc domain.Document, elem *ast.ChartElement)
 	if err := p.SetAlignment(domain.AlignmentCenter); err != nil {
 		return fmt.Errorf("invalid alignment: %w", err)
 	}
+	if elem.Title != "" {
+		// La leyenda va en la misma página que su gráfica.
+		if err := p.SetKeepNext(true); err != nil {
+			return fmt.Errorf("invalid keepNext: %w", err)
+		}
+	}
 
 	// 6.5" de ancho y el alto de la proporción del PNG. Antes el alto era
 	// fijo (4.1", la proporción 1.6:1 del contenedor de captura), pero core
@@ -4295,6 +4306,15 @@ func (g *DOCXGenerator) renderChart(doc domain.Document, elem *ast.ChartElement)
 		g.logger.Warn("DOCX: ⚠️  Image object is nil after insertion")
 	} else {
 		g.logger.Debug("DOCX", "Image object created successfully")
+	}
+
+	// El título va como leyenda, igual que el de un mermaid o un mapa. Antes
+	// iba dentro del PNG del dibujo nativo, encimado con la leyenda de las
+	// series, y una gráfica dibujada con Chromium salía sin título.
+	if elem.Title != "" {
+		if err := g.renderFigureCaption(doc, fieldVariables(elem.Title, g.variables)); err != nil {
+			return err
+		}
 	}
 
 	sizeKB := float64(len(pngBytes)) / 1024

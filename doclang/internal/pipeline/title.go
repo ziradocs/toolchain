@@ -120,7 +120,8 @@ func ValidateTitle(title, format string) error {
 // ResolveTOCAndNumbering, así que un documento sin frontmatter no prende
 // por esto el TOC, la numeración ni el visor interactivo: el frontmatter
 // que se arma acá solo lleva el título. Un frontmatter que la fuente sí
-// tiene conserva todo lo demás.
+// tiene conserva todo lo demás. El título de la fuente queda en SourceTitle:
+// qué secciones se numeran depende de él (renderer.NumberedSections).
 func withTitle(doc *ast.AST, title string) *ast.AST {
 	if doc == nil || title == "" {
 		return doc
@@ -132,6 +133,8 @@ func withTitle(doc *ast.AST, title string) *ast.AST {
 	} else {
 		fm = *ast.NewFrontMatterNode(diagnostics.NewPosition(1, 1))
 	}
+	source := fm.Title
+	fm.SourceTitle = &source
 	fm.Title = title
 	copied.FrontMatter = &fm
 	return &copied
