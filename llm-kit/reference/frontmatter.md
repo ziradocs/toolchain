@@ -100,6 +100,11 @@ be in this list too — see below, all three are now recognized.)
   document whose section titles already carry their own numbering typed
   directly into the heading text (e.g. `# 1. Objetivo del Proyecto`) should
   set `numbering: false` to avoid doubling the number.
+- The first level-1 heading is either the document's title or its first
+  section. Without a `title:`, or with a `title:` that says the same, it is
+  the title: it gets no number and the next section is `1.`. With a different
+  `title:`, that title is shown on its own and the heading is section `1.`
+  (unless it is the only level-1 heading, which stays unnumbered).
 - Resolution order: **`--numbering`/`--numbering=false` CLI flag >
   frontmatter `numbering:` > default (`true`)** — the same three-level
   pattern as `theme`. If the flag is passed explicitly (in either

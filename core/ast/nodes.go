@@ -113,9 +113,15 @@ type FrontMatterNode struct {
 	ASTCapabilities []string `json:"-"`
 	Mode            string   `json:"mode"`
 	Title           string   `json:"title,omitempty"`
-	Author          string   `json:"author,omitempty"`
-	Date            string   `json:"date,omitempty"`
-	Theme           string   `json:"theme,omitempty"`
+	// SourceTitle dice, solo en memoria, el `title:` que declaraba la fuente
+	// cuando otro lo sustituyó en Title (`doclang build --title`); nil si
+	// Title es el de la fuente. Lo que depende de qué título escribió el
+	// autor, como si el primer encabezado es el título del documento o una
+	// sección (renderer.NumberedSections), mira este.
+	SourceTitle *string `json:"-" tstype:"-"`
+	Author      string  `json:"author,omitempty"`
+	Date        string  `json:"date,omitempty"`
+	Theme       string  `json:"theme,omitempty"`
 	// ThemeMode selects the visual mode within the declared theme family.
 	// It intentionally uses `theme_mode:` rather than `mode:` because Mode
 	// already controls the document language dialect (strict/flex/etc.).
@@ -359,10 +365,15 @@ type ContentBlock struct {
 // doclang/internal/generator/markdown.go — antes de este método, cada una
 // con su propia copia hand-rolled de esta misma función) ya hacían, así que
 // promoverlo a contrato compartido no les cambia el comportamiento. Un
-// Title vacío es la señal de que este bloque es el preámbulo del documento
-// (su texto vive en Heading en su lugar) — numerarlo como "1." y correr el
-// resto de las secciones un número adelante es confuso (issue #100), así
-// que numbered es false en ese caso.
+// Title vacío es la señal de que este bloque es el primer encabezado del
+// documento (su texto vive en Heading en su lugar), por lo común su título:
+// numerarlo como "1." y correr el resto de las secciones un número adelante
+// es confuso (issue #100), así que numbered es false en ese caso.
+//
+// numbered solo mira el bloque. Si ese primer encabezado es en realidad la
+// primera sección, porque el front matter declara otro título, lo decide
+// renderer.NumberedSections, que ve el documento entero: quien numera las
+// secciones de un documento usa esa función, no este valor.
 func (c ContentBlock) SectionTitle() (title string, numbered bool) {
 	if c.Title != "" {
 		return c.Title, true

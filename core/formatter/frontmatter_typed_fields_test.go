@@ -486,8 +486,9 @@ func parseDocumentOrFail(t *testing.T, content string) *ast.AST {
 // exportado de ast.FrontMatterNode deliberadamente no se lee en
 // frontMatterOverrides ni en frontMatterFallbacks.
 var frontMatterFieldsNotEmitted = map[string]string{
-	"BaseNode": "posición/tipo de nodo, no contenido del frontmatter",
-	"Raw":      "es la ENTRADA de formatFrontMatter, no un campo a emitir",
+	"BaseNode":    "posición/tipo de nodo, no contenido del frontmatter",
+	"Raw":         "es la ENTRADA de formatFrontMatter, no un campo a emitir",
+	"SourceTitle": "solo en memoria: el title: de la fuente cuando `doclang build --title` lo sustituye para generar",
 }
 
 // TestFrontMatterOverridesCoverAllTypedFields es el guard estructural contra
