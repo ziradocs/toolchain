@@ -8,9 +8,20 @@ Markdown generators, the document themes, and the CLI itself. For the language i
 
 ## Install
 
+With Homebrew:
+
 ```bash
-go install go.ziradocs.com/doclang/cmd/doclang@latest
+brew install ziradocs/tap/doclang
 ```
+
+With Go:
+
+```bash
+go install go.ziradocs.com/doclang/v2/cmd/doclang@latest
+```
+
+Or download an archive for Linux, macOS or Windows (amd64 and arm64) from
+[Releases](https://github.com/ziradocs/toolchain/releases).
 
 Or build from a checkout of this repo:
 
@@ -128,8 +139,8 @@ flag. Without the flag a document with no page size is A4, as always. It sets th
 unaffected, and the source and its diagnostics don't change.
 
 Format caveats worth knowing up front: **DOCX** now honours `--toc`, `--numbering` and
-`--page-breaks` (previously it emitted a TOC unconditionally and ignored the other two), but
-does not yet emit cell shading. A link with a scheme (`https:`, `mailto:`) is a Word hyperlink,
+`--page-breaks` (previously it emitted a TOC unconditionally and ignored the other two). A link
+with a scheme (`https:`, `mailto:`) is a Word hyperlink,
 and a link to `#anchor` is an internal hyperlink to the bookmark of the heading whose HTML id is
 `anchor` (the id derived from its title, with `-2`, `-3`… when that derived id repeats, or a
 strict `SECTION`'s `id:`). A relative link, or an
