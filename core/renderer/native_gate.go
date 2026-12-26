@@ -65,11 +65,14 @@ func TryAllChartsNative(astNode *ast.AST, imageFormat string, diagramBackend str
 				// (issue "quitar Chrome del pipeline"), que no consume temas de
 				// slidelang — motor-temas-v2.md queda fuera de doclang a
 				// propósito (no comparte internal/generator/css/).
-				data, ok, err := RenderChartNativePNG(e, width, height)
+				// Sin título, como la pide renderChartElement: la siembra
+				// usa el elemento como clave.
+				bare := ChartWithoutTitle(e)
+				data, ok, err := RenderChartNativePNG(bare, width, height)
 				if !ok || err != nil {
 					return nil, false
 				}
-				fetcher.Seed(e, width, height, data)
+				fetcher.Seed(bare, width, height, data)
 			}
 		}
 	}

@@ -127,7 +127,9 @@ and `core/ast.LangRun` for how a marked passage is exposed on the AST — as of 
 override for DocLang's section auto-numbering: `true`/`false` for an explicit opinion, or
 the key omitted entirely for "no opinion," which is distinct from `false` — `doclang build`'s
 `--numbering`/`--numbering=false` CLI flag wins over either. It has no effect on `.slidelang`
-output; section numbering is a DocLang-only concept. The frontmatter parser also accepts a
+output; section numbering is a DocLang-only concept. The first level-1 heading is numbered
+only when the frontmatter declares a different `title:` and another level-1 section follows;
+otherwise it is the document's title and does not count. The frontmatter parser also accepts a
 legacy map form (`numbering:\n  enabled: true`) for backward compatibility with older
 `doclang init` templates — see `llm-kit/reference/frontmatter.md` for the full resolution
 order and both accepted shapes.

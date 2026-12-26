@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"mime"
 	"net/url"
@@ -1392,6 +1393,8 @@ func renderPlantUMLOfflineAssets(content string, ctx *RenderContext) string {
 		assetPath, EscapeHTMLAttribute(text.Diagram), imageType, contextLabelLanguageAttribute(text.Language, ctx))
 }
 
+var svgRootSize = regexp.MustCompile(`([\s";])(?:width|height)\s*:[^;"]*;?`)
+
 // renderPlantUMLOfflineInline descarga SVG y lo inserta inline
 func renderPlantUMLOfflineInline(content string, ctx *RenderContext) string {
 	if ctx.Fetcher == nil {
@@ -1409,6 +1412,24 @@ func renderPlantUMLOfflineInline(content string, ctx *RenderContext) string {
 
 	// Insertar SVG directamente (agregar clase para styling)
 	svgContent = strings.Replace(svgContent, "<svg", `<svg class="plantuml-diagram plantuml-inline"`, 1)
+
+	// PlantUML declara preserveAspectRatio="none" en la raíz: el dibujo se
+	// deforma en cuanto el CSS lo reduce (max-width, o el alto de la hoja al
+	// imprimir). Sin el atributo conserva su proporción. También fija width y
+	// height en style, que le ganan a height: auto y dejarían franjas vacías
+	// arriba y abajo de un dibujo ancho.
+	if start := strings.Index(svgContent, "<svg"); start >= 0 {
+		if end := strings.IndexByte(svgContent[start:], '>'); end >= 0 {
+			root := svgContent[start : start+end]
+			root = strings.Replace(root, ` preserveAspectRatio="none"`, "", 1)
+			if style := strings.Index(root, ` style="`); style >= 0 {
+				for svgRootSize.MatchString(root[style:]) {
+					root = root[:style] + svgRootSize.ReplaceAllString(root[style:], "$1")
+				}
+			}
+			svgContent = svgContent[:start] + root + svgContent[start+end:]
+		}
+	}
 
 	return svgContent
 }
@@ -1470,6 +1491,11 @@ func renderChartElement(elem *ast.ChartElement, variables map[string]interface{}
 	if title != "" {
 		fmt.Fprintf(&html, `<div class="chart-title">%s</div>`, title)
 	}
+
+	// El título ya está en .chart-title: la gráfica va sin él (el dibujo
+	// nativo lo pinta dentro del PNG, donde además se encimaba con la
+	// leyenda).
+	elem = ChartWithoutTitle(elem)
 
 	// Generar configuración del chart
 	var chartConfig string
@@ -1533,6 +1559,30 @@ func renderChartElement(elem *ast.ChartElement, variables map[string]interface{}
 
 	html.WriteString(`</div>`)
 	return html.String()
+}
+
+// ChartWithoutTitle es elem sin su título, para dibujar la imagen de una
+// gráfica cuyo título se escribe aparte (el HTML y el PDF en .chart-title, el
+// DOCX en la leyenda). No toca elem. Un título de options (plugins.title.text)
+// que dice lo mismo también se quita, para que no salga dos veces; uno
+// distinto se queda dentro de la gráfica, donde también lo dibuja Chart.js.
+func ChartWithoutTitle(elem *ast.ChartElement) *ast.ChartElement {
+	if elem == nil || elem.Title == "" {
+		return elem
+	}
+	bare := *elem
+	bare.Title = ""
+	if plugins, ok := elem.Options["plugins"].(map[string]interface{}); ok {
+		if title, ok := plugins["title"].(map[string]interface{}); ok {
+			if text, ok := title["text"].(string); ok && TitleKey(text) == TitleKey(elem.Title) {
+				plugins = maps.Clone(plugins)
+				delete(plugins, "title")
+				bare.Options = maps.Clone(elem.Options)
+				bare.Options["plugins"] = plugins
+			}
+		}
+	}
+	return &bare
 }
 
 // renderChartBrowser genera HTML para renderizado browser (CDN)

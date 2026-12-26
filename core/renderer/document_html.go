@@ -1606,8 +1606,42 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
                 break-before: avoid;
             }
 
-            figure, .chart, .mermaid, .plantuml-container, .map {
+            /* Una figura no se parte ni se separa de su título: el título y
+               la imagen van en el mismo contenedor. */
+            figure, .chart, .mermaid, .map,
+            .chart-wrapper, .mermaid-container, .plantuml-container, .map-wrapper {
                 page-break-inside: avoid;
+                break-inside: avoid;
+            }
+
+            .chart-title, .mermaid-title, .plantuml-title, .map-title {
+                page-break-after: avoid;
+                break-after: avoid;
+            }
+
+            /* Una figura más alta que lo que deja la hoja se reduce para caber
+               entera junto con su título o su pie, como en el DOCX. Sin esto
+               se partía a la mitad o dejaba su título solo en otra hoja.
+               100vh al imprimir es el alto útil de la hoja; la reserva es
+               para un título o pie de unos cuatro renglones y, si la figura
+               va justo después de un encabezado, que no se separa de ella,
+               también para él (hasta unos tres renglones). */
+            img, figure > img, .chart-wrapper img, .map-wrapper img,
+            .mermaid-container svg, .mermaid-container img,
+            .plantuml-container svg, .plantuml-container img {
+                max-height: calc(100vh - var(--doclang-figure-reserve, 9em));
+            }
+
+            /* La hoja de page-view no es una figura: sin excluirla, todo lo
+               que trae heredaría la reserva. La segunda lista repite
+               .doc-title-block para tener la misma especificidad que la
+               primera; si no, nunca le ganaría. */
+            :is(h1, h2, h3, h4, .doc-title-block) + :not(.document-page) {
+                --doclang-figure-reserve: 26em;
+            }
+
+            :is(h1, h2, h3, h4, .doc-title-block) + :is(h2, h3, h4) + :not(.document-page) {
+                --doclang-figure-reserve: 33em;
             }
 
             pre {
@@ -2132,8 +2166,12 @@ func generateInitScripts(opts DocumentHTMLOptions, cspNonce string) string {
 // distinto, sincronizadas a mano. Se mantiene como wrapper (en vez de
 // reemplazar los 4 call sites por slide.SectionTitle()) para no tocar más
 // superficie de la necesaria en este cambio.
-func resolveSectionTitle(slide ast.ContentBlock) (title string, numbered bool) {
-	return slide.SectionTitle()
+//
+// Solo da el texto: si la sección lleva número lo dice NumberedSections, que
+// necesita ver el documento entero.
+func resolveSectionTitle(slide ast.ContentBlock) string {
+	title, _ := slide.SectionTitle()
+	return title
 }
 
 // generateDocumentTOC genera la tabla de contenidos
@@ -2146,9 +2184,10 @@ func generateDocumentTOC(doc *ast.AST, opts DocumentHTMLOptions, variables map[s
 `, langAttr, EscapeHTML(title))
 
 	sectionAnchors := documentSectionAnchors(doc, variables)
+	numberedSections := NumberedSections(doc)
 	sectionNum := 1
 	for i, slide := range doc.ContentBlocks {
-		title, numbered := resolveSectionTitle(slide)
+		title, numbered := resolveSectionTitle(slide), numberedSections[i]
 
 		if title != "" {
 			titleProcessed := proseLineVariables(title, headingVariables(variables))
@@ -2526,10 +2565,11 @@ func generateDocumentBody(doc *ast.AST, opts DocumentHTMLOptions, variables map[
 	// Standard mode: continuous flow. The watermark itself is emitted once
 	// by GenerateDocumentHTML, right after <body> opens — see its comment.
 	sectionAnchors := documentSectionAnchors(doc, variables)
+	numberedSections := NumberedSections(doc)
 	hoisted := hoistedSection(doc, opts)
 	sectionNum := 1
 	for i, slide := range doc.ContentBlocks {
-		title, numbered := resolveSectionTitle(slide)
+		title, numbered := resolveSectionTitle(slide), numberedSections[i]
 
 		if title != "" {
 			// La sección elevada ya salió en el bloque de título, con su
@@ -2593,7 +2633,7 @@ func hoistedSection(doc *ast.AST, opts DocumentHTMLOptions) int {
 		return -1
 	}
 	for i, block := range doc.ContentBlocks {
-		if title, _ := resolveSectionTitle(block); title != "" {
+		if resolveSectionTitle(block) != "" {
 			return i
 		}
 	}
@@ -2611,11 +2651,9 @@ func generateDocumentTitleBlock(doc *ast.AST, opts DocumentHTMLOptions, variable
 	title := ""
 	if i := hoistedSection(doc, opts); i >= 0 {
 		// El mismo <h1> que el cuerpo: ancla, número y escapado.
-		sectionTitle, numbered := resolveSectionTitle(doc.ContentBlocks[i])
-		num := 0
-		if numbered {
-			num = sectionNumber(opts, true, 1+countNumberedBefore(doc, i))
-		}
+		sectionTitle := resolveSectionTitle(doc.ContentBlocks[i])
+		numberedSections := NumberedSections(doc)
+		num := sectionNumber(opts, numberedSections[i], 1+countNumbered(numberedSections[:i]))
 		title = documentSectionHeading(sectionTitle, documentSectionAnchors(doc, variables)[i], num, "doc-title", variables)
 	} else if !tb.HoistFirstSection && strings.TrimSpace(tb.Title) != "" {
 		title = `<p class="doc-title">` + BlockTitleHTML(tb.Title, headingVariables(variables)) + "</p>\n"
@@ -2639,12 +2677,12 @@ func generateDocumentTitleBlock(doc *ast.AST, opts DocumentHTMLOptions, variable
 	return b.String()
 }
 
-// countNumberedBefore cuenta las secciones numeradas antes de doc.ContentBlocks[i]:
-// el número de la sección i es ese conteo más uno, como en el cuerpo.
-func countNumberedBefore(doc *ast.AST, i int) int {
+// countNumbered cuenta las secciones numeradas de sections: el número de la
+// sección i es el conteo de las anteriores más uno, como en el cuerpo.
+func countNumbered(sections []bool) int {
 	n := 0
-	for _, block := range doc.ContentBlocks[:i] {
-		if title, numbered := resolveSectionTitle(block); title != "" && numbered {
+	for _, numbered := range sections {
+		if numbered {
 			n++
 		}
 	}
@@ -2704,9 +2742,10 @@ func generatePageViewBody(doc *ast.AST, opts DocumentHTMLOptions, variables map[
 
 	// Generate content
 	sectionAnchors := documentSectionAnchors(doc, variables)
+	numberedSections := NumberedSections(doc)
 	hoisted := hoistedSection(doc, opts)
 	for i, slide := range doc.ContentBlocks {
-		title, numbered := resolveSectionTitle(slide)
+		title, numbered := resolveSectionTitle(slide), numberedSections[i]
 
 		if title != "" {
 			if i != hoisted {
@@ -3177,9 +3216,10 @@ func generateViewerSidebar(doc *ast.AST, opts DocumentHTMLOptions, variables map
 
 	// Generate TOC items
 	sectionAnchors := documentSectionAnchors(doc, variables)
+	numberedSections := NumberedSections(doc)
 	sectionNum := 1
 	for i, slide := range doc.ContentBlocks {
-		title, numbered := resolveSectionTitle(slide)
+		title, numbered := resolveSectionTitle(slide), numberedSections[i]
 
 		if title != "" {
 			titleProcessed := proseLineVariables(title, headingVariables(variables))
