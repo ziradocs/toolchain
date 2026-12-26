@@ -107,7 +107,7 @@ func TestBuild_UpdateFieldsOnOpenFalseLeavesFieldsClean(t *testing.T) {
 	begin := strings.Index(xml, `w:fldCharType="begin"`)
 	instr := strings.Index(xml, "TOC \\o")
 	sep := strings.Index(xml, `w:fldCharType="separate"`)
-	entry := strings.Index(xml, "<w:t>Introduction</w:t>")
+	entry := strings.Index(xml, "<w:t>1. Introduction</w:t>")
 	end := strings.Index(xml, `w:fldCharType="end"`)
 	if begin < 0 || instr < begin || sep < instr || entry < sep || end < entry {
 		t.Errorf("TOC field incomplete (begin %d, instr %d, sep %d, entry %d, end %d)", begin, instr, sep, entry, end)

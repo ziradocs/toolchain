@@ -340,9 +340,11 @@ func (m *MarkdownGenerator) Generate(doc *ast.AST, outputFile string, opts Gener
 	m.logger = util.NewNoop()
 	m.declaredAnchors = nil
 	m.headings = &headings
+	numberedSections := renderer.NumberedSections(doc)
 	prepassNum := 1
 	for i, block := range doc.ContentBlocks {
-		if title, numbered := block.SectionTitle(); title != "" {
+		if title, _ := block.SectionTitle(); title != "" {
+			numbered := numberedSections[i]
 			collectMarkdownLinkTargets(title, linked)
 			text := title
 			if opts.Numbering && numbered {
@@ -382,7 +384,8 @@ func (m *MarkdownGenerator) Generate(doc *ast.AST, outputFile string, opts Gener
 		fmt.Fprintf(&md, "%s %s\n\n", sectionHashes, tocTitle)
 		sectionNum := 1
 		for i, block := range doc.ContentBlocks {
-			title, numbered := block.SectionTitle()
+			title, _ := block.SectionTitle()
+			numbered := numberedSections[i]
 			if title != "" {
 				anchor := markdownTOCSlug(title)
 				if declaredAnchor[i] != "" {
@@ -404,7 +407,8 @@ func (m *MarkdownGenerator) Generate(doc *ast.AST, outputFile string, opts Gener
 	// Document body
 	sectionNum := 1
 	for i, block := range doc.ContentBlocks {
-		title, numbered := block.SectionTitle()
+		title, _ := block.SectionTitle()
+		numbered := numberedSections[i]
 		if title != "" {
 			idAttr := ""
 			if declaredAnchor[i] != "" {

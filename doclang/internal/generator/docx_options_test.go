@@ -66,9 +66,10 @@ func TestDOCXGenerator_TOCFalse_OmitsTOCField(t *testing.T) {
 // TestDOCXGenerator_Numbering_PrefixesSectionHeadings covers the other half
 // of the same bug: `numbering:`, which #100 fixed for HTML/Markdown, never
 // applied to DOCX either. With opts.Numbering true, level-1 section
-// headings get a "N. " prefix; the preamble block (Title empty, Heading
-// set) must render its heading but NOT consume a number, matching
-// resolveSectionTitle's contract for HTML/Markdown.
+// headings get a "N. " prefix, the first one included: its front matter
+// declares another title, so it is a section (renderer.NumberedSections).
+// The document's own title heading, unnumbered, is covered by
+// TestSectionNumbers_SameInDOCXAndMarkdown.
 func TestDOCXGenerator_Numbering_PrefixesSectionHeadings(t *testing.T) {
 	logger := newTestLogger()
 	gen := New(logger)
@@ -80,13 +81,10 @@ func TestDOCXGenerator_Numbering_PrefixesSectionHeadings(t *testing.T) {
 	}
 
 	xml := docxDocumentXML(t, output)
-	for _, expected := range []string{"Executive Summary", "1. Introduction", "2. Conclusion"} {
+	for _, expected := range []string{"1. Executive Summary", "2. Introduction", "3. Conclusion"} {
 		if !strings.Contains(xml, expected) {
 			t.Errorf("expected %q in document.xml, got:\n%s", expected, xml)
 		}
-	}
-	if strings.Contains(xml, "1. Executive Summary") {
-		t.Errorf("preamble heading should not be numbered, got:\n%s", xml)
 	}
 }
 
@@ -133,9 +131,8 @@ func TestDOCXGenerator_PageBreaks_EmitsPageBreakRun(t *testing.T) {
 // finding on the TOC/Numbering wiring above: collectHeadings used to read
 // block.Title directly, so with TOC+Numbering both on, the static TOC
 // placeholder disagreed with the body it points to — it skipped the
-// preamble (whose text lives in block.Heading, not Title) and never
-// prefixed numbers, while the body (via resolveSectionTitle in Generate)
-// showed the preamble and "N. " prefixes. Assert both surfaces render the
+// first heading (whose text lives in block.Heading, not Title) and never
+// prefixed numbers, while the body showed it and the "N. " prefixes. Assert both surfaces render the
 // exact same section titles.
 func TestDOCXGenerator_TOC_MatchesBodyTitlesAndNumbering(t *testing.T) {
 	logger := newTestLogger()
@@ -148,14 +145,11 @@ func TestDOCXGenerator_TOC_MatchesBodyTitlesAndNumbering(t *testing.T) {
 	}
 
 	xml := docxDocumentXML(t, output)
-	for _, expected := range []string{"Executive Summary", "1. Introduction", "2. Conclusion"} {
+	for _, expected := range []string{"1. Executive Summary", "2. Introduction", "3. Conclusion"} {
 		count := strings.Count(xml, expected)
 		if count < 2 {
 			t.Errorf("expected %q to appear at least twice (TOC placeholder + body heading), got %d in document.xml:\n%s", expected, count, xml)
 		}
-	}
-	if strings.Contains(xml, "1. Executive Summary") {
-		t.Errorf("preamble heading should not be numbered in the TOC placeholder, got:\n%s", xml)
 	}
 }
 

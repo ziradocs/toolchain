@@ -68,7 +68,7 @@ func TestBuild_FrontMatterNumberingFalseSuppressesDefault(t *testing.T) {
 func TestBuild_ExplicitNumberingFlagOverridesFrontMatterFalse(t *testing.T) {
 	content := buildMarkdown(t, numberingFixture, "--numbering")
 
-	if !strings.Contains(content, "1. Real Section") {
+	if !strings.Contains(content, "2. Real Section") {
 		t.Fatalf("expected --numbering to override front matter's numbering: false, got:\n%s", content)
 	}
 }
@@ -81,7 +81,7 @@ func TestBuild_ExplicitNumberingFalseOverridesFrontMatterTrue(t *testing.T) {
 
 	content := buildMarkdown(t, fixture, "--numbering=false")
 
-	if strings.Contains(content, "1. Real Section") {
+	if strings.Contains(content, ". Real Section") {
 		t.Fatalf("expected --numbering=false to override front matter's numbering: true, got:\n%s", content)
 	}
 }
@@ -95,7 +95,7 @@ func TestBuild_NoFrontMatterNumberingDefaultsToTrue(t *testing.T) {
 
 	content := buildMarkdown(t, fixture)
 
-	if !strings.Contains(content, "1. Real Section") {
+	if !strings.Contains(content, "2. Real Section") {
 		t.Fatalf("expected numbering to default to on when front matter doesn't declare it, got:\n%s", content)
 	}
 }
