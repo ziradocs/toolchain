@@ -97,7 +97,7 @@ func joinLines(lines []proseLine, soft string) string {
 // la escribiría en su propia línea.
 func interruptsParagraph(trimmed string) bool {
 	p := &TextParser{}
-	return isThematicBreak(trimmed) || contentHeadingPrefix(trimmed) || strings.Trim(trimmed, "-") == "" || strings.Trim(trimmed, "=") == "" ||
+	return isThematicBreak(trimmed) || contentHeadingPrefix(trimmed) || setextLevel(trimmed) > 0 ||
 		strings.HasPrefix(trimmed, "~~~") || footnote.Opens(trimmed) ||
 		p.isOtherElementType(trimmed, "flex") || p.isStartOfNumberedList(trimmed)
 }

@@ -1850,6 +1850,31 @@ Nothing inside it is read: no heading, list, fence, footnote definition, `:::` o
 
 In a presentation `<!--` is text, as before.
 
+### Underlined headings (documents)
+
+In the body of a section of a flex DocLang document, a line of only `=` or only
+`-` under a paragraph makes it a heading, as in CommonMark: `=` is a `#` (it
+opens a section) and `-` is a `##`. `doclang fmt` writes the `#` form.
+
+```markdown
+Quarterly report
+================
+
+Results
+-------
+```
+
+- The whole paragraph is the heading, joined with spaces, also when it has several
+  lines. The underline may be of any length and has at most three columns of
+  indentation.
+- Up to v2.76.0 a `---` right under a paragraph was ignored as a separator. Now it
+  is a heading; leave a blank line above a separator. Under a list, a quote, a
+  table, an image, a heading or a footnote definition it is still ignored.
+- On its own, a line of three or more `-` is ignored, as `---` and `***` are. Up to
+  v2.76.0 four or more were text.
+- A text in a column or in a `:::` block, and a presentation, have no underlined
+  headings.
+
 ### Hard line breaks (documents)
 
 The lines of a paragraph, a list item, a task or a footnote are joined with a

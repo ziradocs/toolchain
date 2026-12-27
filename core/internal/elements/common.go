@@ -190,6 +190,11 @@ type ParseResult struct {
 	// recibe el resultado agrega los dos, en ese orden (ver Elements).
 	Trailing ast.Element
 
+	// HeadingLevel, si no es 0, dice que Element es el texto de un título
+	// subrayado de un documento: 1 con ===, 2 con ---. ConsumedLines cuenta el
+	// subrayado. Sólo lo da el cuerpo de una sección flex.
+	HeadingLevel int
+
 	// Rest son los demás elementos que salen de estas líneas en un documento
 	// con definiciones de notas: las de un TEXT strict, cada una su propio
 	// elemento (ver ParseContext.FootnoteDefinitions), y las que van pegadas

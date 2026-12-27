@@ -334,3 +334,26 @@ func TestFormatDocument_Alerts(t *testing.T) {
 		t.Errorf("su encabezado está en la línea %d", line)
 	}
 }
+
+// Un título subrayado es el mismo que con almohadillas: === abre una sección y
+// --- una subsección.
+func TestFormatDocument_UnderlinedHeadings(t *testing.T) {
+	h2 := func(text, id string) string { return fmt.Sprintf("text2 %q", `<h2 id="`+id+`">`+text+"</h2>") }
+	runMarkdownCases(t, []markdownCase{
+		{"los dos niveles", "Uno\n===\n\na\n\nDos\n---\nb\n\nTres\n=\n", "# Uno\ntext0 \"a\"\n" + h2("Dos", "dos") + "\ntext0 \"b\"\n# Tres", "# Uno\n\na\n\n## Dos\n\nb\n\n# Tres\n"},
+		{"varias líneas", "Uno  \ndos\\\ntres\n   -----\n", h2("Uno dos tres", "uno-dos-tres"), "## Uno dos tres\n"},
+		{"debajo de otra cosa", "a\n\n---\n\n- b\n---\n> c\n---\n| d |\n|---|\n| e |\n---\n\nf\n",
+			"text0 \"a\"\nunordered[\"b\"]\nquote \"c\" \"\"\ntable\ntext0 \"f\"", "a\n\n- b\n\n> c\n\n| d |\n|---|\n| e |\n\nf\n"},
+		{"sin párrafo arriba", "===\n\n-----\n\na\n", "text0 \"===\"\ntext0 \"a\"", "===\n\na\n"},
+		{"cuatro columnas", "a\n    ===\n", "text0 \"a ===\"", "a ===\n"},
+		{"debajo de una nota", "a[^1]\n\n[^1]: b\n---\nc\n", "text0 \"a[^1]\"\ntext0 \"[^1]: b\"\ntext0 \"c\"", "a[^1]\n\n[^1]: b\n\nc\n"},
+		{"tras un salto en una nota", "a[^1]\n\n[^1]: b  \n===\n", "text0 \"a[^1]\"\ntext0 \"[^1]: b ===\"", "a[^1]\n\n[^1]: b ===\n"},
+	})
+	doc := parseMarkdown(t, "---\nmode: flex\n---\n\na\n\nUno\n===\nb\n\nDos\ntres\n---\n")
+	if p := doc.ContentBlocks[1].Position; p.Line != 7 {
+		t.Errorf("la sección está en %v", p)
+	}
+	if p := doc.ContentBlocks[1].Elements[1].GetPosition(); p.Line != 11 {
+		t.Errorf("la subsección está en %v", p)
+	}
+}

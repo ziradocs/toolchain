@@ -225,6 +225,22 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 				break
 			}
 
+			// En el cuerpo de una sección de un documento, una línea de sólo
+			// "=" o sólo "-" debajo de un párrafo lo hace título, como en
+			// CommonMark. Suelta, la de tres guiones o más es una regla: se
+			// descarta, como "---" y "***".
+			if ctx.sectionBody() && IndentColumns(line) < 4 {
+				if level := setextLevel(trimmed); level > 0 && i > startIndex && !footnote.Opens(lines[0].text) {
+					return &ParseResult{
+						Element:       ast.NewTextElement(pos, headingText(lines)),
+						ConsumedLines: consumed + 1,
+						HeadingLevel:  level,
+					}
+				} else if level == 2 && i == startIndex && len(trimmed) >= 3 {
+					return &ParseResult{ConsumedLines: 1}
+				}
+			}
+
 			// En un documento, `---` es el separador que DocumentFlexParser
 			// ignora; pegado a un párrafo se colaba como texto ("línea ---").
 			if i > startIndex && ctx.Mode == "flex" && ctx.DocumentHeadings && trimmed == "---" {
@@ -287,6 +303,11 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 			if i == startIndex && ctx.FootnoteDefinitions && footnote.Opens(trimmed) && strings.HasSuffix(trimmed, "]:") {
 				next.brk = noBreak // el texto de la nota empieza abajo
 			}
+			if i > startIndex && setextLevel(trimmed) > 0 {
+				// No subraya (una nota, una columna), y en strict no se puede
+				// escribir debajo de un salto.
+				lines[len(lines)-1].brk = noBreak
+			}
 			lines = append(lines, next)
 			consumed++
 		}
@@ -324,6 +345,39 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		}
 	}
 	return result
+}
+
+// sectionBody dice si las líneas son el cuerpo de una sección de un documento
+// flex, y no el de una columna o de un bloque.
+func (ctx *ParseContext) sectionBody() bool {
+	return ctx.Mode == "flex" && ctx.DocumentHeadings && ctx.FootnoteDefinitions && !ctx.footnoteBody
+}
+
+// setextLevel es el nivel del título que subraya una línea recortada: 1 si es
+// de sólo "=", 2 si es de sólo "-", 0 si no subraya.
+func setextLevel(trimmed string) int {
+	switch {
+	case trimmed == "":
+		return 0
+	case strings.Trim(trimmed, "=") == "":
+		return 1
+	case strings.Trim(trimmed, "-") == "":
+		return 2
+	}
+	return 0
+}
+
+// headingText une las líneas de un título subrayado. Un título es una sola
+// línea: un salto forzado es un espacio.
+func headingText(lines []proseLine) string {
+	parts := make([]string, len(lines))
+	for i, l := range lines {
+		parts[i] = l.text
+		if l.brk == breakByBackslash && i < len(lines)-1 {
+			parts[i] = strings.TrimSpace(strings.TrimSuffix(l.text, `\`))
+		}
+	}
+	return strings.TrimSpace(strings.Join(parts, " "))
 }
 
 // opensFootnote dice si line, en un documento, abre la definición de una
