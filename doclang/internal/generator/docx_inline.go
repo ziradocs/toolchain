@@ -234,7 +234,7 @@ func (r *docxInlineReader) token(tok inline.Token) {
 			r.source(tok.Start, tok.End)
 			return
 		}
-		n.kind, n.arg = docxInlineAutolink, tok.URL
+		n.kind, n.arg, n.text = docxInlineAutolink, docxUnmark(tok.URL, "`", " "), docxUnmark(tok.Text, "`", " ")
 		r.autolink(n)
 		return
 	case inline.Code:

@@ -544,6 +544,39 @@ func TestDOCXInlineVariableValues(t *testing.T) {
 	}
 }
 
+// Las marcas de un valor no salen en ninguna parte del DOCX: ni en el texto, ni
+// en la dirección de una liga o de una imagen, ni en el título del documento.
+func TestDOCXVariableMarksNotWritten(t *testing.T) {
+	src := "---\nvariables:\n  ruta: |\n    guia\n  t: \"a`b\"\n---\n\n# Doc {{t}} {{ruta}}\n\n## Ver <https://e.com/{{ruta}}>\n\n" +
+		"Uno <https://e.com/{{ruta}}> y <https://e.com/{{t}}> y [liga](https://f.com/{{t}}) y [otra](<https://g.com/{{ruta}}>).\n\n" +
+		"Texto ![](foto-{{t}}.png \"{{t}}\") fin.\n\n- <https://e.com/{{t}}>\n\n" +
+		"| <https://e.com/{{t}}> |\n|---|\n| [a <https://e.com/{{t}}>](https://e.com) |\n"
+	dir := t.TempDir()
+	writePNGs(t, dir, "foto-a`b.png")
+	doc := parseDocLang(t, src)
+	if got := titleText(outputTitle(doc, "")); got != "Doc a`b guia" {
+		t.Errorf("título %q", got)
+	}
+	parts := docxXMLParts(t, doc, GeneratorOptions{AssetRoot: dir, SourceDir: dir})
+	for name, content := range parts {
+		for _, r := range content {
+			if r >= 0xF0000 {
+				t.Errorf("%s lleva la marca %U", name, r)
+				break
+			}
+		}
+	}
+	if got := parts["word/document.xml"]; !strings.Contains(got, "<w:drawing>") || !strings.Contains(got, `descr="a`+"`"+`b"`) {
+		t.Errorf("falta la imagen o su descripción: %s", got)
+	}
+	rels := parts["word/_rels/document.xml.rels"]
+	for _, want := range []string{"https://e.com/guia", "https://e.com/a`b", "https://f.com/a`b", "https://g.com/guia"} {
+		if !strings.Contains(rels, want) {
+			t.Errorf("falta la dirección %s en %s", want, rels)
+		}
+	}
+}
+
 // En una cita, el énfasis puede seguir en la otra línea. El HTML lee cada línea
 // por separado y lo deja literal; el DOCX siempre lo ha escrito.
 func TestDOCXInlineQuotes(t *testing.T) {
