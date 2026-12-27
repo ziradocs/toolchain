@@ -125,6 +125,8 @@ type docxInlineByte struct {
 	// de la fuente.
 	auto int
 	raw  byte
+	// dropped: units lo quita de la línea.
+	dropped bool
 }
 
 // docxInlineURL es una liga suelta. En la etiqueta de otra liga es solo texto.
@@ -338,13 +340,9 @@ func (r *docxInlineReader) units(kind docxInlineKind) {
 		}
 	}
 	if dropped {
-		r.line = slices.DeleteFunc(r.line, func(b docxInlineByte) bool { return b.c == docxInlineDropped })
+		r.line = slices.DeleteFunc(r.line, func(b docxInlineByte) bool { return b.dropped })
 	}
 }
-
-// docxInlineDropped marca en line lo que units quita. No es UTF-8 válido, así
-// que no se confunde con texto del autor.
-const docxInlineDropped = 0xff
 
 // link arma la liga con el "[" en at, el "]" en i y el destino hasta end.
 func (r *docxInlineReader) link(at, i, end int) {
@@ -380,7 +378,7 @@ func (r *docxInlineReader) image(at, i, destEnd, end int) (dropped bool) {
 			docxInlineNode{kind: docxInlineLiteral, start: r.line[i].start, innerStart: r.line[i].start, innerEnd: r.line[i].start, end: stop})
 		for _, part := range [][2]int{{at - 1, at + 1}, {i, end}} {
 			for k := part[0]; k < part[1]; k++ {
-				r.line[k].c, r.line[k].dest = docxInlineDropped, 0
+				r.line[k].dropped = true
 			}
 		}
 		return true

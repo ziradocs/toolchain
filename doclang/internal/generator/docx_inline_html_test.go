@@ -478,6 +478,45 @@ func TestDOCXInlineMatchesHTMLGenerated(t *testing.T) {
 	}
 }
 
+// Bytes que no son UTF-8, controles y U+FFFF, entre marcas: ninguno se confunde
+// con lo que el lector anota, y no se pierde texto.
+func TestDOCXInlineInvalidBytes(t *testing.T) {
+	odd := []string{
+		"\xff", "\xff", "\xfe\xff", "\xff\xff\xff", "\xc3", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\x00", "\x01", "\x1b", "\x7f", "\uffff", "\ufffe", "\ufffd", "\ue000",
+		"](https://x.com/\xff)", "](https://x.com/\xff\x00a)", "![x](javascript:a)", "![\xff](javascript:\xff)", "[\xff](javascript:a)", "https://x.com/\xff",
+	}
+	g := newInlineTestGenerator(t)
+	check := func(line string) {
+		defer func() {
+			if e := recover(); e != nil {
+				t.Errorf("%q: panic: %v", line, e)
+			}
+		}()
+		want, ok := wantInlineSpans(line)
+		if !ok || docxInlineKnownDifference.MatchString(line) {
+			renderInlineSpans(t, g, line)
+			return
+		}
+		if got := trimInlineSpans(renderInlineSpans(t, g, line)); !slices.Equal(got, trimInlineSpans(want)) {
+			t.Errorf("%q\n DOCX %v\n want %v", line, got, want)
+		}
+	}
+	check("![x](javascript:a) [y](http://e.com/\xff)")
+	check("![x](javascript:a) ab [y](http://e.com/\xff\xff\xff) **n\xff** *z*")
+	r := rand.New(rand.NewSource(255))
+	for i := 0; i < 10000 && !t.Failed(); i++ {
+		var b strings.Builder
+		for n := 2 + r.Intn(12); n > 0; n-- {
+			from := docxInlineHTMLTokens
+			if r.Intn(2) == 0 {
+				from = odd
+			}
+			b.WriteString(from[r.Intn(len(from))])
+		}
+		check(strings.TrimSpace(b.String()))
+	}
+}
+
 // En una cita, el énfasis puede seguir en la otra línea. El HTML lee cada línea
 // por separado y lo deja literal; el DOCX siempre lo ha escrito.
 func TestDOCXInlineQuotes(t *testing.T) {
