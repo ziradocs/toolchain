@@ -311,6 +311,10 @@ func (ctx *ParseContext) opensFootnote(line string) bool {
 type notesInList struct {
 	elements []ast.Element
 	diags    []diagnostics.Diagnostic
+	// anyIndent lo fijan las listas sin líneas de continuación: la nota puede
+	// ir con cualquier sangría, porque nunca es texto de un item. En una
+	// sublista lo natural son cuatro columnas o más.
+	anyIndent bool
 	// tail son las líneas tomadas después del último item de la lista.
 	tail int
 }
@@ -323,10 +327,19 @@ func (n *notesInList) take(ctx *ParseContext, i int, isItem func(line string) bo
 	if ctx.Mode == "strict" {
 		return 0
 	}
+	// opens dice si una línea abre una nota después de otra con sangría indent.
+	opens := func(line string, indent int) bool {
+		return ctx.opensFootnote(line) ||
+			n.anyIndent && ctx.FootnoteDefinitions && IndentColumns(line) <= indent && footnote.Opens(strings.TrimSpace(line))
+	}
 	taken := 0
-	for i+taken < len(ctx.Lines) && ctx.opensFootnote(ctx.Lines[i+taken]) {
+	for i+taken < len(ctx.Lines) {
+		indent := IndentColumns(ctx.Lines[i+taken])
+		if !opens(ctx.Lines[i+taken], indent) {
+			break
+		}
 		inner := *ctx
-		inner.endsFootnote = isItem
+		inner.endsFootnote = func(line string) bool { return isItem(line) || opens(line, indent) }
 		result := (&TextParser{}).Parse(&inner, i+taken)
 		n.elements = append(n.elements, result.Element)
 		n.diags = append(n.diags, result.Diagnostics...)

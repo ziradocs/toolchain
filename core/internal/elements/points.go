@@ -329,7 +329,7 @@ func (p *PointsParser) parseTypedList(ctx *ParseContext, startIndex int, element
 	baseIndent := -1
 	consumed := start - startIndex
 	var diags []diagnostics.Diagnostic
-	var notes notesInList
+	notes := notesInList{anyIndent: true}
 	isItem := func(line string) bool {
 		return p.isListItem(strings.TrimSpace(line))
 	}

@@ -1727,7 +1727,8 @@ Sales grew 12%[^1] in the north[^north].
   by three spaces and `[^1]: Note`, that line continues the text of the step.
   Task lists, and lists of a document that declares `nested-list-types-v1`,
   have no continuation lines, so there the definition is always the one of
-  *Next to a list*.
+  *Next to a list*, also when it is indented four columns or more under an item
+  of a nested list.
 - *Strict.* Inside `TEXT`, a line that starts with `[^label]:` opens its own
   note, so one `TEXT` can give several paragraphs. After a blank line, four
   more columns than the `TEXT` body continue the note, and the body's own

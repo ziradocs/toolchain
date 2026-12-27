@@ -185,6 +185,14 @@ func TestDocumentFootnoteDefinitionsNextToLists(t *testing.T) {
 			"tareas 1-1", "  [] a[^1]", "[^1]: nota", "tareas 3-3", "  [] b"}},
 		{"listas con tipo", typed + "1. a[^1]\n[^1]: nota\n   - b\n   [^2]: otra\n2. c\n", []string{
 			"lista", "  1. a[^1]", "    - b", "  2. c", "[^1]: nota", "[^2]: otra"}},
+		{"en una sublista de tareas", "- [ ] a\n  - [ ] b[^1]\n    [^1]: nota\n    [^2]: otra\n      sigue\n  - [ ] c\n- [ ] d\n", []string{
+			"tareas 1-7", "  [] a", "    [] b[^1]", "    [] c", "  [] d", "[^1]: nota", "[^2]: otra sigue"}},
+		{"en una sublista con tipo", typed + "1. a\n   1. b[^1]\n      [^1]: nota\n   2. c\n2. d\n", []string{
+			"lista", "  1. a", "    1. b[^1]", "    2. c", "  2. d", "[^1]: nota"}},
+		{"en una sublista de pasos es texto", "- a\n  - b[^1]\n    [^1]: nota\n  - c\n- d\n", []string{
+			"lista", "  - a", "    - b[^1] [^1]: nota", "    - c", "  - d"}},
+		{"más sangrada que la nota de arriba sigue su texto", "- [ ] a[^1]\n[^1]: nota\n    [^2]: texto\n- [ ] b\n", []string{
+			"tareas 1-4", "  [] a[^1]", "  [] b", "[^1]: nota [^2]: texto"}},
 		{"sin lista un número no corta la nota", "Texto[^1].\n[^1]: nota de\n1998. sigue\n", []string{
 			"Texto[^1].", "[^1]: nota de 1998. sigue"}},
 	} {

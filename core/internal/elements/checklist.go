@@ -41,7 +41,7 @@ func (p *ChecklistParser) Parse(ctx *ParseContext, startIndex int) *ParseResult 
 	pos := ctx.Position(startIndex)
 	element := ast.NewChecklistElement(pos)
 	consumed := 0
-	var notes notesInList
+	notes := notesInList{anyIndent: true}
 	line := strings.TrimSpace(ctx.Lines[startIndex])
 	var diags []diagnostics.Diagnostic
 
