@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/internal/elements"
 	"go.ziradocs.com/core/v2/internal/fence"
 	"go.ziradocs.com/core/v2/internal/footnote"
 	"go.ziradocs.com/core/v2/renderer"
@@ -108,6 +109,7 @@ func formatDocumentSection(block *ast.ContentBlock, hasTitleBlock *bool, first, 
 	// — confirmado empíricamente con examples/dimensions_test.doclang. El
 	// corpus real de DocLang siempre separa elementos con línea en blanco
 	// (ver el mismo archivo); replicar esa convención evita el gap.
+	var prev ast.Element
 	for _, el := range block.Elements {
 		elText, err := formatDocumentElement(footnoteSource(el), literalMath, frontMatter, anchorPlan, tildeText)
 		if err != nil {
@@ -122,10 +124,47 @@ func formatDocumentSection(block *ast.ContentBlock, hasTitleBlock *bool, first, 
 		if !headless || b.Len() > 0 {
 			b.WriteString("\n")
 		}
+		if continuesList(prev, el) {
+			b.WriteString("\n")
+		}
 		b.WriteString(elText)
+		prev = el
 	}
 
 	return b.String(), nil
+}
+
+// continuesList dice si b, escrito después de la lista a con una sola línea en
+// blanco, se leería como parte de ella. Con dos, la lista termina.
+func continuesList(a, b ast.Element) bool {
+	if text, ok := b.(*ast.TextElement); ok {
+		// "a. x" sigue una lista, pero sola es un párrafo.
+		if !(&elements.PointsParser{}).IsListItem(text.Content) {
+			return false
+		}
+		switch a.(type) {
+		case *ast.PointsElement, *ast.ChecklistElement:
+			return true
+		}
+		return false
+	}
+	switch a := a.(type) {
+	case *ast.ChecklistElement:
+		_, ok := b.(*ast.ChecklistElement)
+		return ok
+	case *ast.PointsElement:
+		b, ok := b.(*ast.PointsElement)
+		return ok && a.ListType == b.ListType && listDelimiter(a) == listDelimiter(b)
+	}
+	return false
+}
+
+// listDelimiter es el delimitador con que se escriben los números de la lista.
+func listDelimiter(e *ast.PointsElement) string {
+	if e.ListType == "ordered" && len(e.Items) > 0 && e.Items[0].Delimiter != "" {
+		return e.Items[0].Delimiter
+	}
+	return "."
 }
 
 // footnoteSource devuelve el elemento de una sección como se escribe en la

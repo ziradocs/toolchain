@@ -571,8 +571,9 @@ func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, elem
 			baseIndent = indent
 		}
 
-		if indent < baseIndent {
-			// Indentación menor que la base, terminar parsing
+		// Un item menos sangrado que el primero termina la lista en una
+		// presentación. En un documento es su hermano, como en CommonMark.
+		if indent < baseIndent && !ctx.DocumentMarkdown {
 			break
 		}
 

@@ -80,6 +80,7 @@ func (p *DocumentFlexParser) parseContext() *elements.ParseContext {
 		// párrafo).
 		DocumentHeadings:    true,
 		FootnoteDefinitions: true,
+		DocumentMarkdown:    true,
 		MathIndex:           p.mathIndex,
 		FenceIndex:          p.fenceIndex,
 	}

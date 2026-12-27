@@ -57,6 +57,11 @@ type strictBody struct {
 	// elements.ParseContext.FootnoteDefinitions). Lo fija solo
 	// NewDocumentStrictParser; una lámina y una columna tipada no.
 	footnoteDefinitions bool
+
+	// documentMarkdown dice que el cuerpo es de un documento (ver
+	// elements.ParseContext.DocumentMarkdown). Lo fija NewDocumentStrictParser
+	// y lo hereda una columna tipada.
+	documentMarkdown bool
 }
 
 // position traduce un índice 0-based dentro de p.lines a una posición
@@ -89,6 +94,7 @@ func (p *strictBody) parseContext() *elements.ParseContext {
 		HeadingAnchor:       p.headingAnchors.Unique,
 		SlideBoundaries:     p.slideBoundaries,
 		FootnoteDefinitions: p.footnoteDefinitions,
+		DocumentMarkdown:    p.documentMarkdown,
 	}
 }
 
@@ -112,6 +118,8 @@ func (p *strictBody) parseTypedColumnBody(lines []string, lineOffset int) ([]ast
 		lines:           lines,
 		logger:          p.logger,
 		lineOffset:      lineOffset,
+
+		documentMarkdown: p.documentMarkdown,
 	}
 	scratch := ast.NewContentBlock(sub.position(0), "content")
 	sub.parseIndentedElements(scratch, func(key, _ string) {

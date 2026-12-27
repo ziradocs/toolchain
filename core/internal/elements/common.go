@@ -98,6 +98,11 @@ type ParseContext struct {
 	// cualquier otra y queda en false.
 	FootnoteDefinitions bool
 
+	// DocumentMarkdown lo fijan los parsers de documentos: el cuerpo se lee como
+	// Markdown común donde una presentación conserva la lectura que ya tenía.
+	// Vale también dentro de un bloque o de una columna.
+	DocumentMarkdown bool
+
 	// footnoteBody lo fija TextParser al leer un párrafo de una nota después
 	// del primero: ese párrafo no abre otra nota aunque empiece con `[^x]:`.
 	footnoteBody bool

@@ -323,6 +323,16 @@ that: a sublist takes the kind of its parent and numbering starts at 1.
 `slidelang fmt` and `doclang fmt` write each item with the marker and starting
 number the author used, so the output builds to the same AST.
 
+A checklist item indented less than the first one is its sibling, in documents
+and in presentations; up to v2.76.0 its text was lost. In a DocLang document the
+same holds for any list, as in CommonMark; in a presentation a less indented
+bullet or number ends the list and starts another one.
+
+One blank line between two items does not end a list, and two do. (CommonMark
+keeps one list however many there are.) `doclang fmt` relies on it: it leaves
+two blank lines between two consecutive lists that would otherwise read back as
+one.
+
 Inside a quote (`>` in flex, `QUOTE` in strict) and inside a `:::` block, a list
 item keeps, in `content`, the indentation it has beyond the first line of the
 body, so the nesting survives in the AST; prose lines are trimmed as before.
