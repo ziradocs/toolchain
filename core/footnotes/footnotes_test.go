@@ -226,6 +226,26 @@ func TestRelabelInvalidLabel(t *testing.T) {
 	}
 }
 
+// El error de un párrafo tampoco deja a medias los que ya se leyeron.
+func TestRelabelIsAtomic(t *testing.T) {
+	doc := parse(t, "A[^1].\n\nB[^1].\n\n[^1]: Uno.\n")
+	before, _ := json.Marshal(doc)
+	var lines []int
+	err := footnotes.Relabel(doc, func(pos diagnostics.Position, _ string) string {
+		lines = append(lines, pos.Line)
+		if pos.Line == 3 {
+			return "no válida"
+		}
+		return "x"
+	}, nil)
+	if err == nil || !slices.Equal(lines, []int{1, 3}) {
+		t.Errorf("error %v, leídos %v", err, lines)
+	}
+	if after, _ := json.Marshal(doc); string(after) != string(before) {
+		t.Errorf("cambió el documento: %s", after)
+	}
+}
+
 // Sin heading cambia la fuente de un encabezado y no su HTML.
 func TestNilHeading(t *testing.T) {
 	const source = "## S[^1]\n\n[^1]: Uno.\n"
@@ -263,6 +283,80 @@ func TestNoteOfCopy(t *testing.T) {
 	unplaced.Position = diagnostics.Position{}
 	if s.NoteOf(&unplaced) != nil {
 		t.Error("reconoció un párrafo sin posición")
+	}
+}
+
+// Dos documentos leídos aparte y juntos en un AST repiten etiqueta y posición.
+// El texto de la repetida nunca se pierde, tampoco en una copia, que ya no dice
+// de cuál de las dos es.
+func TestNoteOfJoinedDocuments(t *testing.T) {
+	join := func(second string) *ast.AST {
+		doc := parse(t, "Cap A[^1].\n\n[^1]: Nota de A.\n")
+		doc.ContentBlocks = append(doc.ContentBlocks, parse(t, second).ContentBlocks...)
+		return doc
+	}
+	copyOf := func(doc *ast.AST) *ast.AST {
+		out := *doc
+		out.ContentBlocks = slices.Clone(doc.ContentBlocks)
+		for i := range out.ContentBlocks {
+			elements := slices.Clone(out.ContentBlocks[i].Elements)
+			for j := range elements {
+				if text, ok := elements[j].(*ast.TextElement); ok {
+					c := *text
+					elements[j] = &c
+				}
+			}
+			out.ContentBlocks[i].Elements = elements
+		}
+		return &out
+	}
+	textOf := func(doc *ast.AST) string {
+		var out []string
+		for _, block := range doc.ContentBlocks {
+			for _, el := range block.Elements {
+				if text, ok := el.(*ast.TextElement); ok {
+					out = append(out, text.Content)
+				}
+			}
+		}
+		return strings.Join(out, "|")
+	}
+	mark := func(footnotes.Reference) string { return "!" }
+
+	for _, second := range []string{"Cap B[^1].\n\n[^1]: Nota de B.\n", "Cap B.\n\n[^1]: Nota de B.\n", "Cap B.\n\n[^1]:\n"} {
+		doc := join(second)
+		s := footnotes.Resolve(doc)
+		if got := notesOf(s); len(got) != 1 || !strings.HasSuffix(got[0], "Nota de A.") {
+			t.Fatalf("notas: %q", got)
+		}
+		kept := doc.ContentBlocks[len(doc.ContentBlocks)-1].Elements[1].(*ast.TextElement).Content
+		if got := textOf(s.Replace(doc, mark, nil)); strings.Contains(got, "Nota de A.") || !strings.HasSuffix(got, "|"+kept) {
+			t.Errorf("con el documento quedó %q", got)
+		}
+		if got := textOf(s.Replace(copyOf(doc), mark, nil)); !strings.Contains(got, "|[^1]: Nota de A.|") || !strings.HasSuffix(got, "|"+kept) {
+			t.Errorf("con una copia quedó %q", got)
+		}
+		// Copiado antes de Resolve es un documento más.
+		for _, d := range []*ast.AST{doc, copyOf(doc)} {
+			html := renderer.GenerateDocumentHTML(d, renderer.DocumentHTMLOptions{Footnotes: true}, nil)
+			for _, text := range []string{"Nota de A.", strings.TrimPrefix(kept, "[^1]: ")} {
+				if n := strings.Count(html, text); n != 1 {
+					t.Errorf("%q sale %d veces en el HTML", text, n)
+				}
+			}
+		}
+	}
+
+	// Un documento repetido entero son los mismos elementos.
+	doc := join("Cap B.\n")
+	doc.ContentBlocks = append(doc.ContentBlocks, doc.ContentBlocks[0])
+	if got := textOf(footnotes.Resolve(doc).Replace(doc, mark, nil)); got != "Cap A!.|Cap B.|Cap A!." {
+		t.Errorf("repetido quedó %q", got)
+	}
+	// En otra posición no hay duda de cuál es la copia.
+	doc = join("Cap B.\n\nOtro.\n\n[^1]: Nota de B.\n")
+	if got := textOf(footnotes.Resolve(doc).Replace(copyOf(doc), mark, nil)); got != "Cap A!.|Cap B.|Otro.|[^1]: Nota de B." {
+		t.Errorf("en otra posición quedó %q", got)
 	}
 }
 

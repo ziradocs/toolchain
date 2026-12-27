@@ -86,6 +86,15 @@ type Set struct {
 	byDef    map[*ast.TextElement]*Note
 	problems []Problem
 	keys     map[string]string
+	// places cuenta los párrafos que empiezan con la misma etiqueta en la
+	// misma posición. Son más de uno si doc junta documentos leídos aparte.
+	places map[place]int
+}
+
+// place es lo que una copia conserva de la definición de una nota.
+type place struct {
+	key string
+	pos diagnostics.Position
 }
 
 // Resolve reads the notes of doc. It does not modify doc, and the Set does not
@@ -99,7 +108,7 @@ type Set struct {
 // in a definition, nor where the field is plain text: the alt and caption of
 // an image, or the author and source of a quote.
 func Resolve(doc *ast.AST) *Set {
-	s := &Set{byKey: map[string]*Note{}, byDef: map[*ast.TextElement]*Note{}, keys: map[string]string{}}
+	s := &Set{byKey: map[string]*Note{}, byDef: map[*ast.TextElement]*Note{}, keys: map[string]string{}, places: map[place]int{}}
 	if doc == nil {
 		return s
 	}
@@ -132,6 +141,9 @@ func Resolve(doc *ast.AST) *Set {
 	walk(doc, func(f field) {
 		if f.role == copyField {
 			return
+		}
+		if label, ok := opening(*f.text); ok {
+			s.places[place{key(label), f.pos}]++
 		}
 		refs, openings := scan(*f.text, f.kind)
 		if f.role == definitionField {
@@ -189,6 +201,13 @@ func (s *Set) Notes() []*Note {
 // el is an element of the resolved document or a copy of it that keeps its
 // position and its label; the text of the note can be another, as when
 // {{variables}} are already substituted.
+//
+// Documents parsed apart and joined in one AST can have two paragraphs with
+// the same label at the same position, and then a copy does not say which one
+// it is. NoteOf returns nil for a copy of either, so the text of the note can
+// be in the body as well as with the notes, but the text of the other one is
+// never lost. The elements of the document itself are always told apart, and
+// Relabel before joining avoids the case.
 func (s *Set) NoteOf(el ast.Element) *Note {
 	if s == nil {
 		return nil
@@ -200,14 +219,22 @@ func (s *Set) NoteOf(el ast.Element) *Note {
 	if note := s.byDef[t]; note != nil {
 		return note
 	}
-	label, end, ok := footnote.Label(t.Content, 0)
-	if !ok || !strings.HasPrefix(t.Content[end:], ":") || t.IsRawHTML || t.Level > 0 {
+	label, ok := opening(t.Content)
+	if !ok || t.IsRawHTML || t.Level > 0 || !t.Position.IsValid() {
 		return nil
 	}
-	if note := s.byKey[s.key(label)]; note != nil && t.Position.IsValid() && t.Position == note.Element.Position {
-		return note
+	note := s.byKey[s.key(label)]
+	if note == nil || t.Position != note.Element.Position || s.places[place{s.key(label), t.Position}] > 1 {
+		return nil
 	}
-	return nil
+	return note
+}
+
+// opening lee la etiqueta de un texto que empieza con `[^x]:`, aunque después
+// no haya nada.
+func opening(text string) (label string, ok bool) {
+	label, end, ok := footnote.Label(text, 0)
+	return label, ok && strings.HasPrefix(text[end:], ":")
 }
 
 // References finds in text the marks that refer to a note, in order. text is
