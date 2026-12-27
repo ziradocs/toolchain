@@ -4,7 +4,8 @@
 package renderer
 
 import (
-	"encoding/json"
+	"crypto/rand"
+	"encoding/binary"
 	"fmt"
 	"strconv"
 	"strings"
@@ -18,10 +19,15 @@ import (
 // (DocumentHTMLOptions.Footnotes).
 //
 // El documento se dibuja sin las definiciones y con cada referencia cambiada
-// por una marca: un número entre dos caracteres de uso privado que el documento
-// no trae. La marca cruza el Markdown como texto y al final
-// resolve la cambia por su HTML. Así footnotes.Resolve decide solo qué es una
-// referencia, y los renderers de cada elemento no saben de notas.
+// por una marca: un número entre dos caracteres de uso privado que se eligen al
+// azar en cada render. La marca cruza el Markdown como texto y al final resolve
+// la cambia por su HTML, así que esos caracteres no llegan a la salida. Así
+// footnotes.Resolve decide solo qué es una referencia, y los renderers de cada
+// elemento no saben de notas.
+//
+// Van al azar porque no basta con que el documento no los traiga escritos: una
+// entidad de un destino (`&#xE000;`, también en decimal, codificada dos veces o
+// armada con el valor de una {{variable}}) se vuelve ese carácter en el HTML.
 //
 // Los métodos de un *documentNotes nil no cambian nada.
 type documentNotes struct {
@@ -37,24 +43,35 @@ type documentNotes struct {
 
 // newDocumentNotes devuelve las notas de doc y el documento que se dibuja en
 // su lugar, o nil y doc si no tiene ninguna.
-func newDocumentNotes(doc *ast.AST, opts DocumentHTMLOptions, variables map[string]interface{}) (*documentNotes, *ast.AST) {
+func newDocumentNotes(doc *ast.AST) (*documentNotes, *ast.AST) {
 	set := footnotes.Resolve(doc)
 	if len(set.Notes()) == 0 {
 		return nil, doc
 	}
-	used, err := json.Marshal([]any{doc.ContentBlocks, opts.Title, declaredDocumentTitle(doc), opts.TitleBlock, opts.HeaderFooter})
-	if err != nil {
-		return nil, doc
-	}
-	marks := pickMarks(string(used) + fmt.Sprintf("%v", variables))
-	if marks.tick == "" {
-		return nil, doc
-	}
+	open, close := randomMarks()
 	n := &documentNotes{
-		set: set, open: marks.tick, close: marks.newline,
+		set: set, open: open, close: close,
 		refs: make([]footnotes.Reference, 1), indexOf: map[string]int{}, drawn: make([]int, len(set.Notes())+1),
 	}
 	return n, set.Replace(doc, n.mark, HeadingHTML)
+}
+
+// randomMarks elige dos caracteres distintos de los planos 15 y 16, que son de
+// uso privado: 34 bits de azar. No usa el del plano básico porque ahí están los
+// iconos de algunas fuentes.
+func randomMarks() (open, close string) {
+	var b [8]byte
+	_, _ = rand.Read(b[:]) // no falla: ver crypto/rand
+	const plane = 0xFFFE   // los dos últimos de cada plano no son caracteres
+	pick := func(i uint32) string {
+		return string(rune(0xF0000 + i/plane*0x10000 + i%plane))
+	}
+	first := binary.LittleEndian.Uint32(b[:4]) % (2 * plane)
+	second := binary.LittleEndian.Uint32(b[4:]) % (2*plane - 1)
+	if second >= first {
+		second++
+	}
+	return pick(first), pick(second)
 }
 
 func (n *documentNotes) mark(r footnotes.Reference) string {
@@ -91,23 +108,26 @@ func (n *documentNotes) plain(title string) string {
 	return n.set.Plain(title)
 }
 
-// next busca en html la primera marca desde from.
+// next busca en html la primera marca desde from. Lo que empieza como una y no
+// lo es se salta.
 func (n *documentNotes) next(html string, from int) (start, end, index int) {
-	k := strings.Index(html[from:], n.open)
-	if k < 0 {
-		return -1, -1, 0
+	for {
+		k := strings.Index(html[from:], n.open)
+		if k < 0 {
+			return -1, -1, 0
+		}
+		start = from + k
+		digits := start + len(n.open)
+		end = digits
+		for end < len(html) && html[end] >= '0' && html[end] <= '9' {
+			end++
+		}
+		index, err := strconv.Atoi(html[digits:end])
+		if err == nil && index < len(n.refs) && strings.HasPrefix(html[end:], n.close) {
+			return start, end + len(n.close), index
+		}
+		from = digits
 	}
-	start = from + k
-	digits := start + len(n.open)
-	size := strings.Index(html[digits:], n.close)
-	if size < 0 {
-		return -1, -1, 0
-	}
-	index, err := strconv.Atoi(html[digits : digits+size])
-	if err != nil || index >= len(n.refs) {
-		return -1, -1, 0
-	}
-	return start, digits + size + len(n.close), index
 }
 
 // strip quita las marcas de html, con el espacio que las separaba del texto:
@@ -136,7 +156,8 @@ func (n *documentNotes) strip(html string) string {
 // resolve cambia cada marca de html por su referencia, y la de endMark por la
 // sección de notas. Dentro de una liga la referencia es sólo el número: una
 // liga no puede llevar otra adentro. Y dentro de una etiqueta o de código
-// vuelve como la escribió el autor. Ahí sólo llega si el valor de una
+// vuelve como la escribió el autor (y la de endMark, que no es suya, no se
+// dibuja). Ahí sólo llega si el valor de una
 // {{variable}} arma una imagen, una liga o un code span alrededor, porque la
 // fuente ya se leyó sin él.
 func (n *documentNotes) resolve(html string, section func() string) string {
@@ -169,12 +190,14 @@ func (n *documentNotes) resolve(html string, section func() string) string {
 		inTag = inside(before, "<", ">", inTag)
 		inLink = inside(before, "<a ", "</a>", inLink)
 		inCode = inside(before, "<code", "</code>", inCode)
-		if index == 0 {
-			b.WriteString(section())
+		if inTag || inCode {
+			if index > 0 {
+				b.WriteString(EscapeHTMLAttribute("[^" + n.refs[index].Label + "]"))
+			}
 			continue
 		}
-		if inTag || inCode {
-			b.WriteString(EscapeHTMLAttribute("[^" + n.refs[index].Label + "]"))
+		if index == 0 {
+			b.WriteString(section())
 			continue
 		}
 		number := n.refs[index].Note.Number

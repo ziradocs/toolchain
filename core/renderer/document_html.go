@@ -157,7 +157,7 @@ func GenerateDocumentHTML(doc *ast.AST, opts DocumentHTMLOptions, ctx *RenderCon
 
 	opts.notes = nil
 	if opts.Footnotes {
-		opts.notes, doc = newDocumentNotes(doc, opts, variables)
+		opts.notes, doc = newDocumentNotes(doc)
 	}
 
 	// Header HTML

@@ -63,6 +63,8 @@ func TestDocumentFootnotes(t *testing.T) {
 			"A" + link("1", 1) + " [^1] `.", "N valor \\ref{fig:a}."}, []string{"fnref:1-2"}},
 		{"una variable arma una etiqueta", "---\nvariables:\n  v: \"![\"\n  w: \"[x](http://a.mx/\"\n---\n\n{{v}}a [^Uno] onerror=alert(1)](a.png) {{w}}[^1]) b[^1]\n\n[^uno]: N.\n[^1]: M.\n", []string{
 			`alt="a [^Uno] onerror=alert(1)"`, `<a href="http://a.mx/[^1]">x</a> b` + link("2", 2)}, []string{"fnref:1"}},
+		{"la etiqueta vuelve escapada a un atributo", "---\nvariables:\n  v: \"![\"\n---\n\n{{v}}a [^x\"onerror=y<b>] b](a.png) c[^x\"onerror=y<b>].\n\n[^x\"onerror=y<b>]: N.\n", []string{
+			`alt="a [^x&quot;onerror=y&lt;b&gt;] b"`, "c" + link("1", 1)}, nil},
 		{"etiquetas hostiles", "A[^\"><script>x</script>] b[^');--] c[^&quot;].\n\n[^\"><script>x</script>]: <img src=x onerror=y>.\n[^');--]: Dos.\n[^&quot;]: Tres.\n", []string{
 			"A" + link("1", 1) + " b" + link("2", 2) + " c" + link("3", 3), "<p>&lt;img src=x onerror=y&gt;. <a"}, []string{"<script>x", "<img"}},
 		{"uso privado", "\ue000 \ue001 \ue0001\ue001 a[^1]\n\n[^1]: N.\n", []string{"\ue000 \ue001 \ue0001\ue001 a" + link("1", 1)}, nil},
@@ -80,6 +82,43 @@ func TestDocumentFootnotes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Un carácter de uso privado que el autor escribe, o que sale de una entidad o
+// de una variable, no se confunde con la marca de una referencia.
+func TestDocumentFootnotesPrivateUse(t *testing.T) {
+	const mark = "\ue0000\ue001"
+	for _, c := range [][2]string{
+		{"&#xE000;"}, {"&#xE000;0&#xE001;"}, {"&#xE000;1&#xE001;"}, {"&#57344;0&#57345;"}, {"&amp;#xE000;0&amp;#xE001;"},
+		{"{{v}}", "&#xE000;0&#xE001;"}, {"{{v}}", "&amp;#xE000;"}, {"{{v}}", mark},
+		{"&#x{{v}}", "E000;"}, {"&#x{{v}}#xE001;", "E000;0&"}, {"&{{v}}000;", "#xE"},
+		{mark}, {"\ue000"}, {"\ue000999\ue001"},
+	} {
+		destination := c[0]
+		source := "---\nvariables:\n  v: \"" + c[1] + "\"\n---\n\n# T[^1]\n\n[x](http://a.mx/" + destination + ") A[^1].\n\n[^1]: Nota.\n"
+		for _, opts := range footnoteLayouts {
+			checkFootnotes(t, source, opts)
+			html := footnoteBody(t, source, opts)
+			if !regexp.MustCompile(`<a href="http://a\.mx/[^"<>]*">x</a> A<sup><a id="fnref:`).MatchString(html) {
+				t.Errorf("%s: la liga no salió igual\n%s", c, html)
+			}
+			if strings.Count(html, "Nota.") != 1 {
+				t.Errorf("%s: la nota sale %d veces", c, strings.Count(html, "Nota."))
+			}
+		}
+	}
+
+	// En los textos que no son del cuerpo.
+	source := "---\nauthor: \"A" + mark + "\"\nvariables:\n  v: \"" + mark + "\"\n---\n\n# T\n\n{{v}} A[^1].\n\n[^1]: Nota.\n"
+	header := &ast.HeaderFooterConfig{Header: &ast.HeaderConfig{Enabled: true, Text: &ast.HeaderFooterText{Left: "H" + mark}}}
+	opts := renderer.DocumentHTMLOptions{
+		Title: "T" + mark, HeaderFooter: header, ShowHeaders: true, ShowFooters: true, PageBreaks: true, TOC: true,
+		TitleBlock: &renderer.DocumentTitleBlock{Title: "B" + mark},
+	}
+	checkFootnotes(t, source, opts)
+	if html := footnoteBody(t, source, opts); !strings.Contains(html, mark+" A"+link("1", 1)) || !strings.Contains(html, "B"+mark) || !strings.Contains(html, "H"+mark) {
+		t.Errorf("cambió un texto con caracteres de uso privado\n%s", html)
 	}
 }
 
@@ -167,8 +206,11 @@ func checkFootnoteHTML(t *testing.T, source, html string) {
 	if noteInCode.MatchString(body) {
 		fail("una referencia quedó dentro de código")
 	}
-	for _, r := range body {
-		if r >= 0xe000 && r <= 0xf8ff {
+	if n := strings.Count(html, `role="doc-endnotes"`); n != 1 && strings.Contains(html, `id="fnref:`) {
+		fail("hay %d secciones de notas", n)
+	}
+	for _, r := range html {
+		if r >= 0xf0000 {
 			fail("quedó una marca interna")
 		}
 	}
@@ -239,11 +281,11 @@ func TestFootnotesInEveryField(t *testing.T) {
 // Documentos al azar con las piezas que se cruzan: lo que cuenta Resolve es lo
 // que dibuja el renderer.
 func TestFootnotesRandom(t *testing.T) {
-	pieces := []string{"[^1]", "[^2]", "[^3]", "[^9]", "`", "``", "*", "**", "==", "[", "]", "](u)", "(", ")", "![", "](a.png)", "{.danger}", "{lang=en}", "\\", "\"t\"", "<", ">", ":", " ", " ", "a", "b", "&", "{{v}}", "~~", "\\(", "](<", ">)"}
+	pieces := []string{"[^1]", "[^2]", "[^3]", "[^9]", "`", "``", "*", "**", "==", "[", "]", "](u)", "(", ")", "![", "](a.png)", "{.danger}", "{lang=en}", "\\", "\"t\"", "<", ">", ":", " ", " ", "a", "b", "&", "{{v}}", "~~", "\\(", "](<", ">)", "](&#xE000;0&#xE001;)", "](&#xE000;{{v}})", "\ue0010\ue002"}
 	starts := []string{"", "", "- ", "> ", "> - ", "## ", "# ", "| ", "  ", "::: info\n"}
 	// Un valor puede armar una imagen, una liga o código alrededor de una marca
 	// que en la fuente era una referencia.
-	values := []string{"x", "![", "[x](http://a/", "](u \\\"", "`", "](a.png)", "a\\n- b"}
+	values := []string{"x", "![", "[x](http://a/", "](u \\\"", "`", "](a.png)", "a\\n- b", "&#xE000;0&#xE001;"}
 	r := rand.New(rand.NewSource(7))
 	n := 1500
 	if testing.Short() {
