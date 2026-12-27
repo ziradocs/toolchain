@@ -11,14 +11,20 @@ import (
 )
 
 // Body returns a copy of doc whose fields with Markdown went through Source,
-// without the link reference definitions and without what only held a comment:
-// a paragraph, a heading, a quote or a list item. A table cell stays, empty.
-// doc is not modified.
+// without the link reference definitions that are not drawn (DefinitionText) and
+// without what only held a comment: a paragraph, a heading, a quote or a list
+// item. A table cell stays, empty. doc is not modified.
 //
 // The titles of the sections stay as they are: pass them to Source when drawing
 // them. So do the fields without Markdown (an alt text, a caption, the author of
-// a quote): Plain gives their text. heading rebuilds the HTML of a heading from its new text; pass
-// renderer.HeadingHTML.
+// a quote): Plain gives their text.
+//
+// Unless the document declares typed-headings-v1, a `###` heading is a
+// TextElement whose Content is already HTML, made from HeadingSource. heading
+// makes that HTML again: it is called once for each of those whose source
+// changed, with its level, the new source and its id. Pass
+// renderer.HeadingHTML. With nil, HeadingSource changes and Content does not,
+// which is enough for a reader that only looks at sources, such as a linter.
 func (d *Document) Body(doc *ast.AST, heading func(level int, text, anchor string) string) *ast.AST {
 	if doc == nil {
 		return nil
@@ -47,7 +53,7 @@ func (d *Document) Body(doc *ast.AST, heading func(level int, text, anchor strin
 		if f.Role == doctext.Title || f.Role == doctext.Plain {
 			return
 		}
-		if text := d.Source(*f.Text, f.Kind); text != *f.Text {
+		if text := d.Source(*f.Text, Kind(f.Kind)); text != *f.Text {
 			f.Set(text, heading)
 			emptied[f.Text] = strings.TrimSpace(text) == ""
 		}

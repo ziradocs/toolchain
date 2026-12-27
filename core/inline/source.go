@@ -134,7 +134,7 @@ func Read(doc *ast.AST) *Document {
 	d.reading = true
 	doctext.Walk(doc, func(f doctext.Field) {
 		if f.Role != doctext.Plain && !paragraphs[f.Text] {
-			d.Source(*f.Text, f.Kind)
+			d.Source(*f.Text, Kind(f.Kind))
 		}
 	})
 	d.reading = false

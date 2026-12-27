@@ -203,6 +203,31 @@ func TestDocumentBody(t *testing.T) {
 	}
 }
 
+// heading se llama una vez por cada encabezado ya en HTML cuya fuente cambió.
+func TestBodyHeading(t *testing.T) {
+	h := func(source string) *ast.TextElement {
+		el := ast.NewRawHTMLTextElement(diagnostics.NewPosition(1, 1), "<h3>"+source+"</h3>")
+		el.Level, el.HeadingSource, el.HeadingAnchor, el.HeadingContent = 3, source, "id", el.Content
+		return el
+	}
+	doc := testDocument(h("a"), h("b <!-- c -->"))
+	var calls []string
+	out := Read(doc).Body(doc, func(level int, text, anchor string) string {
+		calls = append(calls, fmt.Sprintf("%d %s %s", level, text, anchor))
+		return "nuevo"
+	})
+	if len(calls) != 1 || calls[0] != "3 b id" {
+		t.Errorf("llamadas: %q", calls)
+	}
+	if els := out.ContentBlocks[0].Elements; els[0].(*ast.TextElement).Content != "<h3>a</h3>" || els[1].(*ast.TextElement).Content != "nuevo" {
+		t.Error("contenido de los encabezados")
+	}
+	el := Read(doc).Body(doc, nil).ContentBlocks[0].Elements[1].(*ast.TextElement)
+	if el.HeadingSource != "b" || el.Content != "<h3>b <!-- c --></h3>" {
+		t.Errorf("sin heading: %q %q", el.HeadingSource, el.Content)
+	}
+}
+
 // Los tokens van en orden, sin encimarse, y quitar los comentarios no deja
 // ninguno.
 func TestScanRandom(t *testing.T) {

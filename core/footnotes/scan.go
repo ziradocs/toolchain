@@ -88,7 +88,7 @@ func literalText(text string, kind Kind) string {
 		return text
 	}
 	masked := []byte(text)
-	for _, tok := range inline.Scan(text, kind) {
+	for _, tok := range inline.Scan(text, inline.Kind(kind)) {
 		if tok.Kind == inline.Comment || tok.Kind == inline.Escape && strings.ContainsAny(tok.Text, "[]") {
 			cover(masked, tok.Start, tok.End, 'x')
 		}

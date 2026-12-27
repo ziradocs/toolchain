@@ -27,17 +27,16 @@ package inline
 import "go.ziradocs.com/core/v2/internal/doctext"
 
 // Kind is how a field splits its text before reading the inline Markdown,
-// which decides where a code span or a link can start and end. It is the Kind
-// of package footnotes.
-type Kind = doctext.Kind
+// which decides where a code span or a link can start and end.
+type Kind int
 
 const (
 	// Lines reads each line on its own: paragraphs, list items, table cells
-	// and columns. A forced line break joins its two lines.
-	Lines = doctext.Lines
+	// and columns. A forced line break and a `\[…\]` formula join their lines.
+	Lines = Kind(doctext.Lines)
 	// Line reads the text as one line: headings and titles.
-	Line = doctext.Line
+	Line = Kind(doctext.Line)
 	// Prose is Lines, except that a list item goes on over its continuation
 	// lines: quotes and `:::` blocks.
-	Prose = doctext.Prose
+	Prose = Kind(doctext.Prose)
 )
