@@ -68,25 +68,35 @@ func splitTasks(ctx *ParseContext, list *ast.PointsElement, end int) []ast.Eleme
 			j++
 		}
 		items := list.Items[i:j]
+		if !tasks && len(items) == len(list.Items) {
+			break
+		}
+		// El primer elemento empieza donde la lista: en strict es la línea de
+		// POINTS, que es donde la busca un node-id.
+		start, last := items[0].Position, ctx.Position(end-1)
+		if i == 0 {
+			start = list.Position
+		}
+		if j < len(list.Items) {
+			last.Line = list.Items[j].Position.Line - 1
+		}
 		if tasks {
-			checklist := ast.NewChecklistElement(items[0].Position)
+			checklist := ast.NewChecklistElement(start)
 			checklist.Items = checklistItems(items)
-			last := ctx.Position(end - 1)
-			if j < len(list.Items) {
-				last.Line = list.Items[j].Position.Line - 1
-			}
 			checklist.EndPosition = last
 			out = append(out, checklist)
 		} else {
 			markTasks(items)
 			points := *list
-			points.Position = items[0].Position
+			points.Position, points.EndPosition = start, last
 			points.Items = items[:len(items):len(items)]
 			out = append(out, &points)
 		}
 		i = j
 	}
 	if out == nil {
+		// Una lista sin nada que repartir se queda como la leyó PointsParser.
+		markTasks(list.Items)
 		return []ast.Element{list}
 	}
 	return out
