@@ -28,8 +28,21 @@ func (p *ChecklistParser) CanParse(line string, mode string) bool {
 	return p.isChecklistItem(trimmed)
 }
 
+// canParseAt es CanParse. En un documento, "- [x](url)" es una viñeta con un
+// enlace.
+func (p *ChecklistParser) canParseAt(ctx *ParseContext, i int) bool {
+	if ctx.DocumentMarkdown && ctx.Mode == "flex" {
+		_, ok := documentTask(strings.TrimSpace(ctx.Lines[i]))
+		return ok
+	}
+	return p.CanParse(ctx.Lines[i], ctx.Mode)
+}
+
 // Parse parsea una lista de tareas desde las líneas proporcionadas
 func (p *ChecklistParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
+	if ctx.DocumentMarkdown && ctx.Mode == "flex" {
+		return parseDocumentTasks(ctx, startIndex)
+	}
 	if startIndex >= len(ctx.Lines) {
 		return &ParseResult{
 			Element:       nil,

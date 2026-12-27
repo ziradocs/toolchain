@@ -121,7 +121,7 @@ func formatDocumentSection(block *ast.ContentBlock, hasTitleBlock *bool, first, 
 		// La sección sin encabezado no tiene línea `# ` que separar del
 		// primer elemento: sin esto el documento abriría con una línea en
 		// blanco.
-		if !headless || b.Len() > 0 {
+		if (!headless || b.Len() > 0) && !mixedList(prev, el) {
 			b.WriteString("\n")
 		}
 		if continuesList(prev, el) {
@@ -157,6 +157,19 @@ func continuesList(a, b ast.Element) bool {
 		return ok && a.ListType == b.ListType && listDelimiter(a) == listDelimiter(b)
 	}
 	return false
+}
+
+// mixedList dice si a y b son los tramos de una lista de viñetas que mezcla
+// items con y sin casilla (elements.splitTasks). Se escriben juntos, y al
+// releerlos se vuelven a partir en el mismo lugar.
+func mixedList(a, b ast.Element) bool {
+	_, taskFirst := a.(*ast.ChecklistElement)
+	points, ok := b.(*ast.PointsElement)
+	if !taskFirst {
+		points, ok = a.(*ast.PointsElement)
+		_, taskFirst = b.(*ast.ChecklistElement)
+	}
+	return taskFirst && ok && points.ListType == "unordered"
 }
 
 // listDelimiter es el delimitador con que se escriben los números de la lista.

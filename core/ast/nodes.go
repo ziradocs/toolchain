@@ -5,6 +5,7 @@ package ast
 
 import (
 	"encoding/json"
+	"strings"
 
 	"go.ziradocs.com/core/v2/diagnostics"
 )
@@ -585,6 +586,32 @@ type PointItem struct {
 	// ")", empty for a bullet. In Markdown a change of delimiter between
 	// siblings starts a new list, as a change of marker does. In memory only.
 	Delimiter string `json:"-" tstype:"-"`
+	// Task marks an item of a document whose Content starts with a task box
+	// ("[ ] x" or "[x] x", see TaskText). A list or a branch of a list that has
+	// only tasks is a ChecklistElement; this is a task that hangs from a bullet
+	// or has bullets under it, which no element can hold, and the schema has no
+	// field for it. HTML draws its box. In memory only: a consumer of the JSON
+	// AST sees the box as text at the start of Content.
+	Task bool `json:"-" tstype:"-"`
+}
+
+// TaskText splits Content into a task box and its text: "[x] Send it" is
+// "Send it", checked. ok is false when Content does not start with a box
+// followed by text. "[x](url)" and "[x][ref]" are links, not boxes.
+func (p *PointItem) TaskText() (text string, checked, ok bool) {
+	c := p.Content
+	if len(c) < 4 || c[0] != '[' || c[2] != ']' || c[3] == '(' || c[3] == '[' {
+		return "", false, false
+	}
+	switch c[1] {
+	case 'x', 'X':
+		checked = true
+	case ' ', '\t':
+	default:
+		return "", false, false
+	}
+	text = strings.TrimSpace(c[3:])
+	return text, checked, text != ""
 }
 
 // WrittenOrdinal devuelve el número que escribió el autor antes del item, y

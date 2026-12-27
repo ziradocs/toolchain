@@ -84,6 +84,10 @@ func (p *PointsParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	if ctx.NestedListTypes || ctx.ListStart {
 		result := p.parseTypedList(ctx, startIndex, element)
 		result.Diagnostics = append(diags, result.Diagnostics...)
+		if ctx.DocumentMarkdown && ctx.Mode == "flex" {
+			lists := splitTasks(ctx, element, startIndex+result.ConsumedLines-result.tail)
+			result.Element, result.Rest = lists[0], append(lists[1:], result.Rest...)
+		}
 		return result
 	}
 	consumed := 0
@@ -170,6 +174,15 @@ func (p *PointsParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	} else {
 		// Parse Markdown-style list (flex mode or compatibility)
 		consumed = p.parseMarkdownList(ctx, startIndex, element, &notes)
+		if ctx.DocumentMarkdown && ctx.Mode == "flex" {
+			lists := splitTasks(ctx, element, startIndex+consumed-notes.tail)
+			return &ParseResult{
+				Element:       lists[0],
+				ConsumedLines: consumed,
+				Diagnostics:   notes.diags,
+				Rest:          append(lists[1:], notes.elements...),
+			}
+		}
 	}
 
 	return &ParseResult{
@@ -445,7 +458,7 @@ func (p *PointsParser) parseTypedList(ctx *ParseContext, startIndex int, element
 	if len(element.Items) == 0 {
 		diags = append(diags, diagnostics.NewError("empty POINTS list", ctx.Position(startIndex), "points-parser"))
 	}
-	return &ParseResult{Element: element, ConsumedLines: consumed, Diagnostics: append(diags, notes.diags...), Rest: notes.elements}
+	return &ParseResult{Element: element, ConsumedLines: consumed, Diagnostics: append(diags, notes.diags...), Rest: notes.elements, tail: notes.tail}
 }
 
 func captureListOrdinal(line string, start **int64, count int) error {
@@ -517,18 +530,29 @@ func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, elem
 		n := listOrdinal(trimmed)
 		return n != nil && *n != 1
 	}
-	isItem := func(line string) bool {
+	// trim recorta la línea. En un documento "-[ ] a" es una tarea, como
+	// "- [ ] a".
+	trim := func(line string) string {
 		trimmed := strings.TrimSpace(line)
+		if ctx.DocumentMarkdown {
+			if task, ok := documentTask(trimmed); ok {
+				return task
+			}
+		}
+		return trimmed
+	}
+	isItem := func(line string) bool {
+		trimmed := trim(line)
 		return p.isListItem(trimmed) && !continues(trimmed, IndentColumns(line))
 	}
 	for i := startIndex; i < len(lines); i++ {
 		line := lines[i]
-		trimmed := strings.TrimSpace(line)
+		trimmed := trim(line)
 
 		// Stop at empty lines
 		if trimmed == "" {
 			// Allow one empty line within list
-			if i+1 < len(lines) && p.isListItem(strings.TrimSpace(lines[i+1])) {
+			if i+1 < len(lines) && p.isListItem(trim(lines[i+1])) {
 				paragraph = false
 				consumed++
 				continue
@@ -551,8 +575,13 @@ func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, elem
 			last := nest.last()
 			// La definición de una nota sangrada dentro de un item es texto
 			// de ese item. Pegada a la lista, pero fuera de sus items, es su
-			// propio párrafo y la lista sigue después de ella.
-			if last != nil && nest.topLevel(indent) {
+			// propio párrafo y la lista sigue después de ella. Debajo de una
+			// tarea es su propio párrafo con cualquier sangría.
+			notes.anyIndent = false
+			if last != nil && ctx.DocumentMarkdown {
+				_, _, notes.anyIndent = last.TaskText()
+			}
+			if last != nil && (notes.anyIndent || nest.topLevel(indent)) {
 				if taken := notes.take(ctx, i, isItem); taken > 0 {
 					consumed += taken
 					i += taken - 1

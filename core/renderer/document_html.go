@@ -650,7 +650,14 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
             position: relative;
         }
 
-        ul.checklist input[type="checkbox"] {
+        /* Una tarea dentro de una lista de viñetas o de números: la casilla
+           va donde iría la viñeta. */
+        li.task {
+            list-style: none;
+            position: relative;
+        }
+
+        ul.checklist input[type="checkbox"], li.task > input[type="checkbox"] {
             appearance: none;
             -webkit-appearance: none;
             position: absolute;
@@ -667,12 +674,16 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
             -webkit-print-color-adjust: exact;
         }
 
-        ul.checklist input[type="checkbox"]:checked {
+        li.task > input[type="checkbox"] {
+            left: -1.5em;
+        }
+
+        ul.checklist input[type="checkbox"]:checked, li.task > input[type="checkbox"]:checked {
             background: var(--doclang-checklist-checked, var(--doclang-link-color, #3498db));
             border-color: var(--doclang-checklist-checked, var(--doclang-link-color, #3498db));
         }
 
-        ul.checklist input[type="checkbox"]:checked::after {
+        ul.checklist input[type="checkbox"]:checked::after, li.task > input[type="checkbox"]:checked::after {
             content: "";
             position: absolute;
             left: 0.28em;

@@ -144,3 +144,43 @@ func TestFormatDocument_AdjacentLists(t *testing.T) {
 		{"una letra después", "1. a\n\n\na. b\n", "ordered[1:\"a\"]\ntext0 \"a. b\"", "1. a\n\n\na. b\n"},
 	})
 }
+
+// Una lista con y sin casillas conserva el orden y los niveles: cada tramo de
+// items que sólo tienen tareas es una lista de tareas. Una tarea que cuelga de
+// una viñeta, o al revés, se queda en la lista de viñetas.
+func TestFormatDocument_MixedTasks(t *testing.T) {
+	runMarkdownCases(t, []markdownCase{
+		{"empieza en tarea", "- [ ] a\n- b\n- [x] c\n", "tasks[false:\"a\"]\nunordered[\"b\"]\ntasks[true:\"c\"]", "- [ ] a\n- b\n- [x] c\n"},
+		{"empieza en viñeta", "- a\n\n- [ ] b\n- [X] c\n  - [ ] d\n", "unordered[\"a\"]\ntasks[false:\"b\" true:\"c\"[false:\"d\"]]", "- a\n- [ ] b\n- [x] c\n  - [ ] d\n"},
+		{"tarea bajo viñeta", "- a\n  - [ ] b\n  - c\n- [x] d\n", "unordered[\"a\"[\"[ ] b\" \"c\"]]\ntasks[true:\"d\"]", "- a\n  - [ ] b\n  - c\n- [x] d\n"},
+		{"viñeta y número bajo tarea", "- [ ] a\n  - b\n- [ ] c\n  1. [x] d\n", `unordered["[ ] a"["b"] "[ ] c"[1:"[x] d"]]`, "- [ ] a\n  - b\n- [ ] c\n  1. [x] d\n"},
+		{"numerada", "1. [ ] a\n2. b\n", `ordered[1:"[ ] a" 2:"b"]`, "1. [ ] a\n2. b\n"},
+		{"sigue en otra línea", "- [ ] a\n  sigue\n- [ ] b\nperezosa\n", `tasks[false:"a sigue" false:"b perezosa"]`, "- [ ] a sigue\n- [ ] b perezosa\n"},
+		{"sin espacio", "-[ ] a\n-[x]b\n", `tasks[false:"a" true:"b"]`, "- [ ] a\n- [x] b\n"},
+		{"un enlace no es una casilla", "- [x](u)\n- [x][r]\n- [ ]\n", `unordered["[x](u)" "[x][r]" "[ ]"]`, "- [x](u)\n- [x][r]\n- [ ]\n"},
+		{"notas", "- [ ] a[^1]\n    [^1]: nota\n- b\n", "tasks[false:\"a[^1]\"]\nunordered[\"b\"]\ntext0 \"[^1]: nota\"", "- [ ] a[^1]\n- b\n\n[^1]: nota\n"},
+	})
+}
+
+// Con nested-list-types-v1 las tareas se leen y se parten igual.
+func TestFormatDocument_MixedTasksWithListTypes(t *testing.T) {
+	const front = "---\nschema_version: 2.15.0\nast_capabilities: [nested-list-types-v1]\n---\n\n"
+	for source, want := range map[string]string{
+		"- [ ] a\n- b\n  1. c\n- [x] d\n": "tasks[false:\"a\"]\nunordered[\"b\"[1:\"c\"]]\ntasks[true:\"d\"]",
+		"- a\n- [ ] b\n":                  "unordered[\"a\"]\ntasks[false:\"b\"]",
+		" - [ ] a\n- [ ] b\n":             `tasks[false:"a" false:"b"]`,
+		"-[ ] a\n- b\n":                   "tasks[false:\"a\"]\nunordered[\"b\"]",
+	} {
+		doc := parseMarkdown(t, front+source)
+		if got := outline(doc); got != want {
+			t.Errorf("%q:\n%s\nquiero:\n%s", source, got, want)
+		}
+		out, err := FormatDocument(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := outline(parseMarkdown(t, out)); got != want {
+			t.Errorf("%q, releído:\n%s\nquiero:\n%s", source, got, want)
+		}
+	}
+}

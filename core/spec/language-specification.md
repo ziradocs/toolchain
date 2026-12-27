@@ -328,6 +328,19 @@ and in presentations; up to v2.76.0 its text was lost. In a DocLang document the
 same holds for any list, as in CommonMark; in a presentation a less indented
 bullet or number ends the list and starts another one.
 
+In a DocLang document a task (`- [ ] text`, `- [x] text`) is an item of a bullet
+list, as in GFM: it may be mixed with plain bullets, nest at any depth and
+continue on the next line. The AST has no list that holds both, so a mixed list
+is written as consecutive elements that keep the order: each run of items that
+hold only tasks, at every depth, is a `checklist`, and each run of the others is
+a `points`. A task under a plain bullet or under a number, or a task with plain
+items under it, stays in the `points` list, with its box as text at the start of
+`content` (`[ ] text`); core HTML draws that box, and a consumer of the JSON AST
+sees the text. `- [x](url)` and `- [x][ref]` are items with a link, not tasks.
+`doclang fmt` writes the runs of a mixed list together, as the author did. In a
+presentation, a list that starts with a task holds only tasks and one that starts
+with a bullet holds no box, as before.
+
 One blank line between two items does not end a list, and two do. (CommonMark
 keeps one list however many there are.) `doclang fmt` relies on it: it leaves
 two blank lines between two consecutive lists that would otherwise read back as

@@ -191,6 +191,10 @@ type ParseResult struct {
 	// a una lista flex (ver notesInList). ConsumedLines cuenta las líneas de
 	// todos.
 	Rest []ast.Element
+
+	// tail son las líneas consumidas después del último item de una lista (ver
+	// notesInList).
+	tail int
 }
 
 // Elements da Element, Trailing si lo hay y Rest, en ese orden.

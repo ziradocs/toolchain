@@ -247,7 +247,7 @@ func renderTypedPoints(items []ast.PointItem, listType string, start *int64, var
 	var html strings.Builder
 	html.WriteString(openList(listType, start))
 	for _, item := range items {
-		fmt.Fprintf(&html, "<li>%s", ProcessTextWithVariablesAndMarkdownSecure(item.Content, variables))
+		html.WriteString(openPoint(&item, variables))
 		if len(item.SubPoints) > 0 {
 			html.WriteString(renderTypedPoints(item.SubPoints, item.SubListType, item.SubListStart, variables))
 		}

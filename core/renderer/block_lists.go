@@ -37,7 +37,7 @@ func renderLegacyPoints(items []ast.PointItem, listType string, start *int64, va
 		}
 		html.WriteString(openList(kind, runStart))
 		for _, item := range items[i:j] {
-			fmt.Fprintf(&html, "<li>%s", ProcessTextWithVariablesAndMarkdownSecure(item.Content, variables))
+			html.WriteString(openPoint(&item, variables))
 			if len(item.SubPoints) > 0 {
 				child := item.SubListMarker
 				if child == "" {
@@ -51,6 +51,23 @@ func renderLegacyPoints(items []ast.PointItem, listType string, start *int64, va
 		i = j
 	}
 	return html.String()
+}
+
+// openPoint abre el <li> de un item y escribe su texto, con su casilla si es
+// una tarea (ast.PointItem.Task).
+func openPoint(item *ast.PointItem, variables map[string]interface{}) string {
+	if text, checked, ok := item.TaskText(); ok && item.Task {
+		return `<li class="task">` + taskBox(checked) + ProcessTextWithVariablesAndMarkdownSecure(text, variables)
+	}
+	return "<li>" + ProcessTextWithVariablesAndMarkdownSecure(item.Content, variables)
+}
+
+func taskBox(checked bool) string {
+	attr := ""
+	if checked {
+		attr = "checked"
+	}
+	return `<input type="checkbox" ` + attr + ` disabled> `
 }
 
 func pointKind(item ast.PointItem, listType string) string {
@@ -88,11 +105,7 @@ func renderChecklistItems(items []ast.ChecklistItem, class string, variables map
 	var html strings.Builder
 	fmt.Fprintf(&html, `<ul class="%s">`, class)
 	for _, item := range items {
-		checked := ""
-		if item.Checked {
-			checked = "checked"
-		}
-		fmt.Fprintf(&html, `<li><input type="checkbox" %s disabled> %s`, checked, ProcessTextWithVariablesAndMarkdownSecure(item.Content, variables))
+		html.WriteString("<li>" + taskBox(item.Checked) + ProcessTextWithVariablesAndMarkdownSecure(item.Content, variables))
 		if len(item.SubItems) > 0 {
 			html.WriteString(renderChecklistItems(item.SubItems, "checklist checklist-sub", variables))
 		}
