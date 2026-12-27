@@ -75,6 +75,13 @@ type DocumentHTMLOptions struct {
 	// Image format options (for charts and maps in offline modes)
 	ImageFormat string // "png" or "webp" (default: "png")
 	WebPQuality int    // WebP quality: 1-100 (default: 85)
+	// Footnotes dibuja las notas al pie: cada referencia `[^x]` con
+	// definición sale como un número con liga a la nota, y las notas van en
+	// una sección al final del cuerpo (ver footnotes.Resolve). Apagado, las
+	// referencias y las definiciones salen como texto.
+	Footnotes bool
+	// notes son esas notas, mientras se genera el HTML.
+	notes *documentNotes
 }
 
 // DocumentTitleBlock es el bloque de título del documento (título y una
@@ -148,6 +155,11 @@ func GenerateDocumentHTML(doc *ast.AST, opts DocumentHTMLOptions, ctx *RenderCon
 		variables = withLiteralCode(variables)
 	}
 
+	opts.notes = nil
+	if opts.Footnotes {
+		opts.notes, doc = newDocumentNotes(doc, opts, variables)
+	}
+
 	// Header HTML
 	html.WriteString(generateDocumentHeader(doc, opts, cspNonce, blocksRemoteImages(ctx), ctx.Logger))
 
@@ -173,7 +185,7 @@ func GenerateDocumentHTML(doc *ast.AST, opts DocumentHTMLOptions, ctx *RenderCon
 
 	// Interactive Viewer: Sidebar con TOC
 	if opts.InteractiveViewer && opts.TOC {
-		html.WriteString(generateViewerSidebar(doc, opts, variables, tocLabels, tocLangAttr))
+		html.WriteString(opts.notes.strip(generateViewerSidebar(doc, opts, variables, tocLabels, tocLangAttr)))
 	}
 
 	// Wrapper para contenido principal (necesario para layout con sidebar)
@@ -185,15 +197,16 @@ func GenerateDocumentHTML(doc *ast.AST, opts DocumentHTMLOptions, ctx *RenderCon
 
 	// Bloque de título: antes del índice, que puede apuntar al encabezado
 	// elevado (ver DocumentTitleBlock).
-	html.WriteString(generateDocumentTitleBlock(doc, opts, variables))
+	notesSection := func() string { return opts.notes.section(variables, ctx) }
+	html.WriteString(opts.notes.resolve(generateDocumentTitleBlock(doc, opts, variables), notesSection))
 
 	// Table of Contents estático (solo si NO hay viewer interactivo)
 	if opts.TOC && !opts.InteractiveViewer {
-		html.WriteString(generateDocumentTOC(doc, opts, variables, tocLabels.ContentsTitle, tocLangAttr))
+		html.WriteString(opts.notes.strip(generateDocumentTOC(doc, opts, variables, tocLabels.ContentsTitle, tocLangAttr)))
 	}
 
 	// Document Body
-	html.WriteString(generateDocumentBody(doc, opts, variables, ctx))
+	html.WriteString(opts.notes.resolve(generateDocumentBody(doc, opts, variables, ctx), notesSection))
 
 	// Cerrar wrapper de contenido principal
 	if opts.InteractiveViewer {
@@ -300,7 +313,7 @@ func generateDocumentHeader(doc *ast.AST, opts DocumentHTMLOptions, cspNonce str
     %s
 </head>
 <body class="%s">
-`, lang, themeMode, declaredThemeMode, cspMeta, EscapeHTML(title), generateDocumentStyles(opts, logger), generateDocumentScripts(opts), bodyClass)
+`, lang, themeMode, declaredThemeMode, cspMeta, EscapeHTML(opts.notes.plain(title)), generateDocumentStyles(opts, logger), generateDocumentScripts(opts), bodyClass)
 }
 
 // generateDocumentStyles genera los estilos CSS del documento. No recibe
@@ -1687,6 +1700,10 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
 	}
 
 	// Custom CSS
+	if opts.notes != nil {
+		css.WriteString(documentFootnotesCSS)
+	}
+
 	if opts.CustomCSS != "" {
 		css.WriteString("\n    <style>\n")
 		css.WriteString(opts.CustomCSS)
@@ -2191,7 +2208,7 @@ func generateDocumentTOC(doc *ast.AST, opts DocumentHTMLOptions, variables map[s
 		title, numbered := resolveSectionTitle(slide), numberedSections[i]
 
 		if title != "" {
-			titleProcessed := proseLineVariables(title, headingVariables(variables))
+			titleProcessed := proseLineVariables(opts.notes.plain(title), headingVariables(variables))
 			anchor := sectionAnchors[i]
 			titleEscaped := EscapeHTML(titleProcessed)
 
@@ -2576,7 +2593,7 @@ func generateDocumentBody(doc *ast.AST, opts DocumentHTMLOptions, variables map[
 			// La sección elevada ya salió en el bloque de título, con su
 			// número: aquí solo cuenta para la numeración de las demás.
 			if i != hoisted {
-				body.WriteString(documentSectionHeading(title, sectionAnchors[i], sectionNumber(opts, numbered, sectionNum), "", variables))
+				body.WriteString(documentSectionHeading(opts.notes.title(title), sectionAnchors[i], sectionNumber(opts, numbered, sectionNum), "", variables))
 			}
 			if numbered {
 				sectionNum++
@@ -2599,6 +2616,7 @@ func generateDocumentBody(doc *ast.AST, opts DocumentHTMLOptions, variables map[
 		}
 	}
 
+	body.WriteString(opts.notes.endMark())
 	return body.String()
 }
 
@@ -2674,7 +2692,7 @@ func generateDocumentTitleBlock(doc *ast.AST, opts DocumentHTMLOptions, variable
 		sectionTitle := resolveSectionTitle(doc.ContentBlocks[i])
 		numberedSections := NumberedSections(doc)
 		num := sectionNumber(opts, numberedSections[i], 1+countNumbered(numberedSections[:i]))
-		title = documentSectionHeading(sectionTitle, documentSectionAnchors(doc, variables)[i], num, "doc-title", variables)
+		title = documentSectionHeading(opts.notes.title(sectionTitle), documentSectionAnchors(doc, variables)[i], num, "doc-title", variables)
 	} else if !tb.HoistFirstSection && strings.TrimSpace(tb.Title) != "" {
 		title = `<p class="doc-title">` + BlockTitleHTML(tb.Title, headingVariables(variables)) + "</p>\n"
 	}
@@ -2728,7 +2746,7 @@ func generatePageViewBody(doc *ast.AST, opts DocumentHTMLOptions, variables map[
 
 	// El título aparece repetido en cada header/footer de página; escaparlo
 	// una sola vez aquí evita duplicar EscapeHTML en cada sitio de abajo.
-	docTitleEscaped := EscapeHTML(docTitle)
+	docTitleEscaped := EscapeHTML(opts.notes.plain(docTitle))
 
 	// totalPages es el número de .document-page que este método va a
 	// emitir: 1 si no hay saltos de página (todo el documento cae en una
@@ -2769,7 +2787,7 @@ func generatePageViewBody(doc *ast.AST, opts DocumentHTMLOptions, variables map[
 
 		if title != "" {
 			if i != hoisted {
-				body.WriteString(documentSectionHeading(title, sectionAnchors[i], sectionNumber(opts, numbered, sectionNum), "", variables))
+				body.WriteString(documentSectionHeading(opts.notes.title(title), sectionAnchors[i], sectionNumber(opts, numbered, sectionNum), "", variables))
 			}
 			if numbered {
 				sectionNum++
@@ -2807,6 +2825,8 @@ func generatePageViewBody(doc *ast.AST, opts DocumentHTMLOptions, variables map[
 `)
 		}
 	}
+
+	body.WriteString(opts.notes.endMark())
 
 	// Close last page
 	body.WriteString(`    </div>
@@ -3242,7 +3262,7 @@ func generateViewerSidebar(doc *ast.AST, opts DocumentHTMLOptions, variables map
 		title, numbered := resolveSectionTitle(slide), numberedSections[i]
 
 		if title != "" {
-			titleProcessed := proseLineVariables(title, headingVariables(variables))
+			titleProcessed := proseLineVariables(opts.notes.plain(title), headingVariables(variables))
 			anchor := sectionAnchors[i]
 			titleEscaped := EscapeHTML(titleProcessed)
 
