@@ -57,10 +57,25 @@ func TestFootnoteRule(t *testing.T) {
 		t.Errorf("avisos:\n%q\nse esperaban\n%q", got, want)
 	}
 
-	// Un item sangrado bajo una nota pegada a su lista sigue la lista.
-	for _, blank := range []string{"", "\n"} {
-		if _, diags := parser.New(util.NewNoop()).ParseDocument("- a[^1]\n[^1]: Uno.\n"+blank+"    - b\n", "x.doclang"); slices.Contains(ids(diags), "3 FOOTNOTE007") || slices.Contains(ids(diags), "4 FOOTNOTE007") {
-			t.Errorf("avisó %q", ids(diags))
+	// Bajo una nota pegada a una lista: un item que la sigue no avisa, y un
+	// bloque que se queda fuera, sí. También entre dos notas pegadas.
+	const typed = "---\nast_capabilities: [nested-list-types-v1]\n---\n"
+	for source, want := range map[string][]string{
+		"- a[^1]\n[^1]: Uno.\n    - b\n":                                                nil,
+		"- a[^1]\n[^1]: Uno.\n\n    - b\n":                                              nil,
+		"- [ ] a[^1]\n[^1]: Uno.\n\n    - [ ] b\n":                                      nil,
+		"- [ ] a[^1]\n    [^1]: Uno.\n    [^2]: Dos.\n    - [ ] b[^2]\n":                nil,
+		typed + "- a[^1]\n[^1]: Uno.\n\n    1. b\n":                                     nil,
+		"- [ ] a[^1]\n[^1]: Uno.\n    - x\n":                                            {"3 FOOTNOTE007"},
+		"- [ ] a[^1]\n[^1]: Uno.\n\n    - x\n":                                          {"4 FOOTNOTE007"},
+		"- a[^1]\n[^1]: Uno.\n    | a |\n    |---|\n    | b |\n":                        {"3 FOOTNOTE007"},
+		"- [ ] a[^1]\n[^1]: Uno.\n    | a |\n    |---|\n    | b |\n":                    {"3 FOOTNOTE007"},
+		typed + "- a[^1]\n[^1]: Uno.\n    | a |\n    |---|\n    | b |\n":                {"6 FOOTNOTE007"},
+		"- a[^1]\n[^1]: Uno.\n- b[^2]\n[^2]: Dos.\n\n    | a |\n    |---|\n    | b |\n": {"6 FOOTNOTE007"},
+	} {
+		doc, diags := parser.New(util.NewNoop()).ParseDocument(source, "x.doclang")
+		if got := ids(append(diags, linter.New().WithDialect(linter.DialectDocuments).Lint(doc)...)); !slices.Equal(got, want) {
+			t.Errorf("%q avisó %q, se esperaba %q", source, got, want)
 		}
 	}
 

@@ -372,6 +372,7 @@ func (p *PointsParser) parseTypedList(ctx *ParseContext, startIndex int, element
 		if indent < baseIndent {
 			break
 		}
+		notes.item(ctx, i)
 		kind := p.detectListType(trimmed)
 		for len(stack) > 0 && stack[len(stack)-1].indent >= indent {
 			stack = stack[:len(stack)-1]
@@ -580,6 +581,7 @@ func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, elem
 
 		if paragraph && continues(trimmed, indent) {
 			run.add(&nest.last().Content, trimmed)
+			notes.item(ctx, i)
 			consumed++
 			continue
 		}
@@ -630,6 +632,7 @@ func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, elem
 			run.flush()
 			nest.add(element, item, indent, trimmed, kind)
 		}
+		notes.item(ctx, i)
 		paragraph = true
 
 		consumed++
