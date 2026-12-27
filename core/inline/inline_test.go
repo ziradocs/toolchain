@@ -122,13 +122,13 @@ func text(content string) *ast.TextElement {
 }
 
 func TestDocumentSource(t *testing.T) {
-	d := Read(testDocument(text("[1]: a.mx \"T\"\n[La  Guía]: <b c>\n[1]: otra"), text("[no]: es\nuna definición")))
+	d := Read(testDocument(text("[1]: //a.mx \"T\"\n[La  Guía]: <b c>\n[1]: otra"), text("[no]: es\nuna definición")))
 	for _, c := range []struct{ in, want string }{
-		{"[x][1], [la guía][] y [LA GUÍA]", `[x](a.mx "T"), [la guía](<b c>) y [LA GUÍA](<b c>)`},
-		{"![x][1] [![x][1]][1]", `![x](a.mx "T") [![x](a.mx "T")](a.mx "T")`},
+		{"[x][1], [la guía][] y [LA GUÍA]", `[x](//a.mx "T"), [la guía](<b c>) y [LA GUÍA](<b c>)`},
+		{"![x][1] [![x][1]][1]", `![x](//a.mx "T") [![x](//a.mx "T")](//a.mx "T")`},
 		{"[x] [x][y] [1][y] [no] [^1] [1]{.kbd} [1](u)", "[x] [x][y] [1][y] [no] [^1] [1]{.kbd} [1](u)"},
-		{"`[1]` \\[1] <!-- [1] --> [a `]`][1]", "`[1]` \\[1] [a `]`](a.mx \"T\")"},
-		{"[a [1] b][1]", `[a [1](a.mx "T") b][1](a.mx "T")`},
+		{"`[1]` \\[1] <!-- [1] --> [a `]`][1]", "`[1]` \\[1] [a `]`](//a.mx \"T\")"},
+		{"[a [1] b][1]", `[a [1](//a.mx "T") b][1](//a.mx "T")`},
 		{"[a\n1]", "[a\n1]"},
 	} {
 		if got := d.Source(c.in, Lines); got != c.want {
@@ -146,11 +146,12 @@ func TestDefinitionText(t *testing.T) {
 		text("[TODO]: revisar.\n[1]: https://a.mx\n[Cliente]: ACME (México) <!-- x -->"),
 		text("[usada]: palabra"), text("[1]: otra"), text("[Nota]: dos"),
 		text("[//]: # (comentario)\n[a]: <b>\n[c]: d.png\n[e]: f/g\n[h]: #i\n[j]: mailto:k\n[l]: ."),
-		text("[m]: javascript:x"),
+		text("[m]: javascript:x\n[Fecha]: 01/02/2026\n[Total]: $1,200.50\n[Correo]: ana@ejemplo.com\n[Sitio]: www.ejemplo.com"),
 		text("Ver [la palabra][usada], [1] y [nota al pie]."),
 		text("no: es"),
 	)
-	want := []string{"[Nota]: importante", "[TODO]: revisar.\n[Cliente]: ACME (México)", "", "", "[Nota]: dos", "[l]: .", "[m]: javascript:x"}
+	want := []string{"[Nota]: importante", "[TODO]: revisar.\n[Cliente]: ACME (México)", "", "", "[Nota]: dos", "[c]: d.png\n[l]: .",
+		"[m]: javascript:x\n[Fecha]: 01/02/2026\n[Total]: $1,200.50\n[Correo]: ana@ejemplo.com"}
 	d := Read(doc)
 	for i, el := range doc.ContentBlocks[0].Elements {
 		got, ok := d.DefinitionText(el)

@@ -62,7 +62,7 @@ func TestDocumentInline(t *testing.T) {
 		{"referencias", "Ver [guía][1], [La  Casa][] y [la casa].\n\n[1]: https://a.mx/1 \"T\"\n[La casa]: <b.html>",
 			`<p>Ver <a href="https://a.mx/1" title="T">guía</a>, <a href="b.html">La  Casa</a> y <a href="b.html">la casa</a>.</p>`},
 		{"imagen por referencia", "![**a**][im] [![b][im]][im]\n\n[im]: a.png", `<p><img src="a.png" alt="a"> <a href="a.png"><img src="a.png" alt="b"></a></p>`},
-		{"corchetes en la prosa", "[x] a[0] [y][z] [1]{.kbd}\n\n[1]: u.mx\n[y]: v.mx", `<p>[x] a[0] [y][z] <kbd class="slidelang-kbd">1</kbd></p>`},
+		{"corchetes en la prosa", "[x] a[0] [y][z] [1]{.kbd}\n\n[1]: https://u.mx\n[y]: https://v.mx", `<p>[x] a[0] [y][z] <kbd class="slidelang-kbd">1</kbd></p>`},
 		{"la primera definición gana", "[a]\n\n[a]: 1\n[a]: 2", `<p><a href="1">a</a></p>`},
 		{"comentario con definición", "a\n\n[//]: # (nota)\n\nb", "<p>a</p><p>b</p>"},
 		{"referencia prohibida", "[a] ![b][a]\n\n[a]: javascript:alert(1)", "<p>a b</p>"},
@@ -214,7 +214,7 @@ func TestDocumentInlineFieldsMatchTheHTML(t *testing.T) {
 
 // De un párrafo de definiciones, contentHTML trae sólo las que se dibujan.
 func TestDocumentDefinitionContentHTML(t *testing.T) {
-	doc := footnoteDoc(t, "[r]: https://a.mx\n[Nota]: *importante*\n\n[s]: b.mx\n")
+	doc := footnoteDoc(t, "[r]: https://a.mx\n[Nota]: *importante*\n\n[s]: https://b.mx\n")
 	html := documentMain(doc)
 	renderer.PopulateInlineHTMLWithOptions(doc, nil, renderer.InlineHTMLOptions{LiteralCode: true, PlainBlockTitles: true, BlockProse: true})
 	elements := doc.ContentBlocks[0].Elements

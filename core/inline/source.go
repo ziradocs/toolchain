@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/internal/doctext"
@@ -226,10 +227,15 @@ func parseDefinition(line string) (definition, bool) {
 var schemePrefix = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*):`)
 
 // isAddress dice si dest, el destino con el que empieza link, parece una
-// dirección y no una palabra: va entre `<>`, trae "/", "." o "#", o empieza con
-// un esquema permitido. El punto con el que termina una frase no cuenta.
+// dirección: va entre `<>`, empieza con "#", "www." o un esquema permitido, o
+// trae "/" y alguna letra. Una fecha, una cantidad, un correo o el nombre de un
+// archivo no lo parecen: si nadie usa la definición, es más probable que sean
+// texto del autor, y ocultarlo lo perdería sin aviso.
 func isAddress(link, dest string) bool {
-	if link[0] == '<' || strings.ContainsAny(strings.TrimRight(dest, "."), "/.#") {
+	if link[0] == '<' || strings.HasPrefix(dest, "#") || strings.HasPrefix(strings.ToLower(dest), "www.") {
+		return true
+	}
+	if strings.Contains(dest, "/") && strings.ContainsFunc(dest, unicode.IsLetter) {
 		return true
 	}
 	m := schemePrefix.FindStringSubmatch(dest)

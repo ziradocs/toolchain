@@ -1762,9 +1762,9 @@ generator can share them.
   link may hold one level of brackets.
 
 A definition that no link uses is hidden only if its destination looks like an
-address: it has a `/`, a `#` or a `.` that is not at its end, goes between `<…>`,
-or starts with an allowed scheme. `[Note]: important`, `[TODO]: review.` and
-`[Client]: ACME (Mexico)` are drawn as the author wrote them, and
+address: it has a `/` and a letter, goes between `<…>`, or starts with `#`,
+`www.` or an allowed scheme. `[Note]: important`, `[Client]: ACME (Mexico)`,
+`[Date]: 01/02/2026` and `[Total]: $1,200.50` are drawn as the author wrote them, and
 `[//]: # (a comment)` is not. If a link uses the label, the definition is hidden
 whatever its destination is.
 
