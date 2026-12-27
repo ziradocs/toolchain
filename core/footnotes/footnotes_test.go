@@ -121,7 +121,7 @@ const everyField = "---\ntitle: X\n---\n\n# T[^1]\n\n## S[^1]\n\nP[^1] `[^1]`\n\
 
 // Replace cambia una copia; Relabel, el documento.
 func TestReplaceKeepsTheDocument(t *testing.T) {
-	doc := parse(t, everyField)
+	doc := parse(t, strings.Replace(everyField, "![alt", "::: grid\n::: column\nm[^1]\n:::\n::: column typed\nn[^1]\n:::\n:::\n\n![alt", 1))
 	before, _ := json.Marshal(doc)
 	s := footnotes.Resolve(doc)
 	out := s.Replace(doc, func(r footnotes.Reference) string { return fmt.Sprintf("<<%d>>", r.Note.Number) }, renderer.HeadingHTML)
@@ -144,12 +144,14 @@ func TestReplaceKeepsTheDocument(t *testing.T) {
 
 func TestRelabel(t *testing.T) {
 	doc := parse(t, everyField)
-	footnotes.Relabel(doc, func(pos diagnostics.Position, label string) string {
+	if err := footnotes.Relabel(doc, func(pos diagnostics.Position, label string) string {
 		if !pos.IsValid() {
 			t.Errorf("%s sin posición", label)
 		}
 		return "a-" + label
-	}, renderer.HeadingHTML)
+	}, renderer.HeadingHTML); err != nil {
+		t.Fatal(err)
+	}
 	source, err := formatter.FormatDocument(doc)
 	if err != nil {
 		t.Fatal(err)
@@ -168,18 +170,110 @@ func TestRelabel(t *testing.T) {
 // Dos archivos con su propio [^1]: se renombra el del segundo.
 func TestRelabelByPosition(t *testing.T) {
 	doc := parse(t, "Uno[^1].\n\n[^1]: A.\n\n# Dos[^1]\n\n[^1]: B.\n")
-	footnotes.Relabel(doc, func(pos diagnostics.Position, label string) string {
+	if err := footnotes.Relabel(doc, func(pos diagnostics.Position, label string) string {
 		if pos.Line >= 5 {
 			return label + "'"
 		}
 		return label
-	}, renderer.HeadingHTML)
+	}, renderer.HeadingHTML); err != nil {
+		t.Fatal(err)
+	}
 	if got := renderer.DocumentSectionAnchors(doc, true)[1]; got != "dos1" {
 		t.Errorf("el id de la sección cambió a %q", got)
 	}
 	s := footnotes.Resolve(doc)
 	if got, want := notesOf(s), []string{"1 1 x1 A.", "2 1' x1 B."}; !slices.Equal(got, want) {
 		t.Errorf("%q", got)
+	}
+}
+
+// Un patrón no es una referencia aunque lo parezca: sólo se renombra lo que
+// alguna definición del documento nombra.
+func TestRelabelOnlyDefinedLabels(t *testing.T) {
+	const source = "El patrón [^abc] y [^0-9]+ con nota[^Nota] y [^2].\n\n- [^nota]: texto\n\n[^nota]: Una, ver [^2].\n"
+	doc := parse(t, source)
+	seen := map[string]bool{}
+	if err := footnotes.Relabel(doc, func(_ diagnostics.Position, label string) string {
+		seen[label] = true
+		return "z." + label
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := formatter.FormatDocument(doc)
+	want := "El patrón [^abc] y [^0-9]+ con nota[^z.Nota] y [^2].\n\n- [^nota]: texto\n\n[^z.nota]: Una, ver [^2].\n"
+	if got != want || len(seen) != 2 {
+		t.Errorf("quedó %q, con %v", got, seen)
+	}
+}
+
+// Con una etiqueta que no se puede escribir, el documento queda como estaba.
+func TestRelabelInvalidLabel(t *testing.T) {
+	for _, bad := range []string{"", "a b", "a]", "a]: b", "[a", "`", "a\n", "\u200b"} {
+		doc := parse(t, "A[^1] b[^2].\n\n[^1]: Uno.\n[^2]: Dos.\n")
+		before, _ := json.Marshal(doc)
+		err := footnotes.Relabel(doc, func(_ diagnostics.Position, label string) string {
+			if label == "2" {
+				return bad
+			}
+			return "x"
+		}, nil)
+		if err == nil {
+			t.Errorf("%q no dio error", bad)
+		}
+		if after, _ := json.Marshal(doc); string(after) != string(before) {
+			t.Errorf("%q cambió el documento", bad)
+		}
+	}
+}
+
+// Sin heading cambia la fuente de un encabezado y no su HTML.
+func TestNilHeading(t *testing.T) {
+	const source = "## S[^1]\n\n[^1]: Uno.\n"
+	doc := parse(t, source)
+	if err := footnotes.Relabel(doc, func(_ diagnostics.Position, label string) string { return "b" }, nil); err != nil {
+		t.Fatal(err)
+	}
+	h := doc.ContentBlocks[0].Elements[0].(*ast.TextElement)
+	if h.HeadingSource != "S[^b]" || !strings.Contains(h.Content, "S[^1]") {
+		t.Errorf("%q %q", h.HeadingSource, h.Content)
+	}
+	doc = parse(t, source)
+	out := footnotes.Resolve(doc).Replace(doc, func(footnotes.Reference) string { return "!" }, nil)
+	if h := out.ContentBlocks[0].Elements[0].(*ast.TextElement); h.HeadingSource != "S!" {
+		t.Errorf("%q", h.HeadingSource)
+	}
+}
+
+// NoteOf reconoce una copia de la definición, también con otro texto, y no la
+// confunde con una duplicada.
+func TestNoteOfCopy(t *testing.T) {
+	doc := parse(t, "A[^1].\n\n[^1]: Uno {{v}}.\n[^1]: Uno {{v}}.\n[^2]: Dos.\n")
+	s := footnotes.Resolve(doc)
+	elements := doc.ContentBlocks[0].Elements
+	for i, want := range []*footnotes.Note{nil, s.Notes()[0], nil, nil} {
+		copied := *elements[i].(*ast.TextElement)
+		for _, content := range []string{copied.Content, strings.Replace(copied.Content, "Uno {{v}}.", "", 1)} {
+			copied.Content = content
+			if got := s.NoteOf(&copied); got != want {
+				t.Errorf("elemento %d con %q: %v", i, content, got)
+			}
+		}
+	}
+	unplaced := *elements[1].(*ast.TextElement)
+	unplaced.Position = diagnostics.Position{}
+	if s.NoteOf(&unplaced) != nil {
+		t.Error("reconoció un párrafo sin posición")
+	}
+}
+
+func TestLabelKey(t *testing.T) {
+	for _, pair := range [][2]string{{"Nota", "nota"}, {"CAFE\u0301", "café"}, {"STRASSE", "straße"}} {
+		if footnotes.LabelKey(pair[0]) != footnotes.LabelKey(pair[1]) {
+			t.Errorf("%q y %q son distintas", pair[0], pair[1])
+		}
+	}
+	if footnotes.LabelKey("1") == footnotes.LabelKey("1'") {
+		t.Error("1 y 1' son iguales")
 	}
 }
 

@@ -37,10 +37,10 @@ type field struct {
 	heading *ast.TextElement
 }
 
-// set cambia el texto del campo.
+// set cambia el texto del campo y, con heading, el HTML de su encabezado.
 func (f field) set(text string, heading func(level int, text, anchor string) string) {
 	*f.text = text
-	if h := f.heading; h != nil {
+	if h := f.heading; h != nil && heading != nil {
 		h.Content = heading(h.Level, text, h.HeadingAnchor)
 		h.HeadingContent = h.Content
 	}

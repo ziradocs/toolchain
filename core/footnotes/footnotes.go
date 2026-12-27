@@ -29,10 +29,14 @@
 // footnotes turned off can use one.
 //
 // Everything here reads source text, before {{variables}} are substituted: a
-// `[^1]` that comes from the value of a variable is text.
+// `[^1]` that comes from the value of a variable is text. A generator that
+// substitutes them in a copy of each element calls References with the text of
+// the original, or draws the document that Replace returns; NoteOf takes
+// either one.
 package footnotes
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -53,7 +57,8 @@ type Note struct {
 	// It is author text: escape it before writing it to an output.
 	Label string
 	// Paragraphs is the text of the note, without its mark. There is at
-	// least one. Each is inline Markdown, and a `[^x]` in it is text.
+	// least one. Each is inline Markdown, and a `[^x]` in it is text: a note
+	// does not hold another one, so do not pass a paragraph to References.
 	Paragraphs []string
 	// Element is the paragraph that defines the note.
 	Element *ast.TextElement
@@ -103,7 +108,7 @@ func Resolve(doc *ast.AST) *Set {
 	key := func(label string) string {
 		k, ok := s.keys[label]
 		if !ok {
-			k = foldLabel(label)
+			k = LabelKey(label)
 			s.keys[label] = k
 		}
 		return k
@@ -180,6 +185,10 @@ func (s *Set) Notes() []*Note {
 
 // NoteOf returns the note that el defines, or nil. An element that defines a
 // note belongs with the notes and not in the body of the document.
+//
+// el is an element of the resolved document or a copy of it that keeps its
+// position and its label; the text of the note can be another, as when
+// {{variables}} are already substituted.
 func (s *Set) NoteOf(el ast.Element) *Note {
 	if s == nil {
 		return nil
@@ -188,7 +197,17 @@ func (s *Set) NoteOf(el ast.Element) *Note {
 	if !ok {
 		return nil
 	}
-	return s.byDef[t]
+	if note := s.byDef[t]; note != nil {
+		return note
+	}
+	label, end, ok := footnote.Label(t.Content, 0)
+	if !ok || !strings.HasPrefix(t.Content[end:], ":") || t.IsRawHTML || t.Level > 0 {
+		return nil
+	}
+	if note := s.byKey[s.key(label)]; note != nil && t.Position.IsValid() && t.Position == note.Element.Position {
+		return note
+	}
+	return nil
 }
 
 // References finds in text the marks that refer to a note, in order. text is
@@ -199,8 +218,10 @@ func (s *Set) NoteOf(el ast.Element) *Note {
 // is not a reference, and neither are `[^x](url)`, `[^x]{.danger}` or the mark
 // that opens a definition or one in the text of a definition.
 //
-// Call it only with the fields where Resolve counts references; otherwise the
-// text can mention a note that has no other reference.
+// Call it only with the fields where Resolve counts references, and never with
+// Note.Paragraphs: it finds the mark of any note, also where Resolve reads it
+// as text, and the result could be a note inside another or a note that has no
+// counted reference.
 func (s *Set) References(text string, kind Kind) []Reference {
 	if s == nil || len(s.notes) == 0 || !strings.Contains(text, "[^") {
 		return nil
@@ -252,10 +273,13 @@ func (s *Set) key(label string) string {
 	if k, ok := s.keys[label]; ok {
 		return k
 	}
-	return foldLabel(label)
+	return LabelKey(label)
 }
 
-func foldLabel(label string) string {
+// LabelKey returns the form in which labels are compared: two marks refer to
+// the same note when their labels have the same key, as `[^North]` and
+// `[^north]` do. Use it to find the labels that two documents share.
+func LabelKey(label string) string {
 	return norm.NFC.String(cases.Fold().String(norm.NFC.String(label)))
 }
 
@@ -286,29 +310,55 @@ func Source(content string) string {
 	return footnote.Source(content)
 }
 
-// Relabel changes labels in doc, in the definitions and in the references, so
-// that documents joined into one keep their notes apart. rename gets the
+// Relabel changes labels in doc, in the definitions and in their references,
+// so that documents joined into one keep their notes apart. rename gets the
 // position of the element and the label without `[^` and `]`, and returns the
-// label to write; the same one leaves the mark as it is. A mark that is not a
-// reference (see References) is not touched.
+// label to write; the same one leaves the mark as it is. Labels that differ
+// only in case are the same (see LabelKey), so rename must treat `North` and
+// `north` alike.
+//
+// rename is not called for a mark that is not a reference (see References), nor
+// for one whose label no definition in doc has, such as a pattern `[^0-9]`.
 //
 // The id of a section comes from its title, so a label with more letters or
 // digits changes the id of a section that refers to it. Adding only
 // punctuation, as in `1'`, does not.
 //
-// It modifies doc. heading rebuilds the HTML of a heading from its new text;
-// pass renderer.HeadingHTML.
-func Relabel(doc *ast.AST, rename func(pos diagnostics.Position, label string) string, heading func(level int, text, anchor string) string) {
+// It modifies doc, unless rename returns something that cannot be a label (it
+// is empty, or has a space, a bracket or a backtick): then it returns an error
+// and doc is as it was. heading rebuilds the HTML of a heading from its new
+// text; pass renderer.HeadingHTML. With nil only the source of the heading
+// changes, for a caller that does not use its HTML.
+func Relabel(doc *ast.AST, rename func(pos diagnostics.Position, label string) string, heading func(level int, text, anchor string) string) error {
+	defined := map[string]bool{}
 	walk(doc, func(f field) {
-		if f.role == plainField {
+		if f.role == definitionField {
+			if label, _, ok := footnote.Label(*f.text, 0); ok {
+				defined[LabelKey(label)] = true
+			}
+		}
+	})
+	if len(defined) == 0 {
+		return nil
+	}
+	type edit struct {
+		field field
+		text  string
+	}
+	var edits []edit
+	var err error
+	walk(doc, func(f field) {
+		if f.role == plainField || err != nil {
 			return
 		}
 		refs, marks := scan(*f.text, f.kind)
 		if f.role == definitionField {
 			marks = marks[:min(1, len(marks))] // otro párrafo de la nota también puede empezar así
+		} else {
+			marks = nil // fuera de lugar: no define nada
 		}
 		for _, m := range refs {
-			if !m.inDefinition {
+			if !m.inDefinition && defined[LabelKey(m.label)] {
 				marks = append(marks, m)
 			}
 		}
@@ -316,16 +366,29 @@ func Relabel(doc *ast.AST, rename func(pos diagnostics.Position, label string) s
 		var b strings.Builder
 		last := 0
 		for _, m := range marks {
-			if to := rename(f.pos, m.label); to != m.label {
-				b.WriteString((*f.text)[last:m.start] + "[^" + to + "]")
-				last = m.end
+			to := rename(f.pos, m.label)
+			if to == m.label {
+				continue
 			}
+			if label, end, ok := footnote.Label("[^"+to+"]", 0); !ok || label != to || end != len(to)+3 {
+				err = fmt.Errorf("footnotes: %q cannot replace the label %q (%s)", to, m.label, f.pos)
+				return
+			}
+			b.WriteString((*f.text)[last:m.start] + "[^" + to + "]")
+			last = m.end
 		}
 		if last > 0 {
 			b.WriteString((*f.text)[last:])
-			f.set(b.String(), heading)
+			edits = append(edits, edit{f, b.String()})
 		}
 	})
+	if err != nil {
+		return err
+	}
+	for _, e := range edits {
+		e.field.set(e.text, heading)
+	}
+	return nil
 }
 
 // Replace returns a copy of doc ready to be rendered with its notes apart:
