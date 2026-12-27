@@ -5,6 +5,7 @@ package generator
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"regexp"
 	"sort"
 	"strings"
@@ -260,29 +261,40 @@ func docxFenceLines(lines []string) []bool {
 	return marks
 }
 
-// docxValueBackslashes son las diagonales que terminan una línea de un valor.
-var docxValueBackslashes = regexp.MustCompile(`\\+[\r\n]`)
+// docxTickMark y docxNewlineMark ocupan el lugar de los backticks y de los
+// saltos de línea de un valor mientras se lee el Markdown, como en core
+// (valueMarks): un valor no forma código con la fuente, ni parte una línea o un
+// item, ni hace un salto forzado. docxParseInline los vuelve a poner. Son de los
+// planos de uso privado, donde inline.Scan termina una liga suelta, y al azar,
+// para que un documento no los pueda traer.
+var docxTickMark, docxNewlineMark = docxRandomMarks()
 
-// docxLiteralBackslash deja a la vista la diagonal que termina una línea del
-// valor s: junto a su salto de línea sería un salto forzado, y en el HTML un
-// valor no lo forma.
-func docxLiteralBackslash(s string) string {
-	return docxValueBackslashes.ReplaceAllStringFunc(s, func(m string) string {
-		if len(m)%2 == 0 {
-			return `\` + m
-		}
-		return m
-	})
+func docxRandomMarks() (tick, newline string) {
+	pick := func(plane int) string {
+		return string(rune(plane + rand.IntN(0xFFFE))) // los dos últimos no son caracteres
+	}
+	return pick(0xF0000), pick(0x100000)
+}
+
+var docxMarkValue = strings.NewReplacer("`", docxTickMark, "\r\n", docxNewlineMark, "\r", docxNewlineMark, "\n", docxNewlineMark)
+
+// docxUnmark es s con las marcas de los valores cambiadas por tick y newline.
+func docxUnmark(s, tick, newline string) string {
+	if !strings.Contains(s, docxTickMark) && !strings.Contains(s, docxNewlineMark) {
+		return s
+	}
+	return strings.NewReplacer(docxTickMark, tick, docxNewlineMark, newline).Replace(s)
 }
 
 // substituteRange es text[lo:hi] con `{{nombre}}` sustituido fuera de ranges
 // (rangos de text, ordenados). Un `{{nombre}}` no tiene backticks ni saltos
-// de línea, así que nunca cruza el borde de un code span ni de una línea.
+// de línea, así que nunca cruza el borde de un code span ni de una línea. Los
+// valores van marcados (docxMarkValue).
 func substituteRange(text string, lo, hi int, ranges [][2]int, variables map[string]interface{}) string {
 	substitute := func(text string) string {
 		return docxPlaceholder.ReplaceAllStringFunc(text, func(match string) string {
 			if value, ok := variables[match[2:len(match)-2]]; ok {
-				return docxLiteralBackslash(fmt.Sprintf("%v", value))
+				return docxMarkValue.Replace(fmt.Sprintf("%v", value))
 			}
 			return match
 		})
@@ -307,54 +319,14 @@ func substituteRange(text string, lo, hi int, ranges [][2]int, variables map[str
 // (renderLiteralProse): las variables se sustituyen fuera del código, con la
 // partición de docxLayoutLists, y la prosa se parte sobre ese texto, así que
 // un valor "- x" al principio de una línea abre una lista, como en el HTML.
-// Los saltos de línea de un valor van marcados mientras se parte, como hace
-// core, así que no parten una línea ni un item, y después vuelven como un
-// salto de línea dentro de su línea (un w:br).
+// Los saltos de línea de un valor van marcados, así que no parten una línea ni
+// un item.
 func (g *DOCXGenerator) bodyPartsWithVariables(content string) []bodyPart {
 	if len(g.variables) == 0 || !strings.Contains(content, "{{") {
 		return splitBody(content)
 	}
 	_, ranges := docxLiteralRanges(content, docxLayoutLists)
-	vars, newline := g.variables, ""
-	for _, v := range g.variables {
-		if s, ok := v.(string); ok && strings.ContainsAny(s, "\r\n") {
-			var used strings.Builder
-			used.WriteString(content)
-			for _, v2 := range g.variables {
-				fmt.Fprintf(&used, "%v", v2)
-			}
-			newline = docxNewlineMark(used.String())
-			break
-		}
-	}
-	if newline != "" {
-		vars = make(map[string]interface{}, len(g.variables))
-		for k, v := range g.variables {
-			if s, ok := v.(string); ok {
-				v = strings.NewReplacer("\r\n", newline, "\r", newline, "\n", newline).Replace(docxLiteralBackslash(s))
-			}
-			vars[k] = v
-		}
-	}
-	parts := splitBody(substituteRange(content, 0, len(content), ranges, vars))
-	if newline == "" {
-		return parts
-	}
-	restore := func(s string) string { return strings.ReplaceAll(s, newline, "\n") }
-	var walk func(items []*bodyItem)
-	walk = func(items []*bodyItem) {
-		for _, it := range items {
-			it.text = restore(it.text)
-			walk(it.children)
-		}
-	}
-	for i := range parts {
-		walk(parts[i].items)
-		for k := range parts[i].lines {
-			parts[i].lines[k] = restore(parts[i].lines[k])
-		}
-	}
-	return parts
+	return splitBody(substituteRange(content, 0, len(content), ranges, g.variables))
 }
 
 // docxHTMLVariables sustituye `{{nombre}}` en el HTML de confianza de un
@@ -468,36 +440,14 @@ func docxHTMLTagEnd(text string, start int) int {
 	return len(text)
 }
 
-// docxNewlineMark es un carácter de uso privado que no aparece en used, para
-// marcar los saltos de línea de los valores mientras se parte la prosa, como lo
-// hace core (pickMarks). Vacío si no queda uno libre.
-func docxNewlineMark(used string) string {
-	present := map[rune]bool{}
-	for _, r := range used {
-		present[r] = true
-	}
-	for r := rune(0xE000); r <= 0xF8FF; r++ {
-		if !present[r] {
-			return string(r)
-		}
-	}
-	return ""
-}
-
 // headingVariables sustituye las {{variables}} en el Markdown de un título,
 // fuera de sus code spans. Un salto de línea de un valor es un espacio
-// (flatVariables) y un backtick va escapado, para que no forme un code span con
-// los de la fuente, como en el HTML.
+// (flatVariables), como en el HTML.
 func headingVariables(source string, variables map[string]interface{}) string {
 	if !strings.Contains(source, "{{") {
 		return source
 	}
-	flat := flatVariables(variables)
-	escaped := make(map[string]interface{}, len(flat))
-	for k, v := range flat {
-		escaped[k] = strings.ReplaceAll(fmt.Sprintf("%v", v), "`", "\\`")
-	}
-	return fieldVariables(source, escaped)
+	return substituteRange(source, 0, len(source), offsetSpans(source, 0), flatVariables(variables))
 }
 
 // textWithVariables es withVariables para un TextElement. Un encabezado con
@@ -525,7 +475,7 @@ func (g *DOCXGenerator) textWithVariables(e *ast.TextElement) *ast.TextElement {
 	case e.IsRawHTML:
 		c.Content = docxHTMLVariables(e.Content, g.variables)
 	case e.Level > 0 || docxTextIsHeading(e.Content):
-		c.Content = docxProseVariables(e.Content, flatVariables(g.variables), docxLayoutLines)
+		c.Content = docxUnmark(docxProseVariables(e.Content, flatVariables(g.variables), docxLayoutLines), "`", " ")
 	default:
 		c.Content = docxProseVariables(e.Content, g.variables, docxLayoutLines)
 	}

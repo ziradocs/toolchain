@@ -93,6 +93,10 @@ func TestDOCXTitleHeadingWithMarks(t *testing.T) {
 			t.Errorf("%s: %v, want el título una vez y el párrafo", heading, blocks)
 		}
 	}
+	// También si lo que comparten es un valor con backticks.
+	if blocks := docxDocBlocks(t, buildDOCXFile(t, parseInline(t, "---\ntitle: \"{{v}} x\"\nvariables:\n  v: \"`a` *b*\"\n---\n\n# {{v}} x\n\nx\n"))); len(blocks) != 2 || blocks[0].text() != "`a` b x" {
+		t.Errorf("con un valor: %v", blocks)
+	}
 }
 
 // Un encabezado sin su fuente (un --filter lo cambió, o el AST vino de JSON)

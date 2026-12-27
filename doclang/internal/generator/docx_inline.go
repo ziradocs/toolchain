@@ -152,7 +152,7 @@ type docxInlineReader struct {
 // de una imagen en la de una liga).
 func docxParseInline(content string) []docxInlineNode {
 	tokens := inline.Scan(content, inline.Line)
-	if len(tokens) == 0 && !strings.ContainsAny(content, "*~=[") {
+	if len(tokens) == 0 && !strings.ContainsAny(content, "*~=["+docxTickMark+docxNewlineMark) {
 		return nil
 	}
 	r := &docxInlineReader{content: content, line: make([]docxInlineByte, 0, len(content))}
@@ -185,6 +185,21 @@ func docxParseInline(content string) []docxInlineNode {
 func (r *docxInlineReader) source(from, to int) {
 	for i := from; i < to; i++ {
 		c := r.content[i]
+		if c >= docxTickMark[0] {
+			// El backtick o el salto de línea de un valor.
+			n := docxInlineNode{kind: docxInlineLiteral, start: i, innerStart: i, innerEnd: i, text: "`"}
+			mark := docxTickMark
+			if strings.HasPrefix(r.content[i:to], docxNewlineMark) {
+				n.kind, n.text, mark = docxInlineBreak, " ", docxNewlineMark
+			}
+			if strings.HasPrefix(r.content[i:to], mark) {
+				n.end = i + len(mark)
+				r.nodes = append(r.nodes, n)
+				r.line = append(r.line, docxInlineByte{c: docxInlineFill, start: i, end: n.end})
+				i = n.end - 1
+				continue
+			}
+		}
 		r.line = append(r.line, docxInlineByte{c: c, start: i, end: i + 1})
 		if strings.IndexByte(`&<>"'`, c) >= 0 {
 			r.line = append(r.line, docxInlineByte{c: docxInlineFill, start: i + 1, end: i + 1})
@@ -356,7 +371,7 @@ func (r *docxInlineReader) link(at, i, end int) {
 		}
 	}
 	r.formats(at+1, i)
-	dest, _ := renderer.ParseLinkDestination(r.content[r.line[i+1].end:r.line[end-1].end])
+	dest, _ := renderer.ParseLinkDestination(docxUnmark(r.content[r.line[i+1].end:r.line[end-1].end], "`", " "))
 	r.nodes = append(r.nodes, docxInlineNode{
 		kind: docxInlineLink, start: r.line[at].start, innerStart: r.line[at].end, innerEnd: r.line[i].start, end: r.line[end-1].end,
 		arg: renderer.DecodeLinkDestination(dest.Dest),
@@ -370,7 +385,7 @@ func (r *docxInlineReader) link(at, i, end int) {
 // y sus atributos hasta end. Dice si dejó algo que quitar de la línea.
 func (r *docxInlineReader) image(at, i, destEnd, end int) (dropped bool) {
 	start, stop := r.line[at-1].start, r.line[end-1].end
-	arg := r.content[r.line[i+1].end:r.line[destEnd-1].start]
+	arg := docxUnmark(r.content[r.line[i+1].end:r.line[destEnd-1].start], "`", " ")
 	if dest := docxImageDestPath(arg); docxLinkBlocked(renderer.DecodeLinkDestination(dest)) {
 		// Queda el alt, como texto de la línea.
 		r.nodes = append(r.nodes,
@@ -598,7 +613,7 @@ func docxInlineTree(nodes []docxInlineNode, next *int, from, to int) []docxInlin
 // code es el contenido del code span n. El salto forzado que cae en él es un
 // espacio, como en el HTML.
 func (n docxInlineNode) code(content string) string {
-	return strings.ReplaceAll(content[n.innerStart:n.innerEnd], "\\\n", "\\ ")
+	return docxUnmark(strings.ReplaceAll(content[n.innerStart:n.innerEnd], "\\\n", "\\ "), "`", "\n")
 }
 
 // docxInlineText es el texto de content[from:to] sin sintaxis y en una línea,
@@ -652,8 +667,11 @@ func docxCellText(content string) string {
 			case docxInlineAutolink:
 				put(n.start, n.end, n.text)
 			case docxInlineLiteral:
-				if content[n.start] == '&' {
+				switch {
+				case content[n.start] == '&':
 					put(n.start, n.end, n.text)
+				case n.text == "`":
+					put(n.start, n.end, "\\`")
 				}
 			case docxInlineStrike, docxInlineMark:
 				put(n.start, n.innerStart, "")

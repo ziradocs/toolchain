@@ -105,12 +105,15 @@ var (
 )
 
 // documentInlineHTML es el HTML que core le da a source en un documento.
-func documentInlineHTML(source string) string {
+func documentInlineHTML(source string) string { return variablesInlineHTML(source, nil) }
+
+// variablesInlineHTML es documentInlineHTML con las {{variables}} vars.
+func variablesInlineHTML(source string, vars map[string]interface{}) string {
 	cell := ast.NewTableElement(diagnostics.NewPosition(1, 1))
 	cell.Headers = []string{source}
 	doc := newTestAST()
 	doc.ContentBlocks[0].Elements = []ast.Element{cell}
-	renderer.PopulateInlineHTMLWithOptions(doc, nil, renderer.InlineHTMLOptions{LiteralCode: true})
+	renderer.PopulateInlineHTMLWithOptions(doc, vars, renderer.InlineHTMLOptions{LiteralCode: true})
 	return cell.HeadersHTML[0]
 }
 
@@ -514,6 +517,29 @@ func TestDOCXInlineInvalidBytes(t *testing.T) {
 			b.WriteString(from[r.Intn(len(from))])
 		}
 		check(strings.TrimSpace(b.String()))
+	}
+}
+
+// El valor de una {{variable}} no forma código ni un salto con lo que lo rodea.
+func TestDOCXInlineVariableValues(t *testing.T) {
+	vars := map[string]interface{}{"a": "5` de pared", "b": "`npm install`", "c": "``x", "d": `C:\`, "e": "a\\`", "f": "uno\\\ndos", "g": "*g*"}
+	g := newInlineTestGenerator(t)
+	r := rand.New(rand.NewSource(281))
+	pieces := []string{"{{a}}", "{{b}}", "{{c}}", "{{d}}", "{{e}}", "{{f}}", "{{g}}", "`", "`", "``", `\`, "`{{a}}`", "`x &amp; y`", "**", "*", " ", " ", "uno", "&copy;", "[", "](https://x.com)", "<br>"}
+	for i := 0; i < 5000 && !t.Failed(); i++ {
+		var b strings.Builder
+		for n := 2 + r.Intn(9); n > 0; n-- {
+			b.WriteString(pieces[r.Intn(len(pieces))])
+		}
+		line := strings.TrimSpace(b.String())
+		want, ok := htmlSpans(variablesInlineHTML(line, vars))
+		if !ok {
+			continue
+		}
+		got := renderInlineSpans(t, g, docxProseVariables(line, vars, docxLayoutLines))
+		if got, want := trimInlineSpans(got), trimInlineSpans(want); !slices.Equal(got, want) {
+			t.Errorf("%q\n DOCX %v\n want %v", line, got, want)
+		}
 	}
 }
 

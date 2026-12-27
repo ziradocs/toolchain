@@ -87,7 +87,7 @@ func titleHeadingText(doc *ast.AST, heading string) string {
 	if doc.FrontMatter != nil {
 		variables = doc.FrontMatter.BuildVariables()
 	}
-	return titleSource(heading, inline.Read(doc), variables)
+	return docxUnmark(titleSource(heading, inline.Read(doc), variables), "\\`", " ")
 }
 
 // titleSource es el Markdown de un título de documento o de sección: sin

@@ -507,8 +507,9 @@ func planDocumentTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string,
 		return plan
 	}
 	flat := flatVariables(variables)
-	want := normalizeTitle(plainField(astDoc.FrontMatter.Title, flat))
 	links := inline.Read(astDoc)
+	plain := func(source string) string { return normalizeTitle(inline.Plain(docxUnmark(source, "\\`", " "))) }
+	want := plain(titleSource(astDoc.FrontMatter.Title, links, flat))
 	astDoc = links.Body(astDoc, renderer.HeadingHTML)
 	numberedSections := renderer.NumberedSections(astDoc)
 	contentBefore := false
@@ -524,7 +525,7 @@ func planDocumentTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string,
 		}
 		// Solo cuenta el primer encabezado de sección: un título que se
 		// repite más abajo es otra cosa.
-		if normalizeTitle(inline.Plain(title)) != want {
+		if plain(title) != want {
 			return plan
 		}
 		if contentBefore {
