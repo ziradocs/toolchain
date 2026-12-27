@@ -1654,7 +1654,9 @@ Unicode space such as NBSP counts) or the end of the line, so `2 * 3 * 4` and
 is bold. A backslash makes a delimiter character literal: `\*`, `\=` and `\~`
 show the character without the backslash, except inside a code span or a link
 destination. `\_` is not an escape (`_` is not a delimiter in this dialect),
-`\\` is kept as written, and `` \` `` is not an escape either.
+`\\` is kept as written, and `` \` `` is not an escape either. In a DocLang
+document every CommonMark escape applies: see
+[Inline Markdown in documents](#inline-markdown-in-documents).
 
 ### Links and images
 
@@ -1663,8 +1665,8 @@ special blocks, columns, metrics, quiz and poll text, headings) accept inline
 links and images. In SlideLang the slide's own header lines (title, heading,
 subtitle and kicker, in flex and strict) are one-line prose too: they accept
 the same inline formatting as a heading, never a list or a block. A DocLang
-section title is plain text: it is written escaped, without Markdown, in the
-HTML, the TOC and its anchor.
+section title is drawn like a heading; in the TOC, the `<title>` and the page
+header it is text without the marks. Its anchor still comes from the source.
 
 ```
 [link text](destination)
@@ -1712,6 +1714,54 @@ not a valid URL, is dropped: a link renders as its text alone, an inline image
 as its alt text, and a block image is not drawn. The linter reports each such
 destination as `LINK001` (warning). Destinations built from `{{variables}}` are
 resolved at render time and are not checked by the linter.
+
+### Inline Markdown in documents
+
+A DocLang document reads its prose as CommonMark with the GitHub extensions. The
+rules below apply when it is drawn: `content` keeps what the author wrote, and
+`contentHTML` describes the drawn text. In a SlideLang presentation all of this
+is text, as before. The Go package `core/inline` holds these rules, so every
+generator can share them.
+
+- *Comments.* `<!-- … -->` is not drawn, in the middle of a line or as a
+  paragraph of its own, and does not reach a heading id, the TOC or an alt text.
+  The space beside it goes too. A paragraph, list item, heading or quote that
+  only held a comment is not drawn; a table cell stays, empty. A comment in code
+  or in the destination of a link is kept, and `<!--` without `-->` is text.
+- *Line breaks.* A backslash at the end of a line, and `<br>`, `<br/>` or
+  `<br />` in any case, are a line break. In the TOC, the `<title>` and the page
+  header they are a space. No other HTML is accepted: `<br class="x">` is text.
+- *Autolinks.* `<https://…>` and `<name@example.com>` are links, and so are
+  `https://…`, `http://…` and `www.…` on their own. Final punctuation, a `)`
+  without its pair and a final entity are left out, as in GitHub. Inside code,
+  another link or an image they are text. A host without a dot is accepted
+  (`http://localhost:3000`), as GitHub does.
+- *Reference links.* `[text][label]`, `[label][]` and `[label]`, and the same
+  with an image, take their destination from `[label]: destination "title"`.
+  Labels are compared without regard to case or repeated spaces, and the first
+  definition wins. `[text][label]` with a label that is not defined is text, and
+  so is `[x]`.
+- *Escapes.* A backslash before any ASCII punctuation character makes it
+  literal. In a formula written in one line, `$$…$$` or `\(…\)`, the backslash
+  belongs to LaTeX and only `\*`, `\=` and `\~` are escapes.
+- *Character references.* `&nbsp;`, `&copy;`, `&#8212;` and the like are drawn
+  as their character, never as HTML or as a delimiter: `&lt;b&gt;` shows `<b>`
+  and `&#42;a&#42;` shows `*a*`. In code they are text.
+- *Formatting and links.* A format contains a whole link or stays inside its
+  text: `[Basic*](a) and [Pro*](b)` is two links with an asterisk. The text of a
+  link may hold one level of brackets.
+
+A definition is written at the start of a paragraph of a section, one per line.
+Consecutive definitions are one `TextElement`, with a line break between them,
+which is not drawn; `fmt` writes them back in place. In strict they are the whole
+body of a `TEXT`.
+
+Differences from CommonMark: a definition in a list, a quote, a `:::` block or a
+column is text, and so is one whose title is on the next line. An
+`[[x](a)]{.class}` span does not hold a link with its own text, only an autolink.
+A bare address without `<…>` (`name@example.com`) is not a link.
+The titles of diagrams, charts and maps, the labels of a code group and the data
+of a map marker are not Markdown: they are drawn as written.
 
 ### Footnote definitions (documents)
 
@@ -1791,6 +1841,8 @@ reference, stays as text. So does a pattern such as `[^abc]` or `[^0-9]+`.
 - *Links and spans.* `[^1](url)` is a link and `[^1]{.danger}` a styled span. A
   reference in the text of a link is written as a number that is not a link in
   HTML, since a link cannot hold another.
+- *Escapes and comments.* `\[^1]` and a mark inside a comment are not
+  references.
 - *Variables.* References are read before `{{variables}}` are replaced: a
   `[^1]` in the value of a variable is text.
 
@@ -1815,7 +1867,9 @@ back to every reference.
 
 ### Comments
 
-There is no line-comment syntax. A line that starts with `//` is text in flex.
+In a document `<!-- … -->` is not drawn (see
+[Inline Markdown in documents](#inline-markdown-in-documents)). There is no
+line-comment syntax. A line that starts with `//` is text in flex.
 In strict it is not an element: a `SLIDE` body discards it with the
 `STRICT003` warning and a `SECTION` body reports it as an error.
 
