@@ -952,7 +952,7 @@ func renderQuoteElement(elem *ast.QuoteElement, variables map[string]interface{}
 	// Una lista dentro de la cita sale como lista, fuera de todo <p> (un <ul>
 	// dentro de <p> es HTML inválido) y anidada como la escribió el autor.
 	// Sin listas sale el mismo <p> de siempre.
-	html.WriteString(renderLiteralProse(elem.Content, variables, true))
+	html.WriteString(renderQuoteProse(elem.Content, variables, 0))
 
 	if author != "" || source != "" {
 		html.WriteString("<footer>")

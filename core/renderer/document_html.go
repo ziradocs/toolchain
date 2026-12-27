@@ -151,6 +151,7 @@ func GenerateDocumentHTML(doc *ast.AST, opts DocumentHTMLOptions, ctx *RenderCon
 	if variables == nil {
 		variables = make(map[string]interface{})
 	}
+	variables = withQuoteParagraphs(variables)
 	if ctx.literalCode() {
 		variables = withLiteralCode(variables)
 	}

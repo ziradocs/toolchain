@@ -1875,6 +1875,18 @@ Results
 - A text in a column or in a `:::` block, and a presentation, have no underlined
   headings.
 
+### Quotes with several paragraphs (documents)
+
+The HTML of a document draws every paragraph of a quote in its own `<p>`, in flex
+(an empty `>` line) and in strict (a blank line). Lines that start with another
+`>` are a quote inside the quote, up to 16 levels, and the lines after them
+without a `>` continue its last paragraph, as in CommonMark. A list or a code
+fence inside the nested quote reads as in the outer one. The AST does not change:
+the whole quote is one `QuoteElement` whose `content` keeps the blank lines and
+the inner `>`, and its `contentHTML` is still the one-paragraph inline Markdown.
+Up to v2.76.0 the paragraphs were joined with nothing between them and the inner
+`>` was drawn. A presentation still draws a quote in one `<p>`.
+
 ### Hard line breaks (documents)
 
 The lines of a paragraph, a list item, a task or a footnote are joined with a
