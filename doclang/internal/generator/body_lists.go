@@ -49,32 +49,12 @@ type bodyPiece struct {
 func (it *bodyItem) continueWith(lines []string, i int) {
 	piece := strings.TrimSpace(lines[i])
 	start := strings.Index(lines[i], piece)
-	it.text += lineJoin(it.text) + piece
+	if inline.HardBreak(it.text) {
+		it.text += "\n" + piece
+	} else {
+		it.text += " " + piece
+	}
 	it.pieces = append(it.pieces, bodyPiece{line: i, start: start, end: start + len(piece)})
-}
-
-// lineJoin es lo que une line con la que sigue en el mismo párrafo: un espacio,
-// o un salto de línea si line termina en un salto forzado.
-func lineJoin(line string) string {
-	if inline.HardBreak(line) {
-		return "\n"
-	}
-	return " "
-}
-
-// hardBreakLines junta las líneas que une un salto forzado: son el mismo
-// párrafo, y un formato puede empezar en una y terminar en la otra. Es
-// documentLines de core/renderer.
-func hardBreakLines(lines []string) []string {
-	var out []string
-	for i := 0; i < len(lines); {
-		unit := []string{lines[i]}
-		for i++; i < len(lines) && inline.HardBreak(lines[i-1]) && strings.TrimSpace(lines[i]) != ""; i++ {
-			unit = append(unit, strings.TrimSpace(lines[i]))
-		}
-		out = append(out, strings.Join(unit, "\n"))
-	}
-	return out
 }
 
 // quoteBlock es un párrafo de una cita, una lista con lo que la rodea o, con

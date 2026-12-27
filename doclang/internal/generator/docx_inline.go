@@ -127,6 +127,9 @@ type docxInlineByte struct {
 	raw  byte
 	// dropped: units lo quita de la línea.
 	dropped bool
+	// split: aquí sigue en otra línea una fórmula, y ningún formato lo cruza: ahí
+	// un asterisco es un superíndice.
+	split bool
 }
 
 // docxInlineURL es una liga suelta. En la etiqueta de otra liga es solo texto.
@@ -244,6 +247,7 @@ func (r *docxInlineReader) token(tok inline.Token) {
 	}
 	r.nodes = append(r.nodes, n)
 	r.piece(tok.Start, tok.End)
+	r.line[len(r.line)-1].split = tok.Kind == inline.Break && r.content[tok.Start] == '\n'
 	if source := r.content[tok.Start:tok.End]; tok.Kind == inline.Code && strings.Contains(strings.ReplaceAll(source, "\\\n", ""), "\n") {
 		// Un formato de una sola línea tampoco cruza el salto de un código.
 		r.line = append(r.line, docxInlineByte{c: '\n', start: tok.End, end: tok.End})
@@ -409,13 +413,19 @@ func (r *docxInlineReader) image(at, i, destEnd, end int) (dropped bool) {
 // cover cambia line[from:to] por relleno.
 func (r *docxInlineReader) cover(from, to int) {
 	for i := from; i < to; i++ {
-		r.line[i].c, r.line[i].dest, r.line[i].auto = docxInlineFill, 0, 0
+		r.line[i] = docxInlineByte{c: docxInlineFill, start: r.line[i].start, end: r.line[i].end}
 	}
 }
 
 // formats corre los formatos sobre line[from:to]: una etiqueta, o la línea con
 // cada liga e imagen como una sola pieza.
 func (r *docxInlineReader) formats(from, to int) {
+	for i := from; i < to; i++ {
+		if r.line[i].split {
+			r.formats(from, i)
+			from = i + 1
+		}
+	}
 	text := make([]byte, to-from)
 	for i := range text {
 		text[i] = r.line[from+i].c

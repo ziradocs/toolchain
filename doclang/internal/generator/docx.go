@@ -4049,11 +4049,7 @@ func (g *DOCXGenerator) renderQuoteParts(doc domain.Document, parts []bodyPart, 
 		}
 		text := strings.Join(part.lines, "\n")
 		if join {
-			text = part.lines[0]
-			for i, line := range part.lines[1:] {
-				text += lineJoin(part.lines[i]) + line
-			}
-			text = strings.TrimSpace(text)
+			text = strings.TrimSpace(strings.Join(inline.Units(part.lines), " "))
 		}
 		if strings.TrimSpace(text) == "" {
 			continue
@@ -4502,11 +4498,11 @@ func (g *DOCXGenerator) renderSpecialBlockLines(doc domain.Document, parts []bod
 }
 
 // renderSpecialBlockProse escribe prosa de un bloque, un párrafo por línea
-// de la fuente (un salto forzado, o el salto de línea de un valor, queda
-// dentro de su párrafo como un salto de línea de Word). El primero lleva la
+// de la fuente (lo que junta inline.Units, o el salto de línea de un valor,
+// queda dentro de su párrafo como un salto de línea de Word). El primero lleva la
 // etiqueta pendiente de un aviso sin título (g.pendingLabel).
 func (g *DOCXGenerator) renderSpecialBlockProse(doc domain.Document, lines []string) error {
-	for _, line := range hardBreakLines(lines) {
+	for _, line := range inline.Units(lines) {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -4748,14 +4744,8 @@ func (g *DOCXGenerator) renderGrid(doc domain.Document, elem *ast.GridElement) e
 		columnLines := strings.Split(column.Content, "\n")
 		code := columnFenceLines(columnLines)
 		for i := 0; i < len(columnLines); i++ {
-			line := columnLines[i]
-			if strings.TrimSpace(line) == "" {
+			if strings.TrimSpace(columnLines[i]) == "" {
 				continue
-			}
-			// Las líneas que une un salto forzado son el mismo párrafo.
-			for next := i + 1; !code[i] && inline.HardBreak(columnLines[i]) && next < len(columnLines) && !code[next] && strings.TrimSpace(columnLines[next]) != ""; next++ {
-				prose[next] = prose[i] + "\n" + strings.TrimSpace(prose[next])
-				i = next
 			}
 			if code[i] {
 				if err := g.renderParagraph(doc, prose[i]); err != nil {
@@ -4764,10 +4754,21 @@ func (g *DOCXGenerator) renderGrid(doc domain.Document, elem *ast.GridElement) e
 				}
 				continue
 			}
-			if err := g.renderColumnLine(doc, line, prose[i]); err != nil {
-				g.style.TextSpaceAfter = originalSpacing
-				return err
+			// Las líneas que siguen en el mismo párrafo.
+			end := i + 1
+			for end < len(columnLines) && !code[end] && strings.TrimSpace(columnLines[end]) != "" {
+				end++
 			}
+			for _, unit := range inline.Units(prose[i:end]) {
+				// inline.Units quita la sangría, que aquí se ve.
+				indent := len(prose[i]) - len(strings.TrimLeft(prose[i], " \t"))
+				if err := g.renderColumnLine(doc, columnLines[i], prose[i][:indent]+unit); err != nil {
+					g.style.TextSpaceAfter = originalSpacing
+					return err
+				}
+				i += strings.Count(unit, "\n") + 1
+			}
+			i--
 		}
 
 		// Columna tipada (issue #373, docs/portable-typed-columns.md):
@@ -4859,7 +4860,7 @@ func (g *DOCXGenerator) renderColumnElement(doc domain.Document, elem ast.Elemen
 	defer func() { g.renderLine = prevLine }()
 	source := text.Content
 	if first, _, _ := strings.Cut(source, "\n"); columnSubtitlePattern.MatchString(first) {
-		lines := hardBreakLines(docxProseLines(source, g.variables, docxLayoutLines))
+		lines := inline.Units(docxProseLines(source, g.variables, docxLayoutLines))
 		if err := g.renderColumnLine(doc, first, lines[0]); err != nil {
 			return err
 		}

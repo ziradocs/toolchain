@@ -98,7 +98,7 @@ func HasSVGImages(doc *ast.AST) bool {
 			if !containsFoldSVG(text) {
 				continue
 			}
-			for _, line := range hardBreakLines(strings.Split(text, "\n")) {
+			for _, line := range markdown.Units(strings.Split(text, "\n")) {
 				if !strings.Contains(line, "![") || !containsFoldSVG(line) {
 					continue
 				}

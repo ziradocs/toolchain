@@ -190,15 +190,12 @@ func TestMarkdownKeepsLineBreaks(t *testing.T) {
 	}
 }
 
-// Las líneas de una cita y las de un item se juntan con un salto de línea sólo
-// después de un salto forzado.
+// Las líneas de un item se juntan con un salto de línea sólo después de un salto
+// forzado.
 func TestSplitBodyHardBreak(t *testing.T) {
 	items := splitBody("- a\\\n  b\n  c")[0].items
 	if got, want := items[0].text, "a\\\nb c"; got != want {
 		t.Errorf("item %q, want %q", got, want)
-	}
-	if got, want := strings.Join(hardBreakLines([]string{"a\\", " b", "c", "d\\", ""}), "|"), "a\\\nb|c|d\\|"; got != want {
-		t.Errorf("líneas %q, want %q", got, want)
 	}
 }
 

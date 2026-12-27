@@ -227,7 +227,12 @@ var docHTMLCases = map[string]struct {
 	"cita con párrafos":   {"> uno\n>\n> **dos**\n>\n> - tres\n>\n> cuatro\n", []string{"uno", "dos", "tres", "cuatro"}},
 	"cita anidada":        {"> uno\n>\n> dos\n> > anidada\n> >\n> > > más\n>\n> tres\n", []string{"uno", "dos", "anidada", "más", "tres"}},
 	"tareas en una lista": {"- uno\n  - [ ] dos **tres**\n  - cuatro\n- [x] cinco\n  - seis\n", []string{"uno", "☐ dos tres", "cuatro", "☑ cinco", "seis"}},
-	"columna":             {":::grid cols=1\n::: column\n### Notas\nuno\\\ndos https://example.com/a <!-- nota -->\n:::\n:::\n", []string{"Notas", "uno\ndos https://example.com/a"}},
+
+	"fórmula en un párrafo": {"Sea \\[\nx = \\frac{a}{b} \\\\\ny = 2*a \\, b*c + d*e\n\\] y *fin*.\n\nUna \\[nota\\].\n", []string{"Sea \\[ x = \\frac{a}{b} \\\\ y = 2a \\, bc + de \\] y fin*.", "Una [nota]."}},
+	"fórmula en una cita":   {"> Sea \\[\n> x = \\frac{a}{b} \\\\\n> y = 2*a \\, b*c + d*e\n> \\] y *fin*.\n\nx\n\n> Sea \\[\n> x = \\frac{a}{b} \\\\\n> y = 2*a \\, b*c + d*e\n> \\] y *fin*.\n> - uno\n", []string{"Sea \\[\nx = \\frac{a}{b} \\\\\ny = 2a \\, bc + d*e\n\\] y fin.", "x", "Sea \\[\nx = \\frac{a}{b} \\\\\ny = 2a \\, bc + d*e\n\\] y fin.", "uno"}},
+	"fórmula en un aviso y una columna": {":::tip Aviso\nSea \\[\nx = \\frac{a}{b} \\\\\ny = 2*a \\, b*c + d*e\n\\] y *fin*.\n:::\n\n:::grid cols=1\n::: column\nSea \\[\nx = \\frac{a}{b} \\\\\ny = 2*a \\, b*c + d*e\n\\] y *fin*.\n:::\n:::\n",
+		[]string{"Aviso", "Sea \\[\nx = \\frac{a}{b} \\\\\ny = 2a \\, bc + d*e\n\\] y fin.", "Sea \\[\nx = \\frac{a}{b} \\\\\ny = 2a \\, bc + d*e\n\\] y fin."}},
+	"columna": {":::grid cols=1\n::: column\n### Notas\nuno\\\ndos https://example.com/a <!-- nota -->\n:::\n:::\n", []string{"Notas", "uno\ndos https://example.com/a"}},
 }
 
 func TestDOCXDocumentMatchesHTML(t *testing.T) {
