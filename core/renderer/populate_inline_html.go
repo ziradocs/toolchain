@@ -144,10 +144,17 @@ func populateContentBlockHTML(block *ast.ContentBlock, variables map[string]inte
 	block.KickerHTML = blockLine(block.Kicker, line)
 	for _, elem := range block.Elements {
 		populateElementHTML(elem, variables)
-		if isDocument(variables) && inline.IsDefinition(elem) {
+		if isDocument(variables) {
 			// `[x]: destino` no se dibuja.
-			elem.(*ast.TextElement).ContentHTML = ""
-			continue
+			marker, _ := variables[documentKey].(documentMarker)
+			if text, ok := marker.links.DefinitionText(elem); ok {
+				t := elem.(*ast.TextElement)
+				t.ContentHTML = ""
+				if text != "" {
+					t.ContentHTML = ProcessTextWithVariablesAndMarkdownSecure(text, variables)
+				}
+				continue
+			}
 		}
 		// Una nota de documento con varios párrafos (`[^x]: texto`): su
 		// contentHTML es contenido de un <p>, así que los separa <br><br>.

@@ -140,6 +140,39 @@ func TestDocumentSource(t *testing.T) {
 	}
 }
 
+func TestDefinitionText(t *testing.T) {
+	doc := testDocument(
+		text("[Nota]: importante"),
+		text("[TODO]: revisar.\n[1]: https://a.mx\n[Cliente]: ACME (México) <!-- x -->"),
+		text("[usada]: palabra"), text("[1]: otra"), text("[Nota]: dos"),
+		text("[//]: # (comentario)\n[a]: <b>\n[c]: d.png\n[e]: f/g\n[h]: #i\n[j]: mailto:k\n[l]: ."),
+		text("[m]: javascript:x"),
+		text("Ver [la palabra][usada], [1] y [nota al pie]."),
+		text("no: es"),
+	)
+	want := []string{"[Nota]: importante", "[TODO]: revisar.\n[Cliente]: ACME (México)", "", "", "[Nota]: dos", "[l]: .", "[m]: javascript:x"}
+	d := Read(doc)
+	for i, el := range doc.ContentBlocks[0].Elements {
+		got, ok := d.DefinitionText(el)
+		if ok != (i < len(want)) || ok && got != want[i] {
+			t.Errorf("%d: %q %v", i, got, ok)
+		}
+	}
+	if got := d.Source("[Nota] [usada] [l]", Line); got != "[Nota] [usada](palabra) [l]" {
+		t.Errorf("da %s", got)
+	}
+	var drawn []string
+	for _, el := range d.Body(doc, nil).ContentBlocks[0].Elements {
+		drawn = append(drawn, el.(*ast.TextElement).Content)
+	}
+	if got := strings.Join(drawn, "|"); got != strings.Join([]string{want[0], want[1], want[4], want[5], want[6], "Ver [la palabra](palabra), [1](https://a.mx) y [nota al pie].", "no: es"}, "|") {
+		t.Errorf("Body da %s", got)
+	}
+	if got, ok := (*Document)(nil).DefinitionText(doc.ContentBlocks[0].Elements[1]); !ok || got != want[1] {
+		t.Errorf("sin documento da %q", got)
+	}
+}
+
 func TestDocumentBody(t *testing.T) {
 	pos := diagnostics.NewPosition(1, 1)
 	list := ast.NewPointsElement(pos)

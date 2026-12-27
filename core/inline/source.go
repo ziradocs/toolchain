@@ -5,6 +5,7 @@ package inline
 
 import (
 	"bytes"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -93,37 +94,77 @@ func skipSpace(s string, i int) int {
 type Document struct {
 	// links es el destino, con su título, de cada etiqueta, como se escribió.
 	links map[string]string
+	// used son las etiquetas que alguna liga usa. Sólo se llena en Read, y sólo si
+	// hay definiciones que lo necesitan.
+	used    map[string]bool
+	reading bool
 }
 
 // Read collects the link reference definitions of doc. They count as
 // paragraphs of a section, one definition per line: in a list, a quote, a
 // `:::` block or a column they are text. When two have the same label the
-// first one wins.
+// first one wins. One that no link uses and whose destination does not look
+// like an address, `[Note]: important`, is text too.
 func Read(doc *ast.AST) *Document {
-	d := &Document{links: map[string]string{}}
+	d := &Document{links: map[string]string{}, used: map[string]bool{}}
 	if doc == nil {
 		return d
 	}
+	// doubtful son las etiquetas con una definición que no parece dirección:
+	// true si además es la que gana.
+	doubtful := map[string]bool{}
+	paragraphs := map[*string]bool{}
 	for i := range doc.ContentBlocks {
 		for _, el := range doc.ContentBlocks[i].Elements {
 			for _, def := range definitions(el) {
-				if _, ok := d.links[def.key]; !ok {
+				paragraphs[&el.(*ast.TextElement).Content] = true
+				_, defined := d.links[def.key]
+				if !defined {
 					d.links[def.key] = def.link
 				}
+				if !def.address {
+					doubtful[def.key] = doubtful[def.key] || !defined
+				}
 			}
+		}
+	}
+	if len(doubtful) == 0 {
+		return d
+	}
+	d.reading = true
+	doctext.Walk(doc, func(f doctext.Field) {
+		if f.Role != doctext.Plain && !paragraphs[f.Text] {
+			d.Source(*f.Text, f.Kind)
+		}
+	})
+	d.reading = false
+	for key, wins := range doubtful {
+		if wins && !d.used[key] {
+			delete(d.links, key)
 		}
 	}
 	return d
 }
 
-// IsDefinition says whether el, an element of a section, holds only link
-// reference definitions. It is not drawn.
-func IsDefinition(el ast.Element) bool {
-	return len(definitions(el)) > 0
+// DefinitionText says whether el, an element of a section, holds only link
+// reference definitions, and returns what is drawn of it: the lines that are
+// text because no link uses them and they do not hold an address. It is "" for
+// the usual definition, which is not drawn.
+func (d *Document) DefinitionText(el ast.Element) (text string, ok bool) {
+	defs := definitions(el)
+	var lines []string
+	for _, def := range defs {
+		if !def.address && (d == nil || !d.used[def.key]) {
+			lines = append(lines, def.line)
+		}
+	}
+	return strings.Join(lines, "\n"), len(defs) > 0
 }
 
 type definition struct {
-	key, link string
+	line, key, link string
+	// address dice si el destino parece una dirección.
+	address bool
 }
 
 func definitions(el ast.Element) []definition {
@@ -176,7 +217,23 @@ func parseDefinition(line string) (definition, bool) {
 	// Lo que sigue a los dos puntos es lo que va entre los paréntesis de una
 	// liga: el destino y, si lo lleva, el título.
 	p, ok := inlinelink.Scan(link + ")")
-	return definition{key, link}, ok && !p.Spaced && p.Consumed == len(link)+1
+	if !ok || p.Spaced || p.Consumed != len(link)+1 {
+		return definition{}, false
+	}
+	return definition{line, key, link, isAddress(link, link[p.DestStart:p.DestEnd])}, true
+}
+
+var schemePrefix = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*):`)
+
+// isAddress dice si dest, el destino con el que empieza link, parece una
+// dirección y no una palabra: va entre `<>`, trae "/", "." o "#", o empieza con
+// un esquema permitido. El punto con el que termina una frase no cuenta.
+func isAddress(link, dest string) bool {
+	if link[0] == '<' || strings.ContainsAny(strings.TrimRight(dest, "."), "/.#") {
+		return true
+	}
+	m := schemePrefix.FindStringSubmatch(dest)
+	return m != nil && AllowedScheme(strings.ToLower(m[1]))
 }
 
 // Source returns text, the source of one field of the document, without
@@ -306,14 +363,24 @@ func (d *Document) reference(text string, masked []byte, start, at int, innermos
 				return i + 1, ""
 			}
 			// Con una etiqueta sin definir es texto, aunque la otra lo esté.
-			return i + 1, d.links[doctext.LabelKey(label)]
+			return i + 1, d.link(label)
 		}
 	}
 	if !innermost || strings.HasPrefix(label, "^") {
 		return 0, ""
 	}
-	if link := d.links[doctext.LabelKey(label)]; link != "" {
+	if link := d.link(label); link != "" {
 		return next, link
 	}
 	return 0, ""
+}
+
+// link es el destino de una etiqueta, o "" si no está definida.
+func (d *Document) link(label string) string {
+	key := doctext.LabelKey(label)
+	link := d.links[key]
+	if link != "" && d.reading {
+		d.used[key] = true
+	}
+	return link
 }

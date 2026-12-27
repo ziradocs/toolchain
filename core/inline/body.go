@@ -28,9 +28,15 @@ func (d *Document) Body(doc *ast.AST, heading func(level int, text, anchor strin
 	for i, block := range doc.ContentBlocks {
 		elements := make([]ast.Element, 0, len(block.Elements))
 		for _, el := range block.Elements {
-			if !IsDefinition(el) {
-				elements = append(elements, doctext.Clone(el))
+			text, definition := d.DefinitionText(el)
+			if definition && text == "" {
+				continue
 			}
+			el = doctext.Clone(el)
+			if definition {
+				el.(*ast.TextElement).Content = text
+			}
+			elements = append(elements, el)
 		}
 		block.Elements = elements
 		out.ContentBlocks[i] = block

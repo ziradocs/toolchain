@@ -45,8 +45,8 @@ func TestFormulaBrackets(t *testing.T) {
 			t.Errorf("%q\n da %q\nquería %q", c.in, got, c.want)
 		}
 	}
-	d := Read(testDocument(text("[1]: u")))
-	if got := d.Source(`[1] \[ a[1] = \frac{1}{2} \] $$a[1]$$ \[1\]`, Lines); got != `[1](u) \[ a[1] = \frac{1}{2} \] $$a[1]$$ \[1\]` {
+	d := Read(testDocument(text("[1]: #u")))
+	if got := d.Source(`[1] \[ a[1] = \frac{1}{2} \] $$a[1]$$ \[1\]`, Lines); got != `[1](#u) \[ a[1] = \frac{1}{2} \] $$a[1]$$ \[1\]` {
 		t.Errorf("ligas en una fórmula: %s", got)
 	}
 }
