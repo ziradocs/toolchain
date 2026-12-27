@@ -1,0 +1,194 @@
+// Copyright 2026 Misael Monterroca
+// SPDX-License-Identifier: Apache-2.0
+
+package footnotes_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/diagnostics"
+	"go.ziradocs.com/core/v2/footnotes"
+	"go.ziradocs.com/core/v2/formatter"
+	"go.ziradocs.com/core/v2/parser"
+	"go.ziradocs.com/core/v2/renderer"
+	"go.ziradocs.com/core/v2/util"
+)
+
+func parse(t *testing.T, source string) *ast.AST {
+	t.Helper()
+	doc, diags := parser.New(util.NewNoop()).ParseDocument(source, "x.doclang")
+	for _, d := range diags {
+		if d.IsError() {
+			t.Fatalf("%s", d.Message)
+		}
+	}
+	return doc
+}
+
+// notesOf resume las notas: número, etiqueta, veces que se cita y párrafos.
+func notesOf(s *footnotes.Set) []string {
+	var out []string
+	for _, n := range s.Notes() {
+		out = append(out, fmt.Sprintf("%d %s x%d %s", n.Number, n.Label, n.References, strings.Join(n.Paragraphs, "|")))
+	}
+	return out
+}
+
+func problemsOf(s *footnotes.Set) []string {
+	names := []string{"sin definición", "sin uso", "duplicada", "dentro de nota", "texto plano", "fuera de lugar"}
+	var out []string
+	for _, p := range s.Problems() {
+		out = append(out, fmt.Sprintf("%d %s %s", p.Position.Line, p.Label, names[p.Kind]))
+	}
+	return out
+}
+
+func TestResolve(t *testing.T) {
+	for _, c := range []struct {
+		name, in        string
+		notes, problems []string
+	}{
+		{"orden de la primera referencia", "Dos[^b], uno[^a], dos[^b].\n\n[^a]: A.\n[^b]: B.\n",
+			[]string{"1 b x2 B.", "2 a x1 A."}, nil},
+		{"definición antes, varios párrafos", "[^1]: Uno.\n\n    Dos.\n\nTexto[^1].\n",
+			[]string{"1 1 x1 Uno.|Dos."}, nil},
+		{"mayúsculas y acentos", "A[^NOTA] b[^CAFE\u0301].\n\n[^nota]: Una.\n[^café]: Otra.\n",
+			[]string{"1 nota x1 Una.", "2 café x1 Otra."}, nil},
+		{"duplicada", "A[^1].\n\n[^1]: Uno.\n[^1]: Dos.\n",
+			[]string{"1 1 x1 Uno."}, []string{"4 1 duplicada"}},
+		{"sin pareja", "A[^1] b[^2].\n\n[^2]: Dos.\n\n[^3]: Tres.\n",
+			[]string{"1 2 x1 Dos."}, []string{"1 1 sin definición", "5 3 sin uso"}},
+		{"patrones", "El patrón [^abc], [^0-9]+ y [^a-z].\n", nil, nil},
+		{"patrones junto a notas", "A[^x]. El patrón [^0-9]+ y [^a-z] y [^\\s].\n\n[^x]: X.\n", []string{"1 x x1 X."}, nil},
+		{"nota dentro de nota", "A[^1].\n\n[^1]: Ver [^2].\n[^2]: Dos.\n",
+			[]string{"1 1 x1 Ver [^2]."}, []string{"3 2 dentro de nota", "4 2 sin uso"}},
+		{"se cita a sí misma", "Texto.\n\n[^1]: Ver [^1].\n", nil, []string{"3 1 dentro de nota", "3 1 sin uso"}},
+		{"título, encabezado, lista, tabla, cita y bloque",
+			"# T[^1]\n\n## S[^2]\n\n- i[^3]\n  - j[^4]\n\n| a[^5] | b |\n|---|---|\n| c[^6] | d |\n\n> q[^7]\n\n::: info Aviso[^8]\nt[^9]\n:::\n\n" +
+				"[^9]: 9\n[^8]: 8\n[^7]: 7\n[^6]: 6\n[^5]: 5\n[^4]: 4\n[^3]: 3\n[^2]: 2\n[^1]: 1\n",
+			[]string{"1 1 x1 1", "2 2 x1 2", "3 3 x1 3", "4 4 x1 4", "5 5 x1 5", "6 6 x1 6", "7 7 x1 7", "8 8 x1 8", "9 9 x1 9"}, nil},
+		{"fuera de lugar", "A[^1].\n\n> [^1]: cita.\n\n- [^2]: lista.\n\n::: info\n[^3]: bloque.\n:::\n\n[^1]: Uno.\n",
+			[]string{"1 1 x1 Uno."}, []string{"3 1 fuera de lugar", "5 2 fuera de lugar", "7 3 fuera de lugar"}},
+		{"texto plano", "![alt[^1]](a.png)\n\n[^1]: Uno.\n", nil, []string{"1 1 texto plano", "3 1 sin uso"}},
+		{"código y ecuación", "`[^1]`\n\n```\n[^1]\n```\n\n$$\nx[^1]\n$$\n\n[^1]: Uno.\n", nil, []string{"11 1 sin uso"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := footnotes.Resolve(parse(t, c.in))
+			if got := notesOf(s); !slices.Equal(got, c.notes) {
+				t.Errorf("notas:\n%q\nse esperaban\n%q", got, c.notes)
+			}
+			if got := problemsOf(s); !slices.Equal(got, c.problems) {
+				t.Errorf("problemas:\n%q\nse esperaban\n%q", got, c.problems)
+			}
+		})
+	}
+}
+
+func TestNilSet(t *testing.T) {
+	var s *footnotes.Set
+	doc := &ast.AST{}
+	if s.Notes() != nil || s.Problems() != nil || s.NoteOf(&ast.TextElement{}) != nil ||
+		s.References("a[^1]", footnotes.Lines) != nil || s.Plain("a[^1]") != "a[^1]" || s.Replace(doc, nil, nil) != doc {
+		t.Error("un Set nil encontró algo")
+	}
+	if footnotes.Resolve(nil).Notes() != nil {
+		t.Error("un documento nil tiene notas")
+	}
+}
+
+func TestPlain(t *testing.T) {
+	s := footnotes.Resolve(parse(t, "a[^1]\n\n[^1]: Uno.\n"))
+	for in, want := range map[string]string{
+		"Informe[^1]":           "Informe",
+		"Informe [^1]":          "Informe",
+		"Uno [^1], dos":         "Uno, dos",
+		"Uno [^1] dos[^1] tres": "Uno dos tres",
+		"[^1] Uno":              " Uno",
+		"`[^1]` y [^2]":         "`[^1]` y [^2]",
+	} {
+		if got := s.Plain(in); got != want {
+			t.Errorf("Plain(%q) = %q, se esperaba %q", in, got, want)
+		}
+	}
+}
+
+const everyField = "---\ntitle: X\n---\n\n# T[^1]\n\n## S[^1]\n\nP[^1] `[^1]`\n\n- i[^1]\n  - j[^1]\n\n- [ ] c[^1]\n\n| a[^1] | b |\n|---|---|\n| c[^1] | d |\n\n> q[^1]\n\n::: info A[^1]\nt[^1]\n\n- k[^1]\n:::\n\n![alt [^1]](a.png)\n\n[^1]: Uno, ver [^1].\n"
+
+// Replace cambia una copia; Relabel, el documento.
+func TestReplaceKeepsTheDocument(t *testing.T) {
+	doc := parse(t, everyField)
+	before, _ := json.Marshal(doc)
+	s := footnotes.Resolve(doc)
+	out := s.Replace(doc, func(r footnotes.Reference) string { return fmt.Sprintf("<<%d>>", r.Note.Number) }, renderer.HeadingHTML)
+	if after, _ := json.Marshal(doc); string(after) != string(before) {
+		t.Error("Replace cambió el documento")
+	}
+	got, _ := json.Marshal(out)
+	text := strings.NewReplacer(`\u003c`, "<", `\u003e`, ">").Replace(string(got))
+	// Quedan el título, el código y el alt; la definición no va.
+	if n := strings.Count(text, "[^1]"); n != 3 {
+		t.Errorf("quedaron %d marcas: %s", n, text)
+	}
+	if n, want := strings.Count(text, "<<1>>"), s.Notes()[0].References-1; n < want {
+		t.Errorf("se sustituyeron %d marcas de %d", n, want)
+	}
+	if !strings.Contains(text, `S&lt;&lt;1&gt;&gt;</h2>`) && !strings.Contains(text, `S\u0026lt;`) {
+		t.Errorf("el HTML del encabezado no cambió: %s", text)
+	}
+}
+
+func TestRelabel(t *testing.T) {
+	doc := parse(t, everyField)
+	footnotes.Relabel(doc, func(pos diagnostics.Position, label string) string {
+		if !pos.IsValid() {
+			t.Errorf("%s sin posición", label)
+		}
+		return "a-" + label
+	}, renderer.HeadingHTML)
+	source, err := formatter.FormatDocument(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := parse(t, strings.NewReplacer("`[^1]`", "`[^1]`", "alt [^1]", "alt [^1]", "ver [^1]", "ver [^1]", "[^1]", "[^a-1]").Replace(everyField))
+	wantSource, _ := formatter.FormatDocument(want)
+	if source != wantSource {
+		t.Errorf("quedó\n%s\nse esperaba\n%s", source, wantSource)
+	}
+	s := footnotes.Resolve(doc)
+	if got := notesOf(s); len(got) != 1 || !strings.HasPrefix(got[0], "1 a-1 x12") {
+		t.Errorf("notas: %q", got)
+	}
+}
+
+// Dos archivos con su propio [^1]: se renombra el del segundo.
+func TestRelabelByPosition(t *testing.T) {
+	doc := parse(t, "Uno[^1].\n\n[^1]: A.\n\n# Dos[^1]\n\n[^1]: B.\n")
+	footnotes.Relabel(doc, func(pos diagnostics.Position, label string) string {
+		if pos.Line >= 5 {
+			return label + "'"
+		}
+		return label
+	}, renderer.HeadingHTML)
+	if got := renderer.DocumentSectionAnchors(doc, true)[1]; got != "dos1" {
+		t.Errorf("el id de la sección cambió a %q", got)
+	}
+	s := footnotes.Resolve(doc)
+	if got, want := notesOf(s), []string{"1 1 x1 A.", "2 1' x1 B."}; !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestDefinitionSource(t *testing.T) {
+	label, paragraphs, ok := footnotes.ParseDefinition("[^x]: Uno.\n\nDos.")
+	if !ok || label != "x" || !slices.Equal(paragraphs, []string{"Uno.", "Dos."}) {
+		t.Errorf("%q %q %v", label, paragraphs, ok)
+	}
+	if got := footnotes.Source("[^x]: Uno.\n\nDos."); got != "[^x]: Uno.\n\n    Dos." {
+		t.Errorf("%q", got)
+	}
+}
