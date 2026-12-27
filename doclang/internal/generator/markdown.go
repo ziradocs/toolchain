@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/inline"
 	"go.ziradocs.com/core/v2/labels"
 	"go.ziradocs.com/core/v2/renderer"
 	"go.ziradocs.com/core/v2/util"
@@ -58,6 +59,19 @@ func markdownTOCSlug(title string) string {
 	return strings.ToLower(strings.ReplaceAll(title, " ", "-"))
 }
 
+// markdownItemText es el texto de un item de lista. La línea que sigue a un
+// salto forzado va en la columna de contenido del item, después de prefix.
+func markdownItemText(text, prefix string, column int) string {
+	return strings.ReplaceAll(text, "\n", "\n"+prefix+strings.Repeat(" ", column))
+}
+
+// markdownSectionTitle es el título de una sección sin sus comentarios, que no
+// son parte de su entrada en la tabla de contenido ni de su id.
+func markdownSectionTitle(block ast.ContentBlock) string {
+	title, _ := block.SectionTitle()
+	return inline.StripComments(title, inline.Line)
+}
+
 func markdownTypedPoints(items []ast.PointItem) bool {
 	for _, item := range items {
 		if item.SubListType != "" || markdownTypedPoints(item.SubPoints) {
@@ -74,7 +88,7 @@ func renderTypedMarkdownPoints(items []ast.PointItem, listType string, indent in
 		if listType == "ordered" {
 			marker = fmt.Sprintf("%d.", i+1)
 		}
-		fmt.Fprintf(&b, "%s%s %s\n", strings.Repeat(" ", indent), marker, item.Content)
+		fmt.Fprintf(&b, "%s%s %s\n", strings.Repeat(" ", indent), marker, markdownItemText(item.Content, "", indent+len(marker)+1))
 		if len(item.SubPoints) > 0 {
 			// CommonMark nests a child list at the parent's content column.
 			// Ordered markers widen at 10, 100, etc.; a fixed step can turn
@@ -119,7 +133,7 @@ func renderLegacyMarkdownPoints(items []ast.PointItem, listType string, start *i
 			marker = fmt.Sprintf("%d%s", number, delim)
 		}
 		prevKind, prevDelim = kind, delim
-		fmt.Fprintf(&b, "%s%s %s\n", strings.Repeat(" ", indent), marker, item.Content)
+		fmt.Fprintf(&b, "%s%s %s\n", strings.Repeat(" ", indent), marker, markdownItemText(item.Content, "", indent+len(marker)+1))
 		if len(item.SubPoints) > 0 {
 			child := item.SubListMarker
 			if child == "" {
@@ -165,7 +179,7 @@ func renderMarkdownChecklist(items []ast.ChecklistItem, indent int) string {
 		if item.Checked {
 			checked = "x"
 		}
-		fmt.Fprintf(&b, "%s- [%s] %s\n", strings.Repeat(" ", indent), checked, item.Content)
+		fmt.Fprintf(&b, "%s- [%s] %s\n", strings.Repeat(" ", indent), checked, markdownItemText(item.Content, "", indent+2))
 		b.WriteString(renderMarkdownChecklist(item.SubItems, indent+2))
 	}
 	return b.String()
@@ -221,7 +235,7 @@ func markdownBodyItems(items []*bodyItem, indent int) string {
 				marker = fmt.Sprintf("%d%c", number, item.delim)
 				number++
 			}
-			fmt.Fprintf(&b, "> %s%s %s\n", strings.Repeat(" ", indent), marker, item.text)
+			fmt.Fprintf(&b, "> %s%s %s\n", strings.Repeat(" ", indent), marker, markdownItemText(item.text, "> ", indent+len(marker)+1))
 			b.WriteString(markdownBodyItems(item.children, indent+len(marker)+1))
 		}
 	}
@@ -343,7 +357,7 @@ func (m *MarkdownGenerator) Generate(doc *ast.AST, outputFile string, opts Gener
 	numberedSections := renderer.NumberedSections(doc)
 	prepassNum := 1
 	for i, block := range doc.ContentBlocks {
-		if title, _ := block.SectionTitle(); title != "" {
+		if title := markdownSectionTitle(block); title != "" {
 			numbered := numberedSections[i]
 			collectMarkdownLinkTargets(title, linked)
 			text := title
@@ -384,7 +398,7 @@ func (m *MarkdownGenerator) Generate(doc *ast.AST, outputFile string, opts Gener
 		fmt.Fprintf(&md, "%s %s\n\n", sectionHashes, tocTitle)
 		sectionNum := 1
 		for i, block := range doc.ContentBlocks {
-			title, _ := block.SectionTitle()
+			title := markdownSectionTitle(block)
 			numbered := numberedSections[i]
 			if title != "" {
 				anchor := markdownTOCSlug(title)
@@ -407,7 +421,7 @@ func (m *MarkdownGenerator) Generate(doc *ast.AST, outputFile string, opts Gener
 	// Document body
 	sectionNum := 1
 	for i, block := range doc.ContentBlocks {
-		title, _ := block.SectionTitle()
+		title := markdownSectionTitle(block)
 		numbered := numberedSections[i]
 		if title != "" {
 			idAttr := ""
@@ -483,7 +497,11 @@ func (m *MarkdownGenerator) renderElement(element ast.Element) string {
 				// fuente) vuelven escapados: el énfasis se aplana a texto, y un
 				// `*` suelto en el Markdown lo mostraría en cursiva cualquier
 				// visor.
-				text = docxStripHeadingMarkup(headingImagesToMarkdown(renderer.LangSpanHTMLToSource(markdownEscapeLiteralDelimiters(text))))
+				lines := strings.Split(text, "<br>")
+				for i, line := range lines {
+					lines[i] = docxStripHeadingMarkup(headingImagesToMarkdown(renderer.LangSpanHTMLToSource(markdownEscapeLiteralDelimiters(line))))
+				}
+				text = strings.Join(lines, "<br>")
 				// Preservar el id="..." del <hN> ya renderizado como un
 				// anchor explícito (sintaxis {#id}, soportada por
 				// Pandoc/kramdown): sin esto, un link en el mismo
