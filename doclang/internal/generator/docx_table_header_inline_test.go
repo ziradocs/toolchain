@@ -159,3 +159,20 @@ func TestDOCXTableColumns_NeverMoreBrokenWords(t *testing.T) {
 		}
 	}
 }
+
+// Un code span dentro del destino o del título de un enlace no es texto del
+// enlace: no se escribe ni cuenta para el ancho. Sin descartarlo, medir el
+// encabezado se salía del texto.
+func TestDOCXTableHeader_CodeInsideLinkTarget(t *testing.T) {
+	for _, link := range []string{"[Guía](https://example.com/`b`)", "[Guía](https://example.com/a \"`b` c\")"} {
+		src := "# T\n\n" + link + "\n\n| " + link + " | Otra |\n|---|---|\n| a | b |\n"
+		row := docxHeaderRow(t, src, GeneratorOptions{Theme: "professional"})
+		text := ""
+		for _, m := range regexp.MustCompile(`<w:t[^>]*>([^<]*)</w:t>`).FindAllStringSubmatch(row, -1) {
+			text += m[1] + "|"
+		}
+		if want := "Guía|Otra|"; text != want {
+			t.Errorf("%s: header text = %q, want %q", link, text, want)
+		}
+	}
+}
