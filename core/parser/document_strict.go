@@ -64,8 +64,9 @@ func NewDocumentStrictParser(input string, log util.Logger) *DocumentStrictParse
 	input = lineend.ToLF(input)
 	return &DocumentStrictParser{
 		strictBody: strictBody{
-			lines:  strings.Split(input, "\n"),
-			logger: log,
+			lines:               strings.Split(input, "\n"),
+			logger:              log,
+			footnoteDefinitions: true,
 		},
 		input: input,
 	}

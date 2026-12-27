@@ -10,6 +10,7 @@ import (
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/internal/fence"
+	"go.ziradocs.com/core/v2/internal/footnote"
 	"go.ziradocs.com/core/v2/renderer"
 )
 
@@ -108,7 +109,7 @@ func formatDocumentSection(block *ast.ContentBlock, hasTitleBlock *bool, first, 
 	// corpus real de DocLang siempre separa elementos con línea en blanco
 	// (ver el mismo archivo); replicar esa convención evita el gap.
 	for _, el := range block.Elements {
-		elText, err := formatDocumentElement(el, literalMath, frontMatter, anchorPlan, tildeText)
+		elText, err := formatDocumentElement(footnoteSource(el), literalMath, frontMatter, anchorPlan, tildeText)
 		if err != nil {
 			return "", err
 		}
@@ -125,6 +126,24 @@ func formatDocumentSection(block *ast.ContentBlock, hasTitleBlock *bool, first, 
 	}
 
 	return b.String(), nil
+}
+
+// footnoteSource devuelve el elemento de una sección como se escribe en la
+// fuente: si es una nota con varios párrafos, una copia con la sangría que
+// los mantiene en ella al releer (footnote.Source). Si no, el mismo. No se
+// aplica a lo anidado: dentro de un bloque `[^x]:` no define una nota.
+func footnoteSource(el ast.Element) ast.Element {
+	t, ok := el.(*ast.TextElement)
+	if !ok || t.IsRawHTML {
+		return el
+	}
+	source := footnote.Source(t.Content)
+	if source == t.Content {
+		return el
+	}
+	c := *t
+	c.Content = source
+	return &c
 }
 
 func formatDocumentElement(el ast.Element, literalMath bool, frontMatter string, anchorPlan documentAnchorPlan, tildeText bool) (string, error) {

@@ -194,9 +194,9 @@ func (p *SpecialBlockParser) Parse(ctx *ParseContext, startIndex int) *ParseResu
 	}
 	// nestedCtx es el contexto con el que se delega el cuerpo: el del propio
 	// bloque, o el de flex cuando es typed.
-	nestedCtx := ctx
+	nestedCtx := ctx.nested()
 	if typed {
-		flexCtx := *ctx
+		flexCtx := *nestedCtx
 		flexCtx.Mode = "flex"
 		// Un bloque strict vive sangrado dentro de su SLIDE; un bloque flex, al
 		// ras. Los reconocedores de flex que toman las líneas crudas (el

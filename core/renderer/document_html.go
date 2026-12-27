@@ -14,6 +14,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/internal/footnote"
 	"go.ziradocs.com/core/v2/labels"
 	"go.ziradocs.com/core/v2/util"
 )
@@ -2584,7 +2585,7 @@ func generateDocumentBody(doc *ast.AST, opts DocumentHTMLOptions, variables map[
 
 		// Generate content for each element using the shared renderer
 		for _, element := range slide.Elements {
-			elementHTML := RenderElementToHTML(element, variables, ctx)
+			elementHTML := renderDocumentElement(element, variables, ctx)
 			// Add IDs to H2/H3 headers for TOC navigation
 			elementHTML = addIDsToHeaders(elementHTML)
 			body.WriteString(elementHTML)
@@ -2599,6 +2600,25 @@ func generateDocumentBody(doc *ast.AST, opts DocumentHTMLOptions, variables map[
 	}
 
 	return body.String()
+}
+
+// renderDocumentElement dibuja un elemento de una sección. Es
+// RenderElementToHTML, salvo en la definición de una nota con varios párrafos
+// (`[^x]: texto`), que lleva cada uno en su <p>: en un solo <p> quedaban
+// pegados.
+func renderDocumentElement(element ast.Element, variables map[string]interface{}, ctx *RenderContext) string {
+	if t, ok := element.(*ast.TextElement); ok && !t.IsRawHTML {
+		if paragraphs := footnote.Paragraphs(t.Content); paragraphs != nil {
+			var b strings.Builder
+			for _, p := range paragraphs {
+				paragraph := *t
+				paragraph.Content = p
+				b.WriteString(RenderElementToHTML(&paragraph, variables, ctx))
+			}
+			return b.String()
+		}
+	}
+	return RenderElementToHTML(element, variables, ctx)
 }
 
 // documentSectionHeading es el <h1> de una sección del cuerpo: el título
@@ -2758,7 +2778,7 @@ func generatePageViewBody(doc *ast.AST, opts DocumentHTMLOptions, variables map[
 
 		// Generate content for each element
 		for _, element := range slide.Elements {
-			elementHTML := RenderElementToHTML(element, variables, ctx)
+			elementHTML := renderDocumentElement(element, variables, ctx)
 			// Add IDs to H2/H3 headers for TOC navigation
 			elementHTML = addIDsToHeaders(elementHTML)
 			body.WriteString(elementHTML)

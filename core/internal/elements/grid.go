@@ -64,6 +64,7 @@ func isFlexLayoutMarker(trimmed, word string) bool {
 
 // Parse parsea un bloque grid con columnas anidadas
 func (p *GridParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
+	ctx = ctx.nested()
 	if startIndex >= len(ctx.Lines) {
 		return &ParseResult{
 			Element:       nil,

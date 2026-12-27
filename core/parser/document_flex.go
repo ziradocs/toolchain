@@ -78,9 +78,10 @@ func (p *DocumentFlexParser) parseContext() *elements.ParseContext {
 		// Un `#`/`##` pegado a un párrafo abre sección/subsección en vez de
 		// quedar como texto (CommonMark: un encabezado ATX interrumpe un
 		// párrafo).
-		DocumentHeadings: true,
-		MathIndex:        p.mathIndex,
-		FenceIndex:       p.fenceIndex,
+		DocumentHeadings:    true,
+		FootnoteDefinitions: true,
+		MathIndex:           p.mathIndex,
+		FenceIndex:          p.fenceIndex,
 	}
 }
 

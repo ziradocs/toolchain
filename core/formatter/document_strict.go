@@ -113,7 +113,7 @@ func formatDocumentStrictWithoutIDs(doc *ast.AST) (string, error) {
 				continue
 			}
 
-			elText, err := formatStrictElement(el)
+			elText, err := formatStrictElement(footnoteSource(el))
 			if err != nil {
 				return "", err
 			}

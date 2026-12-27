@@ -517,6 +517,9 @@ func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, elem
 		// nunca es continuación: corta la lista, como siempre.
 		if !p.isListItem(trimmed) {
 			last := nest.last()
+			if ctx.opensFootnote(line) {
+				break
+			}
 			if last != nil && !StartsOtherBlock(trimmed) && (paragraph || indent >= nest.lastContent()) {
 				run.add(&last.Content, trimmed)
 				paragraph = true

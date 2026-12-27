@@ -1690,6 +1690,49 @@ as its alt text, and a block image is not drawn. The linter reports each such
 destination as `LINK001` (warning). Destinations built from `{{variables}}` are
 resolved at render time and are not checked by the linter.
 
+### Footnote definitions (documents)
+
+In a DocLang document, `[^label]: text` defines a footnote. Each definition is
+its own paragraph in the AST: a `TextElement` whose `content` starts with
+`[^label]:`. There is no footnote node, and the schema does not change.
+
+```
+Sales grew 12%[^1] in the north[^north].
+
+[^1]: Audited figures.
+[^north]: Three states.
+
+    A second paragraph of the same note.
+```
+
+- *Label.* One or more characters other than spaces, control characters,
+  brackets and backticks: `1`, `north`, `Ñandú-2`.
+- *Definition line.* Up to three columns of indentation, then `[^label]:` and
+  the text, which may start on the next line. It opens its own paragraph even
+  right after a paragraph, a list or another definition, without a blank line.
+  `[^1](url)` is still a link and `[^1]{.danger}` a styled span.
+- *More paragraphs.* After a blank line, a paragraph indented four columns or
+  more (a tab counts as four) continues the note. They are kept in the same
+  `content`, without the indentation and separated by a blank line. An
+  indented list, table, code block or any other block is not part of the note:
+  it stays in the body, as before.
+- *Where.* Only in the body of a section. Inside a `:::` block, a column, a
+  quote, a list item or a table cell the line is text.
+- *Strict.* Inside `TEXT`, a line that starts with `[^label]:` opens its own
+  note, so one `TEXT` can give several paragraphs. After a blank line, four
+  more columns than the `TEXT` body continue the note, and the body's own
+  indentation closes it and opens another paragraph. A `TEXT` without
+  definitions is one paragraph, blank lines included, as always. Outside
+  `TEXT` the line is an error.
+
+`fmt` writes each definition as its own paragraph and restores the indentation
+of the ones that follow the first. SlideLang does not read footnotes: there the
+line is text.
+
+**This is a behavior change** for documents that already had definitions: up to
+v2.76.0 consecutive definitions were joined into one paragraph, together with
+the text above them, and `fmt` wrote them on one line.
+
 ### Comments
 
 There is no line-comment syntax. A line that starts with `//` is text in flex.
