@@ -91,6 +91,8 @@ type scanner struct {
 	linksAt int
 
 	ticks *tickRuns
+	// domains es para las ligas sueltas.
+	domains domainRun
 	// unclosed: no hay más "-->" en el texto.
 	unclosed bool
 
@@ -166,7 +168,7 @@ func (s *scanner) scan() {
 				i++
 			}
 		case 'h', 'H', 'w':
-			if end, url := bareLink(t, i, s.lineEnd, s.open > 0, s.afterToken(i)); end > i {
+			if end, url := bareLink(t, i, s.lineEnd, s.open > 0, s.afterToken(i), &s.domains); end > i {
 				text := DecodeEntities(t[i:end])
 				s.add(Autolink, i, end, text, url+text)
 				i = end

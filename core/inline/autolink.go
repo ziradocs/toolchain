@@ -14,8 +14,9 @@ import (
 // y lo que le falta para ser una dirección; end es 0 si no hay liga.
 //
 // inBrackets dice que hay un "[" abierto, donde el "]" cierra; fresh, que en i
-// empieza el texto después de un salto o de un comentario.
-func bareLink(s string, i, limit int, inBrackets, fresh bool) (end int, prefix string) {
+// empieza el texto después de un salto o de un comentario. domains recuerda el
+// último dominio leído de s.
+func bareLink(s string, i, limit int, inBrackets, fresh bool, domains *domainRun) (end int, prefix string) {
 	line := s[i:limit]
 	n := 0
 	switch {
@@ -37,7 +38,7 @@ func bareLink(s string, i, limit int, inBrackets, fresh bool) (end int, prefix s
 			return 0, ""
 		}
 	}
-	domain := domainLen(line[n:])
+	domain := domains.length(s, i+n)
 	if domain == 0 {
 		return 0, ""
 	}
@@ -62,27 +63,50 @@ func bareLink(s string, i, limit int, inBrackets, fresh bool) (end int, prefix s
 	return i + stop, prefix
 }
 
-// domainLen es el largo del dominio con el que empieza s, o 0 si no es válido:
+// domainRun es la última corrida de caracteres de dominio que se leyó de un
+// texto: letras, dígitos, guiones, guiones bajos y puntos. Varias ligas pueden
+// intentar empezar dentro de la misma ("www.a_www.b"), y se lee una sola vez.
+type domainRun struct {
+	start, end int
+	// tail es dónde empiezan los dos últimos tramos, y underscore el último
+	// guion bajo antes de los signos finales, o -1.
+	tail, underscore int
+}
+
+// length es el largo del dominio que empieza en s[i], o 0 si no es válido:
 // letras, dígitos, guiones y guiones bajos separados por puntos, sin guion bajo
 // en los dos últimos tramos.
-func domainLen(s string) int {
-	end := 0
-	for end < len(s) {
-		r, size := utf8.DecodeRuneInString(s[end:])
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && (end == 0 || r != '-' && r != '_' && r != '.') {
+func (d *domainRun) length(s string, i int) int {
+	if first, _ := utf8.DecodeRuneInString(s[i:]); !unicode.IsLetter(first) && !unicode.IsDigit(first) {
+		return 0
+	}
+	if i < d.start || i >= d.end {
+		d.read(s, i)
+	}
+	if d.underscore >= max(i, d.tail) {
+		return 0
+	}
+	return d.end - i
+}
+
+func (d *domainRun) read(s string, i int) {
+	d.start, d.end = i, i
+	for d.end < len(s) {
+		r, size := utf8.DecodeRuneInString(s[d.end:])
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' && r != '.' {
 			break
 		}
-		end += size
+		d.end += size
 	}
-	name := strings.TrimRight(s[:end], "._-")
+	name := strings.TrimRight(s[i:d.end], "._-")
 	last := strings.LastIndexByte(name, '.')
 	if last > 0 {
 		last = strings.LastIndexByte(name[:last], '.')
 	}
-	if strings.Contains(name[last+1:], "_") {
-		return 0
+	d.tail, d.underscore = i+last+1, -1
+	if k := strings.LastIndexByte(name, '_'); k >= 0 {
+		d.underscore = i + k
 	}
-	return end
 }
 
 // trimLink es el largo de link sin lo que GFM deja fuera al final: puntuación,
