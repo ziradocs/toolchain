@@ -121,12 +121,26 @@ func docxParagraphRuns(t *testing.T, xml, plain string) []docxDelimiterRun {
 	return nil
 }
 
+// docxDocumentEscapes son las filas donde un documento lee más escapes que una
+// presentación, que es lo que fija la tabla.
+var docxDocumentEscapes = map[string]string{
+	`\\*x*`:                       `\<em>x</em>`,
+	`snake\_case y C:\Users\_tmp`: `snake_case y C:\Users_tmp`,
+}
+
 // El DOCX abre la negrita y la cursiva con la misma regla que core y
-// resuelve los mismos escapes. Quedan fuera las filas con resaltado, que el
-// DOCX no tiene (#283), y con tachado (ver docx_strike_test.go).
+// resuelve los mismos escapes, más los de un documento. Quedan fuera las filas
+// con resaltado y con tachado (ver docx_inline_html_test.go y
+// docx_strike_test.go).
 func TestDOCXInline_MatchesCoreDelimiterTable(t *testing.T) {
 	pos := diagnostics.NewPosition(1, 1)
 	for _, tc := range loadDocxDelimiterTable(t) {
+		if out, ok := docxDocumentEscapes[tc.Src]; ok {
+			if html := documentInlineHTML(tc.Src); html != out {
+				t.Errorf("%q: HTML %q, want %q", tc.Src, html, out)
+			}
+			tc.HTML = out
+		}
 		want, ok := docxExpectedRuns(tc.HTML)
 		if !ok {
 			continue

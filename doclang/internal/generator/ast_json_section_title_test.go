@@ -8,10 +8,9 @@ import (
 	"testing"
 )
 
-// El título de una sección sale escapado y sin Markdown en el <h1> de
-// doclang, así que el titleHTML de get_ast (RenderASTJSON) dice lo mismo:
-// texto plano escapado, aunque los títulos de slide sí lleven Markdown.
-func TestRenderASTJSON_SectionTitleStaysPlain(t *testing.T) {
+// El título de una sección lleva sus formatos en el <h1> de doclang, así que el
+// titleHTML de get_ast (RenderASTJSON) dice lo mismo.
+func TestRenderASTJSON_SectionTitleCarriesMarkdown(t *testing.T) {
 	src := "---\ntitle: Doc\nmode: flex\n---\n\n# Ventas **18%** & más\n\nTexto con **negrita**.\n"
 	doc := parseInline(t, src)
 	out, err := New(newTestLogger()).RenderASTJSON(doc)
@@ -37,7 +36,7 @@ func TestRenderASTJSON_SectionTitleStaysPlain(t *testing.T) {
 	if raw == "" {
 		raw, html = b.Heading, b.HeadingHTML
 	}
-	if raw != "Ventas **18%** & más" || html != "Ventas **18%** &amp; más" {
+	if raw != "Ventas **18%** & más" || html != "Ventas <strong>18%</strong> &amp; más" {
 		t.Errorf("section title %q, html %q", raw, html)
 	}
 }

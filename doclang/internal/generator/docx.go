@@ -84,9 +84,10 @@ type DOCXGenerator struct {
 	// variables son las del front matter de la generación en curso; las
 	// leyendas de tabla e imagen las sustituyen como el HTML de core.
 	variables map[string]interface{}
-	// headingInner es el HTML interior de cada encabezado que
-	// textWithVariables volvió a armar (ver docx_variables.go).
-	headingInner map[*ast.TextElement]string
+	// links son las ligas por referencia que define el documento.
+	links *inline.Document
+	// inLink: se está escribiendo la etiqueta de una liga (ver writeInlineNode).
+	inLink bool
 	// opts son las opciones de la generación en curso (servidor de
 	// diagramas, NoNetwork, servidor de tiles).
 	opts GeneratorOptions
@@ -244,7 +245,6 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	g.unavailable = unavailableCollector{}
 	g.anchorLinks, g.anchorTargets = nil, nil
 	g.codeMarks = nil
-	g.headingInner = nil
 	g.lastTableSpacer = nil
 	g.codeSpacers = map[domain.Paragraph]bool{}
 	g.blockSpacers = map[domain.Paragraph]bool{}
@@ -305,8 +305,8 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	g.applyDocumentStyles(doc)
 
 	// Configurar metadata. El dc:title sigue la misma regla que el <title>
-	// del HTML y el /Title del PDF (ver DocumentTitle).
-	if metaTitle := outputTitle(astDoc, opts.Title); metaTitle != "" || astDoc.FrontMatter != nil {
+	// del HTML y el /Title del PDF (ver DocumentTitle), sin sus marcas.
+	if metaTitle := titleText(outputTitle(astDoc, opts.Title)); metaTitle != "" || astDoc.FrontMatter != nil {
 		meta := &domain.Metadata{Title: metaTitle}
 		if astDoc.FrontMatter != nil && astDoc.FrontMatter.Author != "" {
 			meta.Creator = astDoc.FrontMatter.Author
@@ -350,6 +350,11 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	sectionAnchors := renderer.DocumentSectionAnchors(astDoc, true)
 	titlePlan := planDocumentTitle(astDoc, opts.Numbering, sectionAnchors, g.variables)
 
+	// El cuerpo, sin comentarios ni definiciones de ligas y con las ligas por
+	// referencia resueltas, como en el HTML.
+	g.links = inline.Read(astDoc)
+	astDoc = g.links.Body(astDoc, renderer.HeadingHTML)
+
 	// Renderizar frontmatter (título del documento)
 	if err := g.renderFrontMatter(doc, astDoc.FrontMatter, titlePlan); err != nil {
 		return fmt.Errorf("error rendering frontmatter: %w", err)
@@ -391,9 +396,7 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 		block := &astDoc.ContentBlocks[i]
 		title, _ := block.SectionTitle()
 		numbered := numberedSections[i]
-		// El título de la sección con sus {{variables}}, como el <h1> del
-		// HTML (sin Markdown, fuera de sus code spans).
-		title = fieldVariables(title, flatVariables(g.variables))
+		title = titleSource(title, g.links, g.variables)
 		num := 0
 		if opts.Numbering && numbered {
 			num = sectionNum
@@ -504,13 +507,15 @@ func planDocumentTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string,
 		return plan
 	}
 	flat := flatVariables(variables)
-	want := normalizeTitle(fieldVariables(astDoc.FrontMatter.Title, flat))
+	want := normalizeTitle(plainField(astDoc.FrontMatter.Title, flat))
+	links := inline.Read(astDoc)
+	astDoc = links.Body(astDoc, renderer.HeadingHTML)
 	numberedSections := renderer.NumberedSections(astDoc)
 	contentBefore := false
 	for i := range astDoc.ContentBlocks {
 		block := &astDoc.ContentBlocks[i]
 		title, _ := block.SectionTitle()
-		title = fieldVariables(title, flat)
+		title = titleSource(title, links, flat)
 		if title == "" {
 			if len(block.Elements) > 0 {
 				contentBefore = true
@@ -519,7 +524,7 @@ func planDocumentTitle(astDoc *ast.AST, numbering bool, sectionAnchors []string,
 		}
 		// Solo cuenta el primer encabezado de sección: un título que se
 		// repite más abajo es otra cosa.
-		if normalizeTitle(title) != want {
+		if normalizeTitle(inline.Plain(title)) != want {
 			return plan
 		}
 		if contentBefore {
@@ -595,10 +600,8 @@ func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatt
 			return err
 		}
 		// Markdown en línea y {{variables}}, como el <p class="doc-title">
-		// del HTML (BlockTitleHTML); los saltos de línea de un valor son un
-		// espacio, como en los encabezados (flatVariables).
-		html := renderer.BlockTitleHTML(fm.Title, flatVariables(g.variables))
-		if err := g.renderHeadingInline(p, html, nil, g.style.TitleSize, g.style.H1Color, g.style.TitleBold); err != nil {
+		// del HTML.
+		if err := g.renderHeadingSource(p, titleSource(fm.Title, g.links, g.variables), g.style.TitleSize, g.style.H1Color, g.style.TitleBold); err != nil {
 			return err
 		}
 	}
@@ -1058,11 +1061,11 @@ func (g *DOCXGenerator) collectHeadings(astDoc *ast.AST, numbering bool) []TOCEn
 		// H1 (section title, o Heading si es el bloque de preámbulo)
 		title, _ := block.SectionTitle()
 		numbered := numberedSections[i]
-		title = fieldVariables(title, flatVariables(g.variables))
+		title = titleSource(title, g.links, g.variables)
 		if title != "" {
-			entryTitle := title
+			entryTitle := titleText(title)
 			if numbering && numbered {
-				entryTitle = fmt.Sprintf("%d. %s", sectionNum, title)
+				entryTitle = sectionHeadingText(entryTitle, sectionNum)
 			}
 			entries = append(entries, TOCEntry{
 				Title:      entryTitle,
@@ -1153,10 +1156,12 @@ func (g *DOCXGenerator) headingEntriesOf(elem ast.Element) []TOCEntry {
 		// TOC estático, porque el bloque de regexes de abajo solo
 		// reconoce h2/h3/h4 (issue detectado en code review de #40).
 		if typedElem.Level > 0 {
+			if source, ok := headingSource(typedElem); ok {
+				title := docxInlineText(source, docxParseInline(source), 0, len(source), false)
+				return append(entries, TOCEntry{Title: title, Level: typedElem.Level, BookmarkID: sanitizeBookmarkID(title)})
+			}
 			title := content
-			if inner, ok := g.headingInner[typedElem]; ok {
-				title = inner
-			} else if m := headingHTMLPattern.FindStringSubmatch(content); m != nil {
+			if m := headingHTMLPattern.FindStringSubmatch(content); m != nil {
 				title = m[1]
 			} else if m := markdownHeadingPattern.FindStringSubmatch(content); m != nil {
 				title = m[1]
@@ -1482,17 +1487,9 @@ func (g *DOCXGenerator) renderHeadingParagraph(doc domain.Document, text, anchor
 		return nil, err
 	}
 
-	r, err := p.AddRun()
-	if err != nil {
+	if err := g.renderHeadingSource(p, text, size, g.style.H1Color, bold); err != nil {
 		return nil, err
 	}
-	_ = r.SetText(text)
-	if err := r.SetSize(g.parseSize(size)); err != nil {
-		return nil, fmt.Errorf("invalid font size: %w", err)
-	}
-	_ = r.SetColor(g.parseColor(g.style.H1Color))
-	_ = r.SetFont(domain.Font{Name: g.style.HeadingFontFamily})
-	_ = r.SetBold(bold)
 
 	// TODO: Agregar bookmark para TOC
 	return p, nil
@@ -1679,15 +1676,16 @@ func (g *DOCXGenerator) renderText(doc domain.Document, elem *ast.TextElement) e
 	// fallback deprecado a borrar: si se eliminan, todo heading de un AST
 	// sin Level se degrada a párrafo en silencio.
 	if elem.Level > 0 {
+		if source, ok := headingSource(elem); ok {
+			return g.renderHeadingFrom(doc, source, true, elem.Level, headingAnchorFor(content, source))
+		}
 		text := content
-		if inner, ok := g.headingInner[elem]; ok {
-			text = inner
-		} else if m := headingHTMLPattern.FindStringSubmatch(content); m != nil {
+		if m := headingHTMLPattern.FindStringSubmatch(content); m != nil {
 			text = m[1]
 		} else if m := markdownHeadingPattern.FindStringSubmatch(content); m != nil {
 			text = m[1]
 		}
-		return g.renderHeadingWithImageAlts(doc, text, elem.Level, g.headingImageAlts(elem, text), headingAnchorFor(content, text))
+		return g.renderHeading(doc, text, elem.Level, headingAnchorFor(content, text))
 	}
 
 	// Detectar headings HTML (del FlexParser, para un AST sin Level)
@@ -1716,56 +1714,23 @@ func (g *DOCXGenerator) renderText(doc domain.Document, elem *ast.TextElement) e
 	return g.renderParagraph(doc, content)
 }
 
-// renderHeading renderiza un encabezado H2/H3/H4; anchor es su id en el
+// headingSource es el Markdown de un encabezado con Level, si Content todavía
+// es el HTML que se armó con él. Un --filter puede haberlo cambiado.
+func headingSource(e *ast.TextElement) (string, bool) {
+	ok := e.Level > 0 && e.HeadingSource != "" &&
+		(e.Content == e.HeadingContent || e.Content == renderer.HeadingHTML(e.Level, e.HeadingSource, e.HeadingAnchor))
+	return e.HeadingSource, ok
+}
+
+// renderHeading renderiza un encabezado desde su HTML; anchor es su id en el
 // HTML.
-func (g *DOCXGenerator) renderHeading(doc domain.Document, text string, level int, anchor string) error {
-	return g.renderHeadingWithImageAlts(doc, text, level, nil, anchor)
+func (g *DOCXGenerator) renderHeading(doc domain.Document, html string, level int, anchor string) error {
+	return g.renderHeadingFrom(doc, html, false, level, anchor)
 }
 
-// headingImageAlts son los alt de las imágenes del encabezado elem tal como
-// los escribe el HTML, en orden, para el marcador de imagen no disponible.
-// Salen de la fuente del encabezado (HeadingSource) con docxInlineImageAlt,
-// la misma regla que una imagen de párrafo: text es el HTML del encabezado
-// que recorre renderHeadingInline, y ahí un code span del alt ya perdió sus
-// backticks, así que sustituir sobre ese alt cambiaba un `{{w}}` literal por
-// su valor. Sin fuente, con una fuente que ya no es la de Content (un
-// --filter externo) o si no salen las mismas imágenes que en text, devuelve
-// nil y el marcador usa el alt de text tal cual.
-func (g *DOCXGenerator) headingImageAlts(elem *ast.TextElement, text string) []string {
-	source := elem.HeadingSource
-	if source == "" || !strings.Contains(text, "<img") ||
-		(elem.Content != elem.HeadingContent && elem.Content != renderer.HeadingHTML(elem.Level, source, elem.HeadingAnchor)) {
-		return nil
-	}
-	// Un "![" dentro de un code span es código, no una imagen.
-	masked := []byte(source)
-	for _, sp := range markdownCodeSpans(source) {
-		for i := sp[0]; i < sp[1]; i++ {
-			masked[i] = 'x'
-		}
-	}
-	var alts []string
-	next := docxScanInlineImages(string(masked))
-	for pos := 0; pos < len(masked); {
-		loc := next(pos)
-		if loc == nil {
-			break
-		}
-		alts = append(alts, g.docxInlineImageAlt(source[loc[2]:loc[3]]))
-		pos = loc[1]
-	}
-	if len(alts) != len(docxHeadingImgTag.FindAllStringIndex(text, -1)) {
-		return nil
-	}
-	return alts
-}
-
-// docxHeadingImgTag es una etiqueta <img ...> del HTML de un encabezado.
-var docxHeadingImgTag = regexp.MustCompile(`<img\b[^>]*>`)
-
-// renderHeadingWithImageAlts es renderHeading con los alt que el HTML da a
-// las imágenes del encabezado (headingImageAlts), o nil sin ellos.
-func (g *DOCXGenerator) renderHeadingWithImageAlts(doc domain.Document, text string, level int, imageAlts []string, anchor string) error {
+// renderHeadingFrom renderiza un encabezado desde su fuente Markdown o, si no
+// la hay, desde su HTML.
+func (g *DOCXGenerator) renderHeadingFrom(doc domain.Document, text string, markdown bool, level int, anchor string) error {
 	p, err := doc.AddParagraph()
 	if err != nil {
 		return err
@@ -1843,7 +1808,11 @@ func (g *DOCXGenerator) renderHeadingWithImageAlts(doc domain.Document, text str
 		return err
 	}
 
-	if err := g.renderHeadingInline(p, text, imageAlts, size, color, bold); err != nil {
+	write := g.renderHeadingInline
+	if markdown {
+		write = g.renderHeadingSource
+	}
+	if err := write(p, text, size, color, bold); err != nil {
 		return err
 	}
 	if level == 1 {
@@ -1867,7 +1836,7 @@ func (g *DOCXGenerator) renderHeadingWithImageAlts(doc domain.Document, text str
 // (parser.parseSubsectionHeader runs the full inline pipeline at parse
 // time), so renderInlineMarkdown (which expects unrendered markdown SOURCE)
 // cannot be reused here.
-var docxHeadingTagPattern = regexp.MustCompile(`<(/?)(strong|em|code|mark|del|a|span|u|sub|sup|kbd|small|img)([^>]*)>`)
+var docxHeadingTagPattern = regexp.MustCompile(`<(/?)(strong|em|code|mark|del|a|span|u|sub|sup|kbd|small|img|br)([^>]*)>`)
 
 // docxHeadingImgAttr lee src, alt y title del <img> que el pipeline inline
 // deja en el HTML de un encabezado (`## Título ![a](a.png)`).
@@ -1876,9 +1845,8 @@ var docxHeadingImgAttr = regexp.MustCompile(`\b(src|alt|title)="([^"]*)"`)
 // renderHeadingImage inserta en p la imagen de un <img> de encabezado (attrs
 // es el resto de la etiqueta), con el mismo confinamiento y la misma medida
 // que una imagen inline de un párrafo. Una remota, faltante o fuera de la raíz
-// deja su alt (o el marcador de imagen no disponible). htmlAlt, si no es nil,
-// es el alt que el HTML le da (headingImageAlts) y va en el marcador.
-func (g *DOCXGenerator) renderHeadingImage(p domain.Paragraph, attrs string, htmlAlt *string, size, color string) error {
+// deja su alt (o el marcador de imagen no disponible).
+func (g *DOCXGenerator) renderHeadingImage(p domain.Paragraph, attrs, size, color string) error {
 	var src, alt, title string
 	for _, m := range docxHeadingImgAttr.FindAllStringSubmatch(attrs, -1) {
 		switch m[1] {
@@ -1899,11 +1867,7 @@ func (g *DOCXGenerator) renderHeadingImage(p domain.Paragraph, attrs string, htm
 				return nil
 			}
 		}
-		markerAlt := alt
-		if htmlAlt != nil {
-			markerAlt = *htmlAlt
-		}
-		text = g.docxImageUnavailableText(markerAlt, path)
+		text = g.docxImageUnavailableText(alt, path)
 	} else if strings.TrimSpace(src) != "" {
 		// Una imagen remota no se descarga: queda su alt.
 		g.recordUnavailable(docxUnavailableImage, src)
@@ -1928,14 +1892,36 @@ func (g *DOCXGenerator) renderHeadingImage(p domain.Paragraph, attrs string, htm
 // attribute string.
 var docxHeadingSpanLangAttr = regexp.MustCompile(`\blang="([^"]*)"`)
 
+// docxHeadingHrefAttr extrae el destino de un <a>.
+var docxHeadingHrefAttr = regexp.MustCompile(`\bhref="([^"]*)"`)
+
+// renderHeadingSource escribe el Markdown de un título en p, con el tamaño, el
+// color y la negrita dados y en la fuente de los títulos.
+func (g *DOCXGenerator) renderHeadingSource(p domain.Paragraph, source, size, color string, bold bool) error {
+	prev := g.style
+	defer func() { g.style = prev }()
+	g.style.FontSizeBase, g.style.FontSizeCode = size, size
+	g.style.TextColor, g.style.CodeInlineColor = color, color
+	g.style.FontFamily = g.style.HeadingFontFamily
+	return g.renderInlineSource(p, source, func(r domain.Run) error {
+		if !bold {
+			return nil
+		}
+		return r.SetBold(true)
+	})
+}
+
 // renderHeadingInline parses html into one or more domain.Run, applying
 // size/color/baseBold to every run plus bold/italic/code/language for
 // whichever of the recognized tags (see docxHeadingTagPattern) each run of
-// text is nested inside, and strike for <del>. mark/a and a <span> with no lang attribute
-// (e.g. a class-styled span) are recognized as markup — so their contents
-// don't show up as literal "<tag>" text (finding #1's original bug) — but
-// carry no DOCX formatting of their own: out of scope for this fix, their
-// text renders with whatever formatting is already active around them.
+// text is nested inside, strike for <del>, highlight for <mark>, a hyperlink for
+// <a> and a line break for <br>. A <span> with no lang attribute (e.g. a
+// class-styled span) is recognized as markup — so its contents don't show up as
+// literal "<tag>" text (finding #1's original bug) — but carries no DOCX
+// formatting of its own.
+//
+// It is the path of a heading without its Markdown source: a --filter rewrote
+// it, or the AST came from JSON. The others go through renderHeadingSource.
 //
 // Assumes well-nested tags, same posture as the rest of this codebase
 // today: core's own inline pipeline has a separate, tracked cross-nesting
@@ -1947,11 +1933,11 @@ var docxHeadingSpanLangAttr = regexp.MustCompile(`\blang="([^"]*)"`)
 // an AST from an external filter) degrades to exactly one run with the
 // literal string — identical to this function's pre-#1-fix behavior, so
 // routing that path through here too is not a regression.
-func (g *DOCXGenerator) renderHeadingInline(p domain.Paragraph, html string, imageAlts []string, size, color string, baseBold bool) error {
+func (g *DOCXGenerator) renderHeadingInline(p domain.Paragraph, html, size, color string, baseBold bool) error {
 	type activeState struct {
 		bold, italic, code, underline bool
-		strike                        bool
-		lang                          string
+		strike, mark                  bool
+		lang, link                    string
 	}
 	stack := []activeState{{bold: baseBold}}
 
@@ -1985,6 +1971,16 @@ func (g *DOCXGenerator) renderHeadingInline(p domain.Paragraph, html string, ima
 		if top.strike {
 			_ = r.SetStrike(true)
 		}
+		if top.link != "" {
+			if err := g.docxLinkStyle(top.link)(r); err != nil {
+				return err
+			}
+		}
+		if top.mark {
+			if err := g.docxMarkStyle(r); err != nil {
+				return err
+			}
+		}
 		if top.lang != "" && a11y.IsValidLangTag(top.lang) {
 			if err := r.SetLanguage(&domain.Language{Val: top.lang}); err != nil {
 				return err
@@ -1993,7 +1989,7 @@ func (g *DOCXGenerator) renderHeadingInline(p domain.Paragraph, html string, ima
 		return nil
 	}
 
-	pos, image := 0, 0
+	pos := 0
 	for pos < len(html) {
 		loc := docxHeadingTagPattern.FindStringSubmatchIndex(html[pos:])
 		if loc == nil {
@@ -2015,12 +2011,15 @@ func (g *DOCXGenerator) renderHeadingInline(p domain.Paragraph, html string, ima
 		if tagName == "img" {
 			// Una imagen del encabezado (también dentro de un enlace) se
 			// inserta como en un párrafo; antes salía el <img> literal.
-			var htmlAlt *string
-			if image < len(imageAlts) {
-				htmlAlt = &imageAlts[image]
+			if err := g.renderHeadingImage(p, attrs, size, color); err != nil {
+				return err
 			}
-			image++
-			if err := g.renderHeadingImage(p, attrs, htmlAlt, size, color); err != nil {
+		} else if tagName == "br" {
+			r, err := p.AddRun()
+			if err != nil {
+				return err
+			}
+			if err := r.AddBreak(domain.BreakTypeLine); err != nil {
 				return err
 			}
 		} else if closing {
@@ -2042,6 +2041,12 @@ func (g *DOCXGenerator) renderHeadingInline(p domain.Paragraph, html string, ima
 				next.underline = true
 			case "del":
 				next.strike = true
+			case "mark":
+				next.mark = next.mark || !strings.Contains(attrs, "class=")
+			case "a":
+				if m := docxHeadingHrefAttr.FindStringSubmatch(attrs); m != nil {
+					next.link = renderer.UnescapeHTML(m[1])
+				}
 			case "sub", "sup", "small":
 				// Reconocidos como MARKUP para que su contenido no salga con
 				// las tags literales, pero sin formato propio: la librería de
@@ -2070,7 +2075,10 @@ func (g *DOCXGenerator) renderHeadingInline(p domain.Paragraph, html string, ima
 // a heading corrupted the bookmark ID into "Hola_spanlangfrmondespan"
 // instead of "Hola_monde" (bookmarkIDDisallowedChars strips the markup's
 // punctuation but not the tag names/attribute values it leaves behind).
+//
+// A <br> is a space: these places are one line.
 func docxStripHeadingMarkup(s string) string {
+	s = strings.ReplaceAll(s, "<br>", " ")
 	s = docxHeadingTagPattern.ReplaceAllString(s, "")
 	return renderer.UnescapeHTML(s)
 }
@@ -2108,61 +2116,88 @@ func (g *DOCXGenerator) renderInlineSource(p domain.Paragraph, content string, p
 // la fuente del cuerpo los pone writeInlineText, antes: si un formato los
 // volviera a poner, le quitaría la fuente monoespaciada al código de adentro.
 func (g *DOCXGenerator) writeInline(p domain.Paragraph, content string, nodes []docxInlineNode, from, to int, postRun func(r domain.Run) error) error {
+	// Los escapes, las entidades y los saltos van en la misma run que el texto
+	// que los rodea.
+	var text strings.Builder
+	flush := func() error {
+		if text.Len() == 0 {
+			return nil
+		}
+		defer text.Reset()
+		return g.writeInlineText(p, text.String(), postRun)
+	}
 	for i := range nodes {
 		n := &nodes[i]
-		if n.start > from {
-			if err := g.writeInlineText(p, docxUnescapeDelimiters(content[from:n.start]), postRun); err != nil {
-				return err
-			}
+		text.WriteString(content[from:n.start])
+		from = n.end
+		switch n.kind {
+		case docxInlineLiteral:
+			text.WriteString(n.text)
+			continue
+		case docxInlineBreak:
+			text.WriteByte('\n')
+			continue
+		}
+		if err := flush(); err != nil {
+			return err
 		}
 		if err := g.writeInlineNode(p, content, n, postRun); err != nil {
 			return err
 		}
-		from = n.end
 	}
-	if from >= to {
-		return nil
-	}
-	return g.writeInlineText(p, docxUnescapeDelimiters(content[from:to]), postRun)
+	text.WriteString(content[from:to])
+	return flush()
 }
 
 // writeInlineText escribe text en una run con el estilo del cuerpo.
 func (g *DOCXGenerator) writeInlineText(p domain.Paragraph, text string, postRun func(r domain.Run) error) error {
+	// docxgo no parte el texto de un hipervínculo en sus saltos de línea, así
+	// que ahí cada línea es una run.
+	line, rest, more := text, "", false
+	if g.inLink {
+		line, rest, more = strings.Cut(text, "\n")
+	}
 	r, err := p.AddRun()
 	if err != nil {
 		return err
 	}
-	_ = r.SetText(text)
+	_ = r.SetText(line)
+	if more {
+		if err := r.AddBreak(domain.BreakTypeLine); err != nil {
+			return err
+		}
+	}
 	if err := r.SetSize(g.parseSize(g.style.FontSizeBase)); err != nil {
 		return err
 	}
 	_ = r.SetColor(g.parseColor(g.style.TextColor))
 	_ = r.SetFont(domain.Font{Name: g.style.FontFamily})
 	if postRun != nil {
-		return postRun(r)
+		if err := postRun(r); err != nil {
+			return err
+		}
+	}
+	if more && rest != "" {
+		return g.writeInlineText(p, rest, postRun)
 	}
 	return nil
 }
 
 // writeInlineNode escribe un formato y lo que lleva adentro.
 func (g *DOCXGenerator) writeInlineNode(p domain.Paragraph, content string, n *docxInlineNode, postRun func(r domain.Run) error) error {
-	inner := content[n.innerStart:n.innerEnd]
 	var style func(r domain.Run) error
 	switch n.kind {
 	case docxInlineCode:
-		return g.writeInlineCode(p, inner, postRun)
+		return g.writeInlineCode(p, n.code(content), postRun)
 	case docxInlineImage:
-		// Sin formato adentro el alt va tal cual, con sus barras.
-		alt := inner
-		if len(n.children) > 0 {
-			alt = docxInlineText(content, n.children, n.innerStart, n.innerEnd)
-		}
-		return g.writeInlineImage(p, alt, inner, n.arg, postRun)
+		return g.writeInlineImage(p, docxInlineText(content, n.children, n.innerStart, n.innerEnd, true), n.arg, postRun)
 	case docxInlineBlockedImage:
-		if strings.TrimSpace(n.arg) != "" {
+		if n.arg != "" {
 			g.recordUnavailable(docxUnavailableImage, n.arg)
 		}
-		return g.writeInline(p, content, n.children, n.innerStart, n.innerEnd, postRun)
+		return nil
+	case docxInlineMark:
+		style = g.docxMarkStyle
 	case docxInlineStrike:
 		style = func(r domain.Run) error { return r.SetStrike(true) }
 	case docxInlineBold:
@@ -2171,22 +2206,16 @@ func (g *DOCXGenerator) writeInlineNode(p domain.Paragraph, content string, n *d
 		style = func(r domain.Run) error { return r.SetItalic(true) }
 	case docxInlineSpan:
 		style = g.docxSpanStyle(n.arg)
+	case docxInlineLang:
+		style = func(r domain.Run) error { return r.SetLanguage(&domain.Language{Val: n.arg}) }
+	case docxInlineAutolink:
+		style = g.docxLinkStyle(n.arg)
 	case docxInlineLink:
 		style = g.docxLinkStyle(n.arg)
-	case docxInlineLang:
-		if docxInvalidLang(*n) {
-			// Un tag inválido deja el span literal, con sus corchetes, en vez
-			// de esconder el error del autor; el formato de adentro se
-			// conserva, como en el HTML. Sin formato sale tal cual, con sus
-			// barras.
-			if len(n.children) == 0 {
-				return g.writeInlineText(p, inner, postRun)
-			}
-			return g.writeInline(p, content, n.children, n.innerStart, n.innerEnd, postRun)
-		}
-		style = func(r domain.Run) error { return r.SetLanguage(&domain.Language{Val: n.arg}) }
+		g.inLink = true
+		defer func() { g.inLink = false }()
 	}
-	return g.writeInline(p, content, n.children, n.innerStart, n.innerEnd, func(r domain.Run) error {
+	styled := func(r domain.Run) error {
 		if err := style(r); err != nil {
 			return err
 		}
@@ -2194,13 +2223,22 @@ func (g *DOCXGenerator) writeInlineNode(p domain.Paragraph, content string, n *d
 			return postRun(r)
 		}
 		return nil
-	})
+	}
+	if n.kind == docxInlineAutolink {
+		return g.writeInlineText(p, n.text, styled)
+	}
+	return g.writeInline(p, content, n.children, n.innerStart, n.innerEnd, styled)
 }
 
-// docxInvalidLang dice si n es un [texto]{lang=xx} con un tag que el HTML
-// rechaza.
-func docxInvalidLang(n docxInlineNode) bool {
-	return n.kind == docxInlineLang && !a11y.IsValidLangTag(n.arg)
+// docxMarkColor es el amarillo del resaltado de Word.
+const docxMarkColor = "#FFFF00"
+
+// docxMarkStyle es el estilo de un ==resaltado==.
+func (g *DOCXGenerator) docxMarkStyle(r domain.Run) error {
+	if !contrastAtLeast(g.style.TextColor, docxMarkColor, docxMinBodyRatio) {
+		_ = r.SetColor(domain.Color{})
+	}
+	return r.SetHighlight(domain.HighlightYellow)
 }
 
 // writeInlineCode escribe un code span: su contenido literal, en la fuente de
@@ -2222,32 +2260,6 @@ func (g *DOCXGenerator) writeInlineCode(p domain.Paragraph, text string, postRun
 	return nil
 }
 
-// docxScanInlineImages busca las imágenes ![alt](src) de content con destino
-// balanceado y devuelve, para la primera desde from, los índices con la forma
-// de regexp.FindStringSubmatchIndex (grupo 1 el alt, grupo 2 el destino
-// crudo, el de renderer.ScanLinkDestination). Una apertura sin destino válido
-// se salta, igual que en el renderer HTML. La apertura y el destino los lee
-// el linkScanner local, que lee lo mismo que core.
-func docxScanInlineImages(content string) func(from int) []int {
-	images := newLinkScanner(content, true)
-	attrs := attrsScanner{text: content, quote: `"`}
-	return func(from int) []int {
-		loc, _ := images.find(from)
-		if loc == nil {
-			return nil
-		}
-		end := loc[1]
-		// Atributos {width=30%} pegados a la imagen: no se representan en
-		// el DOCX y se consumen, igual que en el HTML, para que no salgan
-		// como texto.
-		if e, ok := attrs.blockEnd(end); ok {
-			end = e
-		}
-		openEnd := loc[3] + 2
-		return []int{loc[0], end, loc[2], loc[3], openEnd, loc[1] - 1}
-	}
-}
-
 // writeInlineImage inserta una imagen inline ![alt](src) de un párrafo, un
 // ítem de lista o una celda. Antes salía solo el alt como texto, aunque el
 // archivo existiera, mientras el HTML la mostraba. Una fuente local pasa por
@@ -2257,9 +2269,8 @@ func docxScanInlineImages(content string) func(from int) []int {
 // con su alt, como la de bloque. Una fuente remota sigue saliendo como su
 // alt (el DOCX no descarga nada), y un alt vacío no deja nada.
 //
-// alt es el texto del alt sin formato, y source, el alt como lo escribió el
-// autor: de ahí sale el del marcador (docxInlineImageAlt).
-func (g *DOCXGenerator) writeInlineImage(p domain.Paragraph, alt, source, dest string, postRun func(r domain.Run) error) error {
+// alt es el texto del alt sin formato.
+func (g *DOCXGenerator) writeInlineImage(p domain.Paragraph, alt, dest string, postRun func(r domain.Run) error) error {
 	text := alt
 	if src, local := docxLocalImageSource(dest); local {
 		if path, size, ok := g.prepareLocalImage(src, 0, false); ok {
@@ -2271,7 +2282,7 @@ func (g *DOCXGenerator) writeInlineImage(p domain.Paragraph, alt, source, dest s
 			}
 			g.logger.Warn("DOCX: inline image %q could not be inserted: %v", src, err)
 		}
-		text = g.docxImageUnavailableText(g.docxInlineImageAlt(source), src)
+		text = g.docxImageUnavailableText(alt, src)
 	} else if remote := docxImageDestPath(dest); remote != "" {
 		// Una imagen remota no se descarga: queda su alt.
 		g.recordUnavailable(docxUnavailableImage, remote)
@@ -2321,7 +2332,7 @@ func capImageWidth(size domain.ImageSize, maxWidthIn float64) domain.ImageSize {
 // `![](fotos/a (1).png)` es "fotos/a (1).png", no "fotos/a".
 //
 // Algunos llamadores pasan una ruta ya limpia (el Destination de
-// renderer.FindInlineLinks, el src de un <img> de encabezado): una que core
+// renderer.FindDocumentLinks, el src de un <img> de encabezado): una que core
 // no lee como destino, como "a)b.png" (escrita <a)b.png>), se usa tal cual.
 func docxLocalImageSource(dest string) (string, bool) {
 	path := dest
@@ -2386,15 +2397,14 @@ func (g *DOCXGenerator) docxLinkStyle(dest string) func(r domain.Run) error {
 	}
 }
 
-// docxLinkBlocked dice si el renderer HTML descarta el destino dest. El
+// docxLinkBlocked dice si el renderer HTML descarta el destino dest, ya sin
+// referencias de carácter (renderer.DecodeLinkDestination). El
 // criterio es el suyo, que emite el enlace solo si SanitizeURL
 // (ValidateURLScheme) devuelve algo no vacío: así cuentan como bloqueados
 // tanto un esquema no permitido como un destino de puro espacio ("[x]( )",
 // "&#32;", "&nbsp;"), que ClassifyURL solo daría por una URL relativa válida.
-// Igual que en HTML, las referencias de carácter se decodifican antes de
-// validar, para que &#106;avascript: no pase.
 func docxLinkBlocked(dest string) bool {
-	return renderer.ValidateURLScheme(renderer.DecodeLinkDestination(dest)) == ""
+	return renderer.ValidateURLScheme(dest) == ""
 }
 
 // docxSpanStyle es el estilo de un span con clase, [texto]{.clase} (#243).
@@ -2405,8 +2415,7 @@ func docxLinkBlocked(dest string) bool {
 //
 // De esas que se pierden, las únicas que son un límite de la LIBRERÍA son
 // `sub`/`sup`: docxgo v2.12.0 no expone vertAlign. Los cinco colores y los tres
-// `highlight-*` son un hueco por hacer, y van con el `==mark==` que sale
-// literal, en #283.
+// `highlight-*` son un hueco por hacer (#283).
 func (g *DOCXGenerator) docxSpanStyle(class string) func(r domain.Run) error {
 	return func(r domain.Run) error {
 		switch class {
@@ -2763,6 +2772,9 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 		g.inlineImageMaxWidthIn = docxCellImageWidthIn(colWidths[j])
 		err = g.renderInlineSource(p, header, func(r domain.Run) error {
 			_ = r.SetBold(true)
+			if r.Highlight() != domain.HighlightNone {
+				return nil // el color de la fila no se lee sobre el resaltado
+			}
 			return r.SetColor(g.parseColor(g.style.TableHeaderColor))
 		})
 		g.inlineImageMaxWidthIn = 0
@@ -2849,7 +2861,7 @@ func (g *DOCXGenerator) renderTableCaption(doc domain.Document, elem *ast.TableE
 	if elem.Caption == "" {
 		return nil
 	}
-	text := fieldVariables(elem.Caption, g.variables)
+	text := plainField(elem.Caption, g.variables)
 	if elem.Label != "" && elem.Number > 0 {
 		text = fmt.Sprintf("%s %d: %s", xref.Labels(g.lang)[xref.KindTable], elem.Number, text)
 	}
@@ -2934,7 +2946,7 @@ func docxTableColumnWidths(elem *ast.TableElement, numCols, available, headerHal
 	for _, row := range elem.Rows {
 		for j := 0; j < numCols && j < len(row); j++ {
 			if docxIsShortToken(row[j]) {
-				mins[j] = max(mins[j], docxHeaderMinWidth(docxDropStrike(row[j]), headerHalfPoints))
+				mins[j] = max(mins[j], docxHeaderMinWidth(docxCellText(row[j]), headerHalfPoints))
 			}
 		}
 	}
@@ -2979,9 +2991,8 @@ func docxColumnWeights(elem *ast.TableElement, numCols int) []int {
 	const minWeight, maxWeight = 6, 40
 	weights := make([]int, numCols)
 	measure := func(col int, text string) {
-		n := utf8.RuneCountInString(docxStripHeadingMarkup(text))
-		if n > weights[col] {
-			weights[col] = n
+		for _, line := range strings.Split(docxStripHeadingMarkup(text), string(docxLineBreak)) {
+			weights[col] = max(weights[col], utf8.RuneCountInString(line))
 		}
 	}
 	for j, h := range elem.Headers {
@@ -2989,7 +3000,7 @@ func docxColumnWeights(elem *ast.TableElement, numCols int) []int {
 	}
 	for _, row := range elem.Rows {
 		for j := 0; j < numCols && j < len(row); j++ {
-			measure(j, docxDropStrike(row[j]))
+			measure(j, docxCellText(row[j]))
 		}
 	}
 	for j := range weights {
@@ -3061,7 +3072,7 @@ var docxCellLinkDest = regexp.MustCompile(`\]\([^)]*\)`)
 // docxCellWords es el texto de una celda que se mide para no partir sus
 // palabras: sin destinos de vínculos ni marcas de énfasis o código.
 func docxCellWords(cell string) string {
-	cell = docxCellLinkDest.ReplaceAllString(docxDropStrike(cell), "]")
+	cell = docxCellLinkDest.ReplaceAllString(docxCellText(cell), "]")
 	return strings.NewReplacer("**", "", "`", "", "[", "", "]", "", "!", "").Replace(cell)
 }
 
@@ -3080,7 +3091,7 @@ func sumInts(xs []int) int {
 var docxIDTokenPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]*(-[A-Z0-9]+){1,3}$`)
 
 func docxIsShortToken(cell string) bool {
-	t := strings.Trim(strings.TrimSpace(docxStripHeadingMarkup(docxDropStrike(cell))), "*_`")
+	t := strings.Trim(strings.TrimSpace(docxStripHeadingMarkup(docxCellText(cell))), "*_`")
 	return utf8.RuneCountInString(t) <= 12 && docxIDTokenPattern.MatchString(t)
 }
 
@@ -3153,7 +3164,7 @@ func (g *DOCXGenerator) renderImage(doc domain.Document, elem *ast.ImageElement)
 	// La leyenda es texto del autor: sale también debajo del marcador de
 	// imagen no disponible (antes se perdía con la imagen).
 	unavailable := func() error {
-		if err := g.renderImagePlaceholder(p, g.docxImageUnavailableText(fieldVariables(elem.Alt, g.variables), elem.Source)); err != nil {
+		if err := g.renderImagePlaceholder(p, g.docxImageUnavailableText(plainField(elem.Alt, g.variables), elem.Source)); err != nil {
 			return err
 		}
 		return g.renderImageCaption(doc, elem)
@@ -3178,7 +3189,7 @@ func (g *DOCXGenerator) renderImage(doc domain.Document, elem *ast.ImageElement)
 		return unavailable()
 	}
 
-	setDOCXImageDescription(img, firstNonBlank(fieldVariables(elem.Alt, g.variables), fieldVariables(elem.Title, g.variables)))
+	setDOCXImageDescription(img, firstNonBlank(plainField(elem.Alt, g.variables), plainField(elem.Title, g.variables)))
 	g.logger.Info("DOCX", "✅ Image inserted: %s", insertPath)
 
 	return g.renderImageCaption(doc, elem)
@@ -3193,7 +3204,7 @@ func (g *DOCXGenerator) renderImageCaption(doc domain.Document, elem *ast.ImageE
 	// antes de renderizar; sin Label nunca corrió y Number es 0.
 	// Mismo texto que el HTML de core: {{variables}} sustituidas y el prefijo
 	// en el idioma del documento ("Figure" con lang en*), no siempre "Figura".
-	captionText := fieldVariables(elem.Caption, g.variables)
+	captionText := plainField(elem.Caption, g.variables)
 	if elem.Label != "" && elem.Number > 0 {
 		captionText = fmt.Sprintf("%s %d: %s", xref.Labels(g.lang)[xref.KindFigure], elem.Number, captionText)
 	}
@@ -3622,7 +3633,7 @@ func (g *DOCXGenerator) renderMath(doc domain.Document, elem *ast.MathElement) e
 		// Antes la ecuación desaparecía sin dejar marca y el aviso no decía
 		// cuál era. Como mermaid: un marcador en su lugar y la línea.
 		g.logger.Warn("DOCX: equation at %s was not rendered: Chromium is not available. Install Chrome/Chromium/Edge, pass --chromium-path, or use --install-chromium", g.opts.where("line", elem.Position.Line))
-		return g.renderUnavailableCaptioned(doc, docxUnavailableEquation, fieldVariables(elem.Caption, g.variables))
+		return g.renderUnavailableCaptioned(doc, docxUnavailableEquation, plainField(elem.Caption, g.variables))
 	}
 
 	g.logger.Info("DOCX", "Rendering equation...")
@@ -3630,7 +3641,7 @@ func (g *DOCXGenerator) renderMath(doc domain.Document, elem *ast.MathElement) e
 	pngBytes, widthIn, heightIn, err := g.rasterizeMath(elem)
 	if err != nil {
 		g.logger.Warn("DOCX: %s: failed to render equation: %v", g.opts.where("line", elem.Position.Line), err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableEquation, fieldVariables(elem.Caption, g.variables))
+		return g.renderUnavailableCaptioned(doc, docxUnavailableEquation, plainField(elem.Caption, g.variables))
 	}
 
 	pngPath := fmt.Sprintf("%s/math_%s.png", g.tempDir, chromium.GenerateContentHash(elem.Content)[:12])
@@ -3649,7 +3660,7 @@ func (g *DOCXGenerator) renderMath(doc domain.Document, elem *ast.MathElement) e
 	img, err := p.AddImageWithSize(pngPath, imageSizeFromInches(widthIn, heightIn))
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to insert equation image: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableEquation, fieldVariables(elem.Caption, g.variables))
+		return g.renderUnavailableCaptioned(doc, docxUnavailableEquation, plainField(elem.Caption, g.variables))
 	}
 	setDOCXImageDescription(img, g.docxMathAlt(elem))
 	if img == nil {
@@ -3746,7 +3757,7 @@ func (g *DOCXGenerator) renderMathNumberAndCaption(doc domain.Document, elem *as
 		if err != nil {
 			return err
 		}
-		_ = r.SetText(fieldVariables(elem.Caption, g.variables))
+		_ = r.SetText(plainField(elem.Caption, g.variables))
 		if err := r.SetSize(g.parseSize(g.style.FontSizeBase) - 2); err != nil {
 			return fmt.Errorf("invalid font size: %w", err)
 		}
@@ -4992,7 +5003,7 @@ func (g *DOCXGenerator) renderMedia(doc domain.Document, elem *ast.MediaElement)
 		if err != nil {
 			return err
 		}
-		_ = r.SetText(fieldVariables(elem.Caption, g.variables))
+		_ = r.SetText(plainField(elem.Caption, g.variables))
 		if err := r.SetSize(g.parseSize(g.style.FontSizeBase) - 2); err != nil {
 			return fmt.Errorf("invalid font size: %w", err)
 		}

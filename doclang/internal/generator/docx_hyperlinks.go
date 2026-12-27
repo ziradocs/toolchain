@@ -63,21 +63,21 @@ var docxURLScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
 
 // linkRun convierte r, un run de la etiqueta de un link a dest (ya validado
 // por docxLinkStyle), en hipervínculo. Un link interno queda pendiente hasta
-// resolveAnchorLinks. Si docxgo rechaza el campo (un destino con comillas
-// dobles, un run sin relaciones), el run se queda como texto con estilo de
-// link, como antes.
+// resolveAnchorLinks. Una comilla doble va codificada, porque docxgo no la
+// acepta. Si rechaza el campo (un run sin relaciones), el run se queda como
+// texto con estilo de link.
 func (g *DOCXGenerator) linkRun(r domain.Run, dest string) {
-	d := strings.TrimSpace(renderer.DecodeLinkDestination(dest))
+	d := strings.TrimSpace(dest)
 	if anchor, ok := strings.CutPrefix(d, "#"); ok {
 		if anchor != "" {
 			g.anchorLinks = append(g.anchorLinks, docxAnchorLink{run: r, anchor: anchor})
 		}
 		return
 	}
-	if !docxURLScheme.MatchString(d) || r.Text() == "" {
+	if !docxURLScheme.MatchString(d) || r.Text() == "" && len(r.Breaks()) == 0 {
 		return
 	}
-	if err := r.AddField(docx.NewHyperlinkField(d, r.Text())); err != nil {
+	if err := r.AddField(docx.NewHyperlinkField(strings.ReplaceAll(d, `"`, "%22"), r.Text())); err != nil {
 		g.logger.Debug("DOCX", "link to %q left as styled text: %v", d, err)
 	}
 }

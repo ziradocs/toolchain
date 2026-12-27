@@ -9,7 +9,6 @@ import (
 
 	"github.com/mmonterroca/docxgo/v2/domain"
 	"go.ziradocs.com/core/v2/labels"
-	"go.ziradocs.com/core/v2/renderer"
 )
 
 // docxUnavailableKind es el tipo de contenido que no se pudo generar en el
@@ -50,9 +49,7 @@ func docxUnavailableNote(kind docxUnavailableKind, lang string) string {
 // la nota y el texto alternativo (o, sin alt, la fuente tal como la escribió
 // el autor, nunca la ruta absoluta de la máquina que compiló). alt llega como
 // lo escribe el alt del HTML, con sus {{variables}} ya sustituidas: cada
-// caller sabe de dónde sale (fieldVariables en una imagen de bloque,
-// docxInlineImageAlt en una de párrafo, el alt del HTML del encabezado en una
-// de encabezado). Aquí no se vuelve a sustituir: el alt de un encabezado ya
+// caller sabe de dónde sale. Aquí no se vuelve a sustituir: un alt en línea ya
 // perdió los backticks de sus code spans, y sustituir otra vez cambiaba un
 // `{{w}}` literal por su valor. La fuente queda como se escribió.
 func (g *DOCXGenerator) docxImageUnavailableText(alt, source string) string {
@@ -110,20 +107,4 @@ func (g *DOCXGenerator) renderUnavailableCaptioned(doc domain.Document, kind doc
 		return nil
 	}
 	return g.renderFigureCaption(doc, caption)
-}
-
-// docxInlineImageAlt es el alt de una imagen inline ![alt](...) de un párrafo,
-// un ítem o una celda tal como lo escribe el HTML: en texto plano, el mismo
-// que renderer.FindInlineLinks registra para el atributo (un code span queda
-// sin sus backticks). Si el renderer no lo lee como imagen, queda el alt tal
-// cual. Las {{variables}} ya vienen sustituidas: la prosa que lo trae, y la
-// fuente de un encabezado, pasaron por withVariables (docx_variables.go), y
-// sustituir otra vez cambiaría un `{{otra}}` que trae un valor.
-func (g *DOCXGenerator) docxInlineImageAlt(alt string) string {
-	for _, l := range renderer.FindInlineLinks("![" + alt + "](x)") {
-		if l.Image {
-			return renderer.UnescapeHTML(l.Text)
-		}
-	}
-	return alt
 }

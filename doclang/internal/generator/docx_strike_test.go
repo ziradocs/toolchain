@@ -12,7 +12,6 @@ import (
 
 	docx "github.com/mmonterroca/docxgo/v2"
 	"go.ziradocs.com/core/v2/ast"
-	"go.ziradocs.com/core/v2/renderer"
 )
 
 var (
@@ -39,7 +38,7 @@ func docxStrikeText(xml string) (struck, all string) {
 
 // htmlStrikeText es lo mismo para el HTML de una línea, el de core.
 func htmlStrikeText(line string) (struck, all string) {
-	out := renderer.ProcessInlineMarkdownSecureLine(line)
+	out := documentInlineHTML(line)
 	var s strings.Builder
 	for _, m := range strikeDelPattern.FindAllStringSubmatch(out, -1) {
 		s.WriteString(html.UnescapeString(strikeTagPattern.ReplaceAllString(m[1], "")))
@@ -254,7 +253,7 @@ func TestDOCXStrikeQuizPoll(t *testing.T) {
 // ~~ sale como antes, con sus barras.
 func TestDOCXStrikeInvalidLang(t *testing.T) {
 	_, all := docxStrikeText(strikeDOCX(t, "# S\n\n[a\\*b]{lang=x}\n"))
-	if !strings.Contains(all, `[a\*b]{lang=x}`) {
+	if !strings.Contains(all, `[a*b]{lang=x}`) {
 		t.Errorf("texto %q", all)
 	}
 	struck, all := docxStrikeText(strikeDOCX(t, "# S\n\n[~~a~~]{lang=x}\n"))

@@ -5,6 +5,8 @@ package generator
 
 import (
 	"strings"
+
+	"go.ziradocs.com/core/v2/inline"
 )
 
 // fieldVariables sustituye `{{nombre}}` en un campo de texto de una línea
@@ -30,4 +32,12 @@ func fieldVariables(text string, variables map[string]interface{}) string {
 	}
 	b.WriteString(docxSubstitute(text[last:], variables))
 	return b.String()
+}
+
+// plainField es fieldVariables para un campo que el HTML muestra sin sus marcas
+// (inline.Plain): una leyenda, un texto alternativo, el título de un aviso, el
+// autor de una cita. Sale sin comentarios y con sus entidades y escapes
+// resueltos. El título de una figura no es Markdown y va con fieldVariables.
+func plainField(text string, variables map[string]interface{}) string {
+	return inline.Plain(fieldVariables(inline.StripComments(text, inline.Line), variables))
 }

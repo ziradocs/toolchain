@@ -47,7 +47,7 @@ func TestDocxInlineCodeSpanCutsImage(t *testing.T) {
 	}
 }
 
-// Los links del DOCX son los del HTML (renderer.FindInlineLinks), también con
+// Los links del DOCX son los del HTML (renderer.FindDocumentLinks), también con
 // code spans que abren imágenes o que llevan la sintaxis de un destino.
 func TestDocxInlineLinksMatchHTMLWithCodeSpans(t *testing.T) {
 	for _, s := range []string{
@@ -59,13 +59,10 @@ func TestDocxInlineLinksMatchHTMLWithCodeSpans(t *testing.T) {
 		"[[k]{.kbd}](u) [![i](a.png)](v) [a [b](w)",
 	} {
 		got := docxInlineLinkDests(docxParseInline(s))
-		for i := range got {
-			got[i] = strings.ReplaceAll(got[i], "`", "")
-		}
 		var want []string
-		for _, l := range renderer.FindInlineLinks(s) {
+		for _, l := range renderer.FindDocumentLinks(s) {
 			if !l.Image && !l.Dropped {
-				want = append(want, strings.NewReplacer("<code>", "", "</code>", "").Replace(l.Destination))
+				want = append(want, l.Destination)
 			}
 		}
 		if !reflect.DeepEqual(got, want) {

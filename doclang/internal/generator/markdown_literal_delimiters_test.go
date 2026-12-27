@@ -42,7 +42,7 @@ func TestMarkdown_HeadingKeepsLiteralDelimitersEscaped(t *testing.T) {
 	}
 	// Leído otra vez con la regla de escapes del dialecto, es el mismo texto
 	// que mostraba el HTML: la ida y vuelta es estable.
-	if got := docxUnescapeDelimiters(text); got != "Sub *h* b a==b y 2 * 3 c*d" {
+	if got := titleText(text); got != "Sub *h* b a==b y 2 * 3 c*d" {
 		t.Errorf("round trip %q", got)
 	}
 }

@@ -35,9 +35,8 @@ import (
 // una línea es un encabezado se deciden sobre la fuente sin sustituir, y el
 // valor se sustituye adentro de cada unidad: su salto de línea queda en el
 // texto del run, que Word escribe como un salto de línea (w:br), como el
-// <br> del HTML. En un título de sección, donde el HTML escribe el texto
-// escapado y el salto se ve como un espacio, y en el TOC estático, donde cada
-// entrada es una línea, el salto es un espacio.
+// <br> del HTML. En un título, y en el TOC estático, donde cada entrada es una
+// línea, el salto es un espacio.
 
 // docxPlaceholder es el patrón de renderer.ProcessVariables, compilado una vez.
 var docxPlaceholder = regexp.MustCompile(`\{\{([a-zA-Z_][a-zA-Z0-9_]*)\}\}`)
@@ -58,9 +57,8 @@ func docxSubstitute(text string, variables map[string]interface{}) string {
 
 // flatVariables es variables con cada valor escrito en una línea
 // (docxFlatten), también una lista o un mapa cuyo texto ("%v") tiene un
-// salto: para los campos donde el HTML escribe el valor en
-// texto sin Markdown (un título de sección) o donde un salto partiría la
-// unidad (una entrada del TOC, el HTML de un encabezado sin fuente). nil si
+// salto: para los campos donde un salto partiría la unidad (un título, una
+// entrada del TOC, el HTML de un encabezado sin fuente). nil si
 // ningún valor tiene un salto: entonces es variables.
 func flatVariables(variables map[string]interface{}) map[string]interface{} {
 	var flat map[string]interface{}
@@ -303,7 +301,7 @@ func (g *DOCXGenerator) bodyPartsWithVariables(content string) []bodyPart {
 			for _, v2 := range g.variables {
 				fmt.Fprintf(&used, "%v", v2)
 			}
-			_, newline = docxValueMarks(used.String())
+			newline = docxNewlineMark(used.String())
 			break
 		}
 	}
@@ -448,86 +446,41 @@ func docxHTMLTagEnd(text string, start int) int {
 	return len(text)
 }
 
-// docxValueMarks son dos caracteres de uso privado que no aparecen en used,
-// para marcar los backticks y los saltos de línea de los valores de un
-// encabezado como lo hace core (pickMarks): así un valor no cambia los code
-// spans de la fuente ni parte el encabezado. Vacío si no quedan dos libres.
-func docxValueMarks(used string) (tick, newline string) {
+// docxNewlineMark es un carácter de uso privado que no aparece en used, para
+// marcar los saltos de línea de los valores mientras se parte la prosa, como lo
+// hace core (pickMarks). Vacío si no queda uno libre.
+func docxNewlineMark(used string) string {
 	present := map[rune]bool{}
 	for _, r := range used {
-		if r >= 0xE000 && r <= 0xF8FF {
-			present[r] = true
-		}
+		present[r] = true
 	}
-	var picked []string
-	for r := rune(0xE000); r <= 0xF8FF && len(picked) < 2; r++ {
+	for r := rune(0xE000); r <= 0xF8FF; r++ {
 		if !present[r] {
-			picked = append(picked, string(r))
+			return string(r)
 		}
 	}
-	if len(picked) < 2 {
-		return "", ""
-	}
-	return picked[0], picked[1]
+	return ""
 }
 
-// rebuildHeading arma el encabezado e desde su fuente con las variables
-// sustituidas fuera de sus code spans, como HeadingContentHTML: los saltos de
-// línea de un valor son un espacio (flatVariables), como en el título de la
-// sección, en el TOC y en el encabezado que llega por --filter (antes salían
-// como un w:br, y con --filter como espacio), y los backticks de un valor van
-// marcados por el Markdown inline (no forman code spans de la fuente) y
-// después vuelven como un backtick. Devuelve el HTML interior del encabezado,
-// o ok false si la sustitución no cambia nada.
-func (g *DOCXGenerator) rebuildHeading(e *ast.TextElement) (c *ast.TextElement, inner string, ok bool) {
-	variables := flatVariables(g.variables)
-	source := e.HeadingSource
-	plain := fieldVariables(source, variables)
-	if plain == source {
-		return e, "", false
+// headingVariables sustituye las {{variables}} en el Markdown de un título,
+// fuera de sus code spans. Un salto de línea de un valor es un espacio
+// (flatVariables) y un backtick va escapado, para que no forme un code span con
+// los de la fuente, como en el HTML.
+func headingVariables(source string, variables map[string]interface{}) string {
+	if !strings.Contains(source, "{{") {
+		return source
 	}
-	var used strings.Builder
-	used.WriteString(source)
-	marked := false
-	for _, m := range docxPlaceholder.FindAllStringSubmatch(source, -1) {
-		if v, ok := variables[m[1]]; ok {
-			s := fmt.Sprintf("%v", v)
-			used.WriteString(s)
-			marked = marked || strings.Contains(s, "`")
-		}
+	flat := flatVariables(variables)
+	escaped := make(map[string]interface{}, len(flat))
+	for k, v := range flat {
+		escaped[k] = strings.ReplaceAll(fmt.Sprintf("%v", v), "`", "\\`")
 	}
-	var tick string
-	if marked {
-		tick, _ = docxValueMarks(used.String())
-	}
-	markedSource := plain
-	if tick != "" {
-		markedVars := make(map[string]interface{}, len(variables))
-		for k, v := range variables {
-			markedVars[k] = strings.ReplaceAll(fmt.Sprintf("%v", v), "`", tick)
-		}
-		markedSource = fieldVariables(source, markedVars)
-	}
-	inner = renderer.ProcessInlineMarkdownSecureLine(markedSource)
-	if tick != "" {
-		inner = strings.ReplaceAll(inner, tick, "`")
-	}
-	copied := *e
-	copied.HeadingSource = plain
-	copied.Content = fmt.Sprintf("<h%d id=\"%s\">%s</h%d>", e.Level, e.HeadingAnchor, inner, e.Level)
-	copied.HeadingContent = copied.Content
-	return &copied, inner, true
+	return fieldVariables(source, escaped)
 }
 
 // textWithVariables es withVariables para un TextElement. Un encabezado con
-// su fuente se vuelve a armar desde ella (rebuildHeading), con el mismo id:
-// los ids, los marcadores y los vínculos internos no cambian. Solo cuando la
-// sustitución cambia algo, así que un encabezado sin variables sale igual
-// que antes. HeadingSource y HeadingContent pasan a ser los del encabezado
-// armado, para que headingImageAlts lea los alt de sus imágenes desde la
-// fuente sustituida, y el HTML interior queda en g.headingInner para que
-// renderText y collectHeadings no lo vuelvan a sacar con un regex que no
-// cruza un salto de línea.
+// su fuente se vuelve a armar desde ella, con el mismo id: los ids, los
+// marcadores y los vínculos internos no cambian.
 //
 // Un encabezado sin fuente, o un texto que es un encabezado por su forma
 // ("## x", un <h2> crudo de un --filter), lleva los saltos de línea de un
@@ -536,18 +489,16 @@ func (g *DOCXGenerator) textWithVariables(e *ast.TextElement) *ast.TextElement {
 	if len(g.variables) == 0 || !strings.Contains(e.Content, "{{") && !strings.Contains(e.HeadingSource, "{{") {
 		return e
 	}
-	if e.Level > 0 && e.HeadingSource != "" &&
-		(e.Content == e.HeadingContent || e.Content == renderer.HeadingHTML(e.Level, e.HeadingSource, e.HeadingAnchor)) {
-		c, inner, ok := g.rebuildHeading(e)
-		if ok {
-			if g.headingInner == nil {
-				g.headingInner = map[*ast.TextElement]string{}
-			}
-			g.headingInner[c] = inner
-		}
-		return c
-	}
 	c := *e
+	if source, ok := headingSource(e); ok {
+		c.HeadingSource = headingVariables(source, g.variables)
+		if c.HeadingSource == source {
+			return e
+		}
+		c.Content = renderer.HeadingHTML(e.Level, c.HeadingSource, e.HeadingAnchor)
+		c.HeadingContent = c.Content
+		return &c
+	}
 	switch {
 	case e.IsRawHTML:
 		c.Content = docxHTMLVariables(e.Content, g.variables)
@@ -584,18 +535,16 @@ var docxLevelessHeadingPatterns = []*regexp.Regexp{
 
 // withVariables devuelve elem, o una copia, con las {{variables}} de la
 // prosa que el DOCX escribía sin sustituir ya sustituidas como en el HTML
-// (ver el comentario del principio). No toca elem: el AST es el del caller.
+// (ver el comentario del principio), y con los campos que no son Markdown como
+// se ven (plainField). No toca elem: el AST es el del caller.
 // Los elementos anidados (los de un bloque, los de una columna) pasan por acá
 // cuando renderElement los despacha. La prosa de una cita o un callout y las
 // líneas de una columna de grid no se sustituyen acá, sino donde el DOCX las
 // parte (bodyPartsWithVariables, docxProseLines), para que un valor no meta
 // estructura.
 func (g *DOCXGenerator) withVariables(elem ast.Element) ast.Element {
-	if len(g.variables) == 0 {
-		return elem
-	}
 	lines := func(s string) string { return docxProseVariables(s, g.variables, docxLayoutLines) }
-	field := func(s string) string { return fieldVariables(s, g.variables) }
+	field := func(s string) string { return plainField(s, g.variables) }
 	switch e := elem.(type) {
 	case *ast.TextElement:
 		return g.textWithVariables(e)

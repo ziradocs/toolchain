@@ -23,7 +23,7 @@ func TestDOCXTable_HeaderResolvesEscapes(t *testing.T) {
 		t.Fatal(err)
 	}
 	xml := docxDocumentXML(t, output)
-	if !strings.Contains(xml, `H *h* y C:\Users\_tmp`) || strings.Contains(xml, `\*`) {
+	if !strings.Contains(xml, `H *h* y C:\Users_tmp`) || strings.Contains(xml, `\*`) {
 		t.Errorf("the table header kept its escape backslash")
 	}
 }
