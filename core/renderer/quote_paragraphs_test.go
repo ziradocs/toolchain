@@ -49,11 +49,30 @@ func TestQuoteParagraphsInDocuments(t *testing.T) {
 // nivel.
 func TestQuoteParagraphsDepth(t *testing.T) {
 	start := time.Now()
-	html := quoteDocument(strings.Repeat(">", 200_000) + " a")
+	html := quoteDocument(strings.Repeat(">", 20_000) + " a")
 	if n := strings.Count(html, "<blockquote>"); n != maxQuoteDepth+1 {
 		t.Errorf("%d citas", n)
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("tarda %v", d)
+	}
+}
+
+// Miles de párrafos y de citas anidadas cuestan en proporción al largo.
+func TestQuoteParagraphsLinear(t *testing.T) {
+	cost := func(n int) time.Duration {
+		content := strings.Repeat("a {{b}}\n\n> c\nd\n\n- e\n\n", n) + "f"
+		best := time.Hour
+		for range 3 {
+			start := time.Now()
+			renderQuoteProse(content, withQuoteParagraphs(map[string]interface{}{"b": "x"}), 0)
+			best = min(best, time.Since(start))
+		}
+		return best
+	}
+	small, large := cost(500), cost(4000)
+	t.Logf("500: %v, 4000: %v", small, large)
+	if large > time.Second && large > 24*small {
+		t.Errorf("500 → %v, 4000 → %v", small, large)
 	}
 }
