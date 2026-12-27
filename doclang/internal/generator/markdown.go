@@ -737,7 +737,7 @@ func (m *MarkdownGenerator) renderElement(element ast.Element) string {
 
 	case *ast.SpecialBlockElement:
 		var md strings.Builder
-		label := labels.ForLanguage(m.lang).Callout.Title(elem.BlockType)
+		label := calloutTitle(m.lang, elem.BlockType)
 		if label == "" {
 			label = elem.BlockType
 		}

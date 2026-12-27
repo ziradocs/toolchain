@@ -6,6 +6,8 @@ package generator
 import (
 	"strconv"
 	"strings"
+
+	"go.ziradocs.com/core/v2/inline"
 )
 
 // Listas dentro de la prosa de una cita o un ":::bloque".
@@ -42,12 +44,102 @@ type bodyPiece struct {
 	line, start, end int
 }
 
-// continueWith agrega la línea lines[i], recortada, al texto del item.
+// continueWith agrega la línea lines[i], recortada, al texto del item. Tras un
+// salto forzado sigue en su propia línea.
 func (it *bodyItem) continueWith(lines []string, i int) {
 	piece := strings.TrimSpace(lines[i])
 	start := strings.Index(lines[i], piece)
-	it.text += " " + piece
+	it.text += lineJoin(it.text) + piece
 	it.pieces = append(it.pieces, bodyPiece{line: i, start: start, end: start + len(piece)})
+}
+
+// lineJoin es lo que une line con la que sigue en el mismo párrafo: un espacio,
+// o un salto de línea si line termina en un salto forzado.
+func lineJoin(line string) string {
+	if inline.HardBreak(line) {
+		return "\n"
+	}
+	return " "
+}
+
+// hardBreakLines junta las líneas que une un salto forzado: son el mismo
+// párrafo, y un formato puede empezar en una y terminar en la otra. Es
+// documentLines de core/renderer.
+func hardBreakLines(lines []string) []string {
+	var out []string
+	for i := 0; i < len(lines); {
+		unit := []string{lines[i]}
+		for i++; i < len(lines) && inline.HardBreak(lines[i-1]) && strings.TrimSpace(lines[i]) != ""; i++ {
+			unit = append(unit, strings.TrimSpace(lines[i]))
+		}
+		out = append(out, strings.Join(unit, "\n"))
+	}
+	return out
+}
+
+// quoteBlock es un párrafo de una cita, una lista con lo que la rodea o, con
+// quote, otra cita dentro de ella, sin sus ">".
+type quoteBlock struct {
+	text  string
+	quote bool
+}
+
+// maxQuoteDepth es cuántas citas se anidan, como en el HTML. Más adentro el ">"
+// es texto.
+const maxQuoteDepth = 16
+
+// quoteBlocks parte el contenido de una cita con las reglas del HTML
+// (renderQuoteProse en core/renderer): una línea en blanco separa párrafos, una
+// lista va entera y las líneas que siguen a una con ">" son de la cita
+// anidada.
+func quoteBlocks(content string, depth int) []quoteBlock {
+	if !strings.Contains(content, "\n") && !strings.HasPrefix(content, ">") {
+		return []quoteBlock{{text: content}}
+	}
+	lines := strings.Split(content, "\n")
+	inFence := docxFenceLines(lines)
+	var out []quoteBlock
+	add := func(lines []string, quote bool) {
+		if text := strings.Join(lines, "\n"); strings.TrimSpace(text) != "" {
+			out = append(out, quoteBlock{text: text, quote: quote})
+		}
+	}
+	list := 0
+	for _, part := range splitBody(content) {
+		if part.items != nil {
+			continue
+		}
+		start, stop := part.start, part.start+len(part.lines)
+		add(lines[list:start], false)
+		list = stop
+		for i := start; i < stop; {
+			if strings.TrimSpace(lines[i]) == "" {
+				i++
+				continue
+			}
+			end, quote := i, -1
+			for ; end < stop && (inFence[end] || strings.TrimSpace(lines[end]) != ""); end++ {
+				if quote < 0 && !inFence[end] && depth < maxQuoteDepth && strings.HasPrefix(lines[end], ">") {
+					quote = end
+				}
+			}
+			if quote < 0 {
+				quote = end
+			}
+			add(lines[i:quote], false)
+			inner := make([]string, 0, end-quote)
+			for _, line := range lines[quote:end] {
+				if rest, ok := strings.CutPrefix(line, ">"); ok {
+					line = strings.TrimPrefix(rest, " ")
+				}
+				inner = append(inner, line)
+			}
+			add(inner, true)
+			i = end
+		}
+	}
+	add(lines[list:], false)
+	return out
 }
 
 // bodyPart es un tramo del cuerpo: prosa (lines, desde la línea start del

@@ -28,6 +28,7 @@ import (
 	"github.com/mmonterroca/docxgo/v2/domain"
 	"go.ziradocs.com/core/v2/a11y"
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/inline"
 	"go.ziradocs.com/core/v2/labels"
 	"go.ziradocs.com/core/v2/renderer"
 	"go.ziradocs.com/core/v2/renderer/chromium"
@@ -3945,12 +3946,17 @@ func (g *DOCXGenerator) renderQuote(doc domain.Document, elem *ast.QuoteElement)
 	if g.quoteIsEmpty(elem) {
 		return nil
 	}
+	return g.renderQuoteBox(doc, elem, 1)
+}
+
+// renderQuoteBox escribe el bloque de una cita. depth es 1 en la de afuera.
+func (g *DOCXGenerator) renderQuoteBox(doc domain.Document, elem *ast.QuoteElement, depth int) error {
 	if err := docxSpacer(doc, docxBoxSpaceBefore, true); err != nil {
 		return err
 	}
 	restore := g.boxInks(g.style.QuoteBg, g.style.QuoteColor)
 	err := g.renderBox(doc, docxBoxStyle{bar: g.style.QuoteBorderColor, bg: g.style.QuoteBg}, func(box domain.Document) error {
-		if err := g.renderQuoteBody(box, elem); err != nil {
+		if err := g.renderQuoteBody(box, elem.Content, depth); err != nil {
 			return err
 		}
 		for _, p := range box.Paragraphs() {
@@ -3985,12 +3991,32 @@ func (g *DOCXGenerator) quoteIsEmpty(elem *ast.QuoteElement) bool {
 	return true
 }
 
-// renderQuoteBody escribe el contenido de una cita con markdown inline. Una
-// lista dentro de la cita sale como lista nativa y la prosa de alrededor en
-// párrafos; sin listas, el párrafo de siempre. Las listas y los párrafos
-// salen de la fuente sin sustituir; las {{variables}} se sustituyen en cada
-// línea y cada item.
-func (g *DOCXGenerator) renderQuoteBody(doc domain.Document, elem *ast.QuoteElement) error {
+// renderQuoteBody escribe el contenido de una cita con markdown inline: cada
+// párrafo en el suyo, una lista como lista nativa y una cita anidada en su
+// propio bloque (quoteBlocks). Los párrafos salen de la fuente sin sustituir;
+// las {{variables}} se sustituyen en cada línea y cada item.
+//
+// Las líneas de un párrafo conservan su salto, salvo en una cita con listas,
+// donde se juntan con un espacio.
+func (g *DOCXGenerator) renderQuoteBody(doc domain.Document, content string, depth int) error {
+	hasList := slices.ContainsFunc(g.bodyPartsWithVariables(content), func(p bodyPart) bool { return p.items != nil })
+	for _, block := range quoteBlocks(content, depth) {
+		var err error
+		if block.quote {
+			err = g.renderQuoteBox(doc, &ast.QuoteElement{Content: block.text}, depth+1)
+		} else {
+			err = g.renderQuoteParts(doc, g.bodyPartsWithVariables(block.text), hasList)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// renderQuoteParts escribe los tramos de un párrafo de una cita o de una lista
+// con su prosa. join dice si las líneas de un párrafo se juntan.
+func (g *DOCXGenerator) renderQuoteParts(doc domain.Document, parts []bodyPart, join bool) error {
 	quotePara := func() (domain.Paragraph, error) {
 		p, err := doc.AddParagraph()
 		if err != nil {
@@ -4002,14 +4028,6 @@ func (g *DOCXGenerator) renderQuoteBody(doc domain.Document, elem *ast.QuoteElem
 		return p, nil
 	}
 
-	parts := g.bodyPartsWithVariables(elem.Content)
-	if len(parts) == 1 && parts[0].items == nil {
-		p, err := quotePara()
-		if err != nil {
-			return err
-		}
-		return g.renderInlineMarkdown(p, strings.Join(parts[0].lines, "\n"))
-	}
 	for _, part := range parts {
 		if part.items != nil {
 			if err := g.renderBodyListItems(doc, part.items, 0); err != nil {
@@ -4017,7 +4035,14 @@ func (g *DOCXGenerator) renderQuoteBody(doc domain.Document, elem *ast.QuoteElem
 			}
 			continue
 		}
-		text := strings.TrimSpace(strings.Join(part.lines, " "))
+		text := strings.Join(part.lines, "\n")
+		if join {
+			text = part.lines[0]
+			for i, line := range part.lines[1:] {
+				text += lineJoin(part.lines[i]) + line
+			}
+			text = strings.TrimSpace(text)
+		}
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
@@ -4244,6 +4269,22 @@ func (g *DOCXGenerator) renderQuizPollContent(p domain.Paragraph, text string, b
 	return g.renderInlineSource(p, text, base)
 }
 
+// noteTitles es la etiqueta de un aviso ":::note" o "[!NOTE]" sin título. core
+// todavía no la trae en labels.CalloutLabels.
+var noteTitles = map[string]string{
+	"es": "Nota", "en": "Note", "pt": "Nota", "fr": "Note",
+	"de": "Hinweis", "it": "Nota", "ca": "Nota", "nl": "Opmerking",
+}
+
+// calloutTitle es la etiqueta de un aviso sin título, en el idioma del
+// documento. Un tipo desconocido no tiene.
+func calloutTitle(lang, kind string) string {
+	if kind == "note" {
+		return noteTitles[labels.ForLanguage(lang).Language]
+	}
+	return labels.ForLanguage(lang).Callout.Title(kind)
+}
+
 // renderSpecialBlock renderiza bloques especiales (info, warning, danger, success, tip)
 func (g *DOCXGenerator) renderSpecialBlock(doc domain.Document, elem *ast.SpecialBlockElement) error {
 	// Un bloque con barra en el color del tipo, el fondo del tipo y el texto
@@ -4259,7 +4300,7 @@ func (g *DOCXGenerator) renderSpecialBlock(doc domain.Document, elem *ast.Specia
 	if !ownLine {
 		// Un tipo desconocido no tiene etiqueta: sale con los colores de
 		// info y su texto.
-		label.text = labels.ForLanguage(g.lang).Callout.Title(elem.BlockType)
+		label.text = calloutTitle(g.lang, elem.BlockType)
 		ownLine = !g.specialBlockStartsWithProse(elem)
 	}
 
@@ -4449,11 +4490,11 @@ func (g *DOCXGenerator) renderSpecialBlockLines(doc domain.Document, parts []bod
 }
 
 // renderSpecialBlockProse escribe prosa de un bloque, un párrafo por línea
-// de la fuente (un salto de línea de un valor queda dentro de su párrafo,
-// como un salto de línea de Word). El primero lleva la etiqueta pendiente de
-// un aviso sin título (g.pendingLabel).
+// de la fuente (un salto forzado, o el salto de línea de un valor, queda
+// dentro de su párrafo como un salto de línea de Word). El primero lleva la
+// etiqueta pendiente de un aviso sin título (g.pendingLabel).
 func (g *DOCXGenerator) renderSpecialBlockProse(doc domain.Document, lines []string) error {
-	for _, line := range lines {
+	for _, line := range hardBreakLines(lines) {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -4694,9 +4735,15 @@ func (g *DOCXGenerator) renderGrid(doc domain.Document, elem *ast.GridElement) e
 		prose := docxProseLines(column.Content, g.variables, docxLayoutLines)
 		columnLines := strings.Split(column.Content, "\n")
 		code := columnFenceLines(columnLines)
-		for i, line := range columnLines {
+		for i := 0; i < len(columnLines); i++ {
+			line := columnLines[i]
 			if strings.TrimSpace(line) == "" {
 				continue
+			}
+			// Las líneas que une un salto forzado son el mismo párrafo.
+			for next := i + 1; !code[i] && inline.HardBreak(columnLines[i]) && next < len(columnLines) && !code[next] && strings.TrimSpace(columnLines[next]) != ""; next++ {
+				prose[next] = prose[i] + "\n" + strings.TrimSpace(prose[next])
+				i = next
 			}
 			if code[i] {
 				if err := g.renderParagraph(doc, prose[i]); err != nil {
@@ -4800,7 +4847,7 @@ func (g *DOCXGenerator) renderColumnElement(doc domain.Document, elem ast.Elemen
 	defer func() { g.renderLine = prevLine }()
 	source := text.Content
 	if first, _, _ := strings.Cut(source, "\n"); columnSubtitlePattern.MatchString(first) {
-		lines := docxProseLines(source, g.variables, docxLayoutLines)
+		lines := hardBreakLines(docxProseLines(source, g.variables, docxLayoutLines))
 		if err := g.renderColumnLine(doc, first, lines[0]); err != nil {
 			return err
 		}

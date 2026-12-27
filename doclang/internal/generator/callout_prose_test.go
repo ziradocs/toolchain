@@ -106,7 +106,7 @@ func TestDOCXCalloutParagraphsAndLists(t *testing.T) {
 			texts = append(texts, p.text)
 		}
 	}
-	if strings.Join(texts, "|") != "Primer párrafo.|Segundo párrafo." {
+	if strings.Join(texts, "|") != "Nota: Primer párrafo.|Segundo párrafo." {
 		t.Errorf("párrafos del aviso = %q, se esperaban dos párrafos separados", texts)
 	}
 	checkListItems(t, path, []wantListItem{

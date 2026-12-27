@@ -38,6 +38,8 @@ const (
 	// del ítem porque cambia de un ítem a otro y w:lvlText es por nivel. El
 	// nivel solo aporta la sangría y la estructura de lista.
 	docxListChecklist
+	// docxListTask es la tarea que cuelga de una lista de viñetas.
+	docxListTask
 )
 
 // docxMaxListLevels es el máximo de niveles que admite una definición de
@@ -117,6 +119,10 @@ func (n *docxNumbering) xml(fontFamily string, step int) []byte {
 				// párrafo, alineada con la sangría del nivel.
 				fmt.Fprintf(&b, `<w:numFmt w:val="none"/><w:suff w:val="nothing"/><w:lvlText w:val=""/><w:lvlJc w:val="left"/>`)
 				fmt.Fprintf(&b, `<w:pPr><w:ind w:left="%d" w:hanging="0"/></w:pPr>`, docxListIndent(step/2, lvl))
+			case docxListTask:
+				// Igual, con la casilla en el lugar de la viñeta.
+				fmt.Fprintf(&b, `<w:numFmt w:val="none"/><w:suff w:val="nothing"/><w:lvlText w:val=""/><w:lvlJc w:val="left"/>`)
+				fmt.Fprintf(&b, `<w:pPr><w:ind w:left="%d" w:hanging="%d"/></w:pPr>`, left, hanging)
 			}
 			b.WriteString(`</w:lvl>`)
 		}
@@ -275,13 +281,32 @@ func (g *DOCXGenerator) renderPointItems(doc domain.Document, items []ast.PointI
 		level = docxMaxListLevels - 1
 	}
 	numID := g.addListDelim(docxListKindOf(listType), level, start, listType == "ordered" && docxParenDelimiter(items))
+	taskID := 0
 	for i := range items {
 		item := &items[i]
-		p, err := g.addListParagraph(doc, numID, level)
+		content, id := item.Content, numID
+		text, checked, task := item.TaskText()
+		if task = task && item.Task; task {
+			content = text
+			// La casilla toma el lugar de la viñeta. En una numerada va
+			// después del número, para no cortar la cuenta.
+			if docxListKindOf(listType) == docxListBullet {
+				if taskID == 0 {
+					taskID = g.addList(docxListTask, level, 1)
+				}
+				id = taskID
+			}
+		}
+		p, err := g.addListParagraph(doc, id, level)
 		if err != nil {
 			return err
 		}
-		if err := g.renderInlineMarkdown(p, item.Content); err != nil {
+		if task {
+			if err := g.addCheckbox(p, checked); err != nil {
+				return err
+			}
+		}
+		if err := g.renderInlineMarkdown(p, content); err != nil {
 			return err
 		}
 		if len(item.SubPoints) > 0 {
@@ -292,6 +317,24 @@ func (g *DOCXGenerator) renderPointItems(doc domain.Document, items []ast.PointI
 		}
 	}
 	return nil
+}
+
+// addCheckbox escribe la casilla de una tarea.
+func (g *DOCXGenerator) addCheckbox(p domain.Paragraph, checked bool) error {
+	r, err := p.AddRun()
+	if err != nil {
+		return err
+	}
+	checkbox := "☐ "
+	if checked {
+		checkbox = "☑ "
+	}
+	_ = r.SetText(checkbox)
+	if err := r.SetSize(g.parseSize(g.style.FontSizeBase)); err != nil {
+		return fmt.Errorf("invalid font size: %w", err)
+	}
+	_ = r.SetColor(g.parseColor(g.style.TextColor))
+	return r.SetFont(domain.Font{Name: g.style.FontFamily})
 }
 
 func (g *DOCXGenerator) renderChecklist(doc domain.Document, elem *ast.ChecklistElement) error {
@@ -314,20 +357,9 @@ func (g *DOCXGenerator) renderChecklistItems(doc domain.Document, items []ast.Ch
 		if err != nil {
 			return err
 		}
-		r, err := p.AddRun()
-		if err != nil {
+		if err := g.addCheckbox(p, item.Checked); err != nil {
 			return err
 		}
-		checkbox := "☐ "
-		if item.Checked {
-			checkbox = "☑ "
-		}
-		_ = r.SetText(checkbox)
-		if err := r.SetSize(g.parseSize(g.style.FontSizeBase)); err != nil {
-			return fmt.Errorf("invalid font size: %w", err)
-		}
-		_ = r.SetColor(g.parseColor(g.style.TextColor))
-		_ = r.SetFont(domain.Font{Name: g.style.FontFamily})
 		if err := g.renderInlineMarkdown(p, item.Content); err != nil {
 			return err
 		}
