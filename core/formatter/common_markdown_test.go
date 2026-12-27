@@ -305,3 +305,32 @@ func TestParsePresentation_NoCommonMarkdown(t *testing.T) {
 		t.Errorf("%s\nquiero:\n%s", got, want)
 	}
 }
+
+// Un aviso de GitHub es el bloque ::: que le corresponde.
+func TestFormatDocument_Alerts(t *testing.T) {
+	runMarkdownCases(t, []markdownCase{
+		{"los cinco tipos", "> [!NOTE]\n> a\n\n> [!TIP]\n> b\n\n> [!important]\n> c\n\n> [!WARNING]\n> d\n\n> [!CAUTION]\n> e\n",
+			"note \"a\" +0\ntip \"b\" +0\ninfo \"c\" +0\nwarning \"d\" +0\ndanger \"e\" +0",
+			":::note\na\n:::\n\n:::tip\nb\n:::\n\n:::info\nc\n:::\n\n:::warning\nd\n:::\n\n:::danger\ne\n:::\n"},
+		{"varios párrafos y lista", "> [!NOTE]\n>\n> uno\n>\n> - dos\n>   - tres\n>\n", "note \"uno\\n\\n- dos\\n  - tres\" +0", ":::note\nuno\n\n- dos\n  - tres\n:::\n"},
+		{"código", "> [!TIP]\n> uno\n> ```sh\n> ls\n> ```\n", "tip \"uno\\n```sh\\nls\\n```\" +2", ":::tip\nuno\n```sh\nls\n```\n:::\n"},
+		{"línea vacía antes", ">\n> [!NOTE]\n> a\n", "note \"a\" +0", ":::note\na\n:::\n"},
+		{"comentario sin cerrar", "> [!NOTE]\n> <!-- a\n\nb -->\n", "quote \"[!NOTE]\\n<!-- a\" \"\"\ntext0 \"b -->\"", "> [!NOTE]\n> <!-- a\n\nb -->\n"},
+		{"tipo desconocido", "> [!OTRO]\n> a\n", "quote \"[!OTRO]\\na\" \"\"", "> [!OTRO]\n> a\n"},
+		{"con texto en su línea", "> [!NOTE] a\n> b\n", "quote \"[!NOTE] a\\nb\" \"\"", "> [!NOTE] a\n> b\n"},
+		{"sin cuerpo", "> [!NOTE]\n", "quote \"[!NOTE]\" \"\"", "> [!NOTE]\n"},
+	})
+	// Un cuerpo que cerraría el bloque se queda como cita.
+	split := outline(parseMarkdown(t, "> [!NOTE]\n> a\n> :::\n> b\n\n> [!NOTE]\n> a\n> ---\n> b\n"))
+	if want := "quote \"[!NOTE]\\na\\n:::\\nb\" \"\"\nquote \"[!NOTE]\\na\\n---\\nb\" \"\""; split != want {
+		t.Errorf("%s\nquiero:\n%s", split, want)
+	}
+	doc := parseMarkdown(t, "uno\n\n> [!NOTE]\n> a\n> ### b\n")
+	block := doc.ContentBlocks[0].Elements[1].(*ast.SpecialBlockElement)
+	if line := block.Position.Line; line != 3 {
+		t.Errorf("el aviso está en la línea %d", line)
+	}
+	if line := block.Elements[1].GetPosition().Line; line != 5 {
+		t.Errorf("su encabezado está en la línea %d", line)
+	}
+}

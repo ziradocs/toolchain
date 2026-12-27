@@ -9,6 +9,7 @@ import (
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
+	"go.ziradocs.com/core/v2/internal/htmlcomment"
 )
 
 // QuoteParser maneja citas en bloque usando sintaxis Markdown (>)
@@ -238,6 +239,9 @@ func (p *QuoteParser) parseFlex(ctx *ParseContext, startIndex int, pos diagnosti
 		breaks = append(breaks, ctx.hardBreak(ctx.Lines[i]))
 		consumed++
 	}
+	if alert := parseAlert(ctx, startIndex, body); alert != nil {
+		return alert
+	}
 	// La base es la menor sangría del cuerpo: una primera línea de prosa más
 	// sangrada que la lista no debe aplanarla.
 	base := -1
@@ -304,4 +308,53 @@ func (p *QuoteParser) parseFlex(ctx *ParseContext, startIndex int, pos diagnosti
 		ConsumedLines: consumed,
 		Error:         nil,
 	}
+}
+
+// alertBlocks son los avisos de GitHub y el bloque ::: al que corresponde cada
+// uno.
+var alertBlocks = map[string]string{
+	"[!NOTE]":      "note",
+	"[!TIP]":       "tip",
+	"[!IMPORTANT]": "info",
+	"[!WARNING]":   "warning",
+	"[!CAUTION]":   "danger",
+}
+
+// parseAlert lee una cita de un documento que empieza con la línea [!NOTE] (o
+// uno de los otros cuatro tipos) como el bloque ::: que le corresponde. body
+// son sus líneas sin el ">". Devuelve nil si no es un aviso, o si su cuerpo no
+// cabe en el bloque (trae su propio "---" o ":::", o un comentario sin cerrar):
+// entonces es una cita.
+func parseAlert(ctx *ParseContext, startIndex int, body []string) *ParseResult {
+	if !ctx.DocumentMarkdown {
+		return nil
+	}
+	first := 0
+	for first < len(body)-1 && strings.TrimSpace(body[first]) == "" {
+		first++
+	}
+	kind, ok := alertBlocks[strings.ToUpper(strings.TrimSpace(body[first]))]
+	if !ok || strings.TrimSpace(strings.Join(body[first+1:], "")) == "" {
+		return nil
+	}
+	inner := ctx.nested()
+	inner.Lines = append(append([]string{":::" + kind}, body[first+1:]...), ":::")
+	comments := &htmlcomment.Index{}
+	for i, line := range inner.Lines {
+		if _, closed := comments.Block(inner.Lines, i); !closed && htmlcomment.Opens(strings.TrimSpace(line)) && !strings.Contains(line, "-->") {
+			return nil
+		}
+	}
+	inner.LineOffset += startIndex + first
+	inner.FenceIndex, inner.CommentIndex = nil, nil
+	result := (&SpecialBlockParser{}).Parse(inner, 0)
+	block, ok := result.Element.(*ast.SpecialBlockElement)
+	if !ok || result.Unclosed || result.ConsumedLines != len(inner.Lines) {
+		return nil
+	}
+	block.Position = ctx.Position(startIndex)
+	// Las líneas en blanco del principio y del final no son del aviso.
+	block.Content = strings.Trim(block.Content, "\n")
+	result.ConsumedLines = len(body)
+	return result
 }

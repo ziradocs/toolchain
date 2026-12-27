@@ -2033,6 +2033,20 @@ Special blocks provide structured content:
 | `highlight` | `::: highlight` | Highlighted content |
 | `code-group` | `::: code-group` | Grouped code blocks |
 
+In a DocLang document a GitHub alert, a quote whose first line is only its type,
+is one of these blocks. `[!NOTE]` is `note`, `[!TIP]` is `tip`, `[!IMPORTANT]` is
+`info`, `[!WARNING]` is `warning` and `[!CAUTION]` is `danger`, in any case.
+`doclang fmt` writes the `:::` form:
+
+```markdown
+> [!WARNING]
+> Back up the database first.
+```
+
+Any other type, a type with text on its line or with no body, and an alert whose
+body has a `:::` or `---` line that would end the block, stay a quote. In a
+presentation all of them are quotes, as before.
+
 A block ends at its own `:::` line. A block that is never closed takes
 everything up to the next `---`, the next `SLIDE`/`SECTION` at column 0, or the
 end of the file as its content, exactly as before; that is the `SPECIAL002`
