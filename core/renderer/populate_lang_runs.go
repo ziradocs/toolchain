@@ -9,6 +9,7 @@ import (
 
 	"go.ziradocs.com/core/v2/a11y"
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/inline"
 )
 
 // langSpanHTMLPattern extracts <span lang="xx">...</span> already
@@ -93,7 +94,7 @@ func PopulateLangRunsWithOptions(doc *ast.AST, variables map[string]interface{},
 		return
 	}
 	if opts.LiteralCode {
-		variables = withLiteralCode(variables)
+		variables = withLiteralCode(withDocument(variables, inline.Read(doc)))
 	}
 	for i := range doc.ContentBlocks {
 		populateContentBlockLangRuns(&doc.ContentBlocks[i], variables)
@@ -103,10 +104,9 @@ func PopulateLangRunsWithOptions(doc *ast.AST, variables map[string]interface{},
 // populateContentBlockLangRuns deliberately does not touch
 // block.Title/Heading/Subtitle/Kicker: ContentBlock has no LangRuns field to
 // hold them. Their *HTML carries the one-line inline Markdown
-// (BlockTitleHTML), so a [texto]{lang=xx} typed into a slide title does reach
+// (BlockTitleHTML), so a [texto]{lang=xx} typed into a title does reach
 // titleHTML as a <span lang>; exposing it as a LangRun too would need a new,
-// additive field on ContentBlock. In doclang
-// (InlineHTMLOptions.PlainBlockTitles) the span is never built at all.
+// additive field on ContentBlock.
 func populateContentBlockLangRuns(block *ast.ContentBlock, variables map[string]interface{}) {
 	for _, elem := range block.Elements {
 		populateElementLangRuns(elem, variables)
@@ -143,7 +143,7 @@ func populateElementLangRuns(element ast.Element, variables map[string]interface
 		text, marks := proseLineMarkdownVariables(elem.Text, headingVariables(variables))
 		// Las marcas de los valores se deshacen en el Text de cada run, como
 		// texto: el backtick y el salto de línea vuelven como tales.
-		elem.LangRuns, elem.DiscardedLangRuns = extractLangRuns(HeadingHTML(elem.Level, text, elem.Anchor), true, variables)
+		elem.LangRuns, elem.DiscardedLangRuns = extractLangRuns(headingHTML(elem.Level, text, elem.Anchor, isDocument(variables)), true, variables)
 		for i := range elem.LangRuns {
 			elem.LangRuns[i].Text = marks.text(elem.LangRuns[i].Text)
 		}
@@ -354,7 +354,15 @@ func extractLangRunsFromMarkdownIn(content string, variables map[string]interfac
 		// Los escapes de delimitador (`\*`, `\=`, `\~`) se resuelven como en
 		// el HTML, que muestra `x*y` para `[x\*y]{lang=en}`; dentro de un
 		// code span la barra se queda, también como en el HTML.
-		text, tag := unescapeDelimitersOutsideCode(marks.text(content[m[2]:m[3]])), content[m[4]:m[5]]
+		text, tag := marks.text(content[m[2]:m[3]]), content[m[4]:m[5]]
+		if isDocument(variables) {
+			if oddBackslashes(content[:m[0]]) || oddBackslashes(content[:m[3]]) {
+				continue // `\[a]{lang=en}` es texto, también en el HTML
+			}
+			text = inline.Plain(text)
+		} else {
+			text = unescapeDelimitersOutsideCode(text)
+		}
 		if !a11y.IsValidLangTag(tag) {
 			discarded = append(discarded, ast.LangRun{Text: text, Lang: tag})
 			continue

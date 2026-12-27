@@ -56,7 +56,7 @@ func TestDocumentFootnotes(t *testing.T) {
 		{"formato", "**a[^1]** *[^1]b* [rojo[^1]]{.danger}\n\n[^1]: N.\n", []string{
 			"<strong>a" + link("1", 1) + "</strong>", "<em>" + link("1-2", 1) + "b</em>", "rojo" + link("1-3", 1) + "</span>"}, nil},
 		{"literales", "`[^1]` ``x ` [^1]`` ![a [^1] b](a.png) ![^1](b.png) [^1]{.danger} a[^1]\n\n[^1]: Ver [^1].\n", []string{
-			"<code>[^1]</code> <code>x ` [^1]</code> ![a [^1] b](a.png)", `alt="^1"`, "^1</span>", "a" + link("1", 1), "<p>Ver [^1]. <a"}, []string{"fnref:1-2"}},
+			"<code>[^1]</code> <code>x ` [^1]</code> ", `alt="a [^1] b"`, `alt="^1"`, "^1</span>", "a" + link("1", 1), "<p>Ver [^1]. <a"}, []string{"fnref:1-2"}},
 		{"sin pareja", "A[^1] [^2] [^abc] [^0-9]+.\n\n[^1]: Uno.\n[^1]: Dos.\n\n[^3]: Tres.\n", []string{
 			"A" + link("1", 1) + " [^2] [^abc] [^0-9]+.", "<p>[^1]: Dos.</p>", "<p>[^3]: Tres.</p>"}, nil},
 		{"variables", "---\nvariables:\n  v: \"[^1] `\"\n  w: valor\n---\n\nA[^1] {{v}}.\n\n[^1]: N {{w}} \\ref{fig:a}.\n", []string{

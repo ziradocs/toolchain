@@ -310,43 +310,31 @@ func TestLiteralCode_SectionTitles(t *testing.T) {
 		return doc
 	}
 	for _, literal := range []bool{true, false} {
+		code := "X"
+		if literal {
+			code = "{{title}}"
+		}
 		doc := build()
 		out := GenerateDocumentHTML(doc, DocumentHTMLOptions{TOC: true}, &RenderContext{LiteralCode: literal})
-		want := "Uno X `X`"
-		if literal {
-			want = "Uno X `{{title}}`"
-		}
-		h1 := regexp.MustCompile(`<h1 id="([^"]*)">` + regexp.QuoteMeta(EscapeHTML(want)) + `</h1>`).FindStringSubmatch(out)
+		wantTitle, wantHeading := "Uno X <code>"+code+"</code>", "Portada X <code>"+code+"</code>"
+		h1 := regexp.MustCompile(`<h1 id="([^"]*)">` + regexp.QuoteMeta(wantTitle) + `</h1>`).FindStringSubmatch(out)
 		if h1 == nil {
-			t.Fatalf("literal=%v: no <h1> with %q:\n%s", literal, want, out)
+			t.Fatalf("literal=%v: no <h1> with %q", literal, wantTitle)
 		}
-		if !strings.Contains(out, `<a href="#`+h1[1]+`">`+EscapeHTML(want)+`</a>`) {
+		if !strings.Contains(out, `<a href="#`+h1[1]+`">Uno X `+code+`</a>`) {
 			t.Errorf("literal=%v: the TOC entry must link to the h1 id %q", literal, h1[1])
 		}
 
-		// El <h1> de doclang escribe el título escapado, sin Markdown; doclang
-		// pobla el AST con PlainBlockTitles para que TitleHTML lo describa.
-		doc = build()
-		PopulateInlineHTMLWithOptions(doc, vars, InlineHTMLOptions{LiteralCode: literal, PlainBlockTitles: true})
-		wantTitle, wantHeading := "Uno X `X`", "Portada X `X`"
-		if literal {
-			wantTitle, wantHeading = "Uno X `{{title}}`", "Portada X `{{title}}`"
-		}
-		if doc.ContentBlocks[1].TitleHTML != wantTitle || doc.ContentBlocks[0].HeadingHTML != wantHeading {
-			t.Errorf("literal=%v: TitleHTML %q HeadingHTML %q", literal, doc.ContentBlocks[1].TitleHTML, doc.ContentBlocks[0].HeadingHTML)
-		}
-
-		// Sin PlainBlockTitles (slidelang) el título lleva el Markdown de una
-		// línea, y la opción de código literal sigue decidiendo qué se
-		// sustituye dentro del code span.
-		doc = build()
-		PopulateInlineHTMLWithOptions(doc, vars, InlineHTMLOptions{LiteralCode: literal})
-		wantTitle, wantHeading = "Uno X <code>X</code>", "Portada X <code>X</code>"
-		if literal {
-			wantTitle, wantHeading = "Uno X <code>{{title}}</code>", "Portada X <code>{{title}}</code>"
-		}
-		if doc.ContentBlocks[1].TitleHTML != wantTitle || doc.ContentBlocks[0].HeadingHTML != wantHeading {
-			t.Errorf("literal=%v, slide titles: TitleHTML %q HeadingHTML %q", literal, doc.ContentBlocks[1].TitleHTML, doc.ContentBlocks[0].HeadingHTML)
+		for _, plain := range []bool{true, false} {
+			doc = build()
+			PopulateInlineHTMLWithOptions(doc, vars, InlineHTMLOptions{LiteralCode: literal, PlainBlockTitles: plain})
+			title, heading := wantTitle, wantHeading
+			if plain && !literal {
+				title, heading = "Uno X `X`", "Portada X `X`"
+			}
+			if doc.ContentBlocks[1].TitleHTML != title || doc.ContentBlocks[0].HeadingHTML != heading {
+				t.Errorf("literal=%v, plain=%v: TitleHTML %q HeadingHTML %q", literal, plain, doc.ContentBlocks[1].TitleHTML, doc.ContentBlocks[0].HeadingHTML)
+			}
 		}
 	}
 }

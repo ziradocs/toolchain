@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/inline"
 	"go.ziradocs.com/core/v2/internal/footnote"
 )
 
@@ -35,11 +36,10 @@ type InlineHTMLOptions struct {
 	LiteralCode bool
 	// PlainBlockTitles deja title/heading/subtitle/kicker de cada
 	// ContentBlock como texto plano: {{variables}} sustituidas y todo
-	// escapado, sin Markdown. Es lo que pinta doclang, que escribe el título
-	// de una sección escapado en el <h1>, el TOC y el anchor; doclang la
-	// activa para que su titleHTML describa ese HTML. Sin la opción esos
-	// campos llevan el Markdown inline de una línea, como un encabezado `##`:
-	// es lo que pinta slidelang en el encabezado de un slide.
+	// escapado, sin Markdown. Sin la opción esos campos llevan el Markdown
+	// inline de una línea, como un encabezado `##`. En un documento
+	// (LiteralCode) no cambia nada: el <h1> de una sección se dibuja con su
+	// Markdown, y titleHTML lo describe.
 	PlainBlockTitles bool
 	// BlockProse arma la prosa de un ":::bloque" como la dibuja
 	// RenderElementToHTML: el contentHTML de un SpecialBlockElement y el de
@@ -74,10 +74,10 @@ func PopulateInlineHTMLWithOptions(doc *ast.AST, variables map[string]interface{
 		return
 	}
 	if opts.LiteralCode {
-		variables = withLiteralCode(variables)
+		variables = withLiteralCode(withDocument(variables, inline.Read(doc)))
 	}
 	blockLine := BlockTitleHTML
-	if opts.PlainBlockTitles {
+	if opts.PlainBlockTitles && !isDocument(variables) {
 		blockLine = proseLineVariablesSecure
 	}
 	for i := range doc.ContentBlocks {
@@ -128,7 +128,7 @@ func BlockTitleHTML(text string, variables map[string]interface{}) string {
 		return ""
 	}
 	source, marks := proseLineMarkdownVariables(text, variables)
-	return marks.html(ProcessInlineMarkdownSecureLine(source))
+	return marks.html(lineHTML(source, isDocument(variables)))
 }
 
 func populateContentBlockHTML(block *ast.ContentBlock, variables map[string]interface{}, blockLine func(string, map[string]interface{}) string) {
@@ -144,6 +144,11 @@ func populateContentBlockHTML(block *ast.ContentBlock, variables map[string]inte
 	block.KickerHTML = blockLine(block.Kicker, line)
 	for _, elem := range block.Elements {
 		populateElementHTML(elem, variables)
+		if isDocument(variables) && inline.IsDefinition(elem) {
+			// `[x]: destino` no se dibuja.
+			elem.(*ast.TextElement).ContentHTML = ""
+			continue
+		}
 		// Una nota de documento con varios párrafos (`[^x]: texto`): su
 		// contentHTML es contenido de un <p>, así que los separa <br><br>.
 		if t, ok := elem.(*ast.TextElement); ok && !t.IsRawHTML {
@@ -185,7 +190,7 @@ func populateElementHTML(element ast.Element, variables map[string]interface{}) 
 		// {{variables}} primero y después el Markdown inline de una línea,
 		// para que el filtro de esquemas vea el destino ya sustituido.
 		text, marks := proseLineMarkdownVariables(elem.Text, headingVariables(variables))
-		elem.TextHTML = marks.html(ProcessInlineMarkdownSecureLine(text))
+		elem.TextHTML = marks.html(lineHTML(text, isDocument(variables)))
 
 	case *ast.PointsElement:
 		for i := range elem.Items {
@@ -260,21 +265,21 @@ func populateElementHTML(element ast.Element, variables map[string]interface{}) 
 	case *ast.CodeGroupElement:
 		for i := range elem.CodeBlocks {
 			block := &elem.CodeBlocks[i]
-			block.LabelHTML = EscapeHTML(proseLineVariables(block.Label, variables))
+			block.LabelHTML = substituteLineSecure(block.Label, variables)
 			block.ContentHTML = EscapeHTML(codeBody(block.Content, variables))
 		}
 
 	case *ast.MermaidElement:
-		elem.TitleHTML = proseLineVariablesSecure(elem.Title, variables)
+		elem.TitleHTML = substituteLineSecure(elem.Title, variables)
 
 	case *ast.PlantUMLElement:
-		elem.TitleHTML = proseLineVariablesSecure(elem.Title, variables)
+		elem.TitleHTML = substituteLineSecure(elem.Title, variables)
 
 	case *ast.ChartElement:
-		elem.TitleHTML = proseLineVariablesSecure(elem.Title, variables)
+		elem.TitleHTML = substituteLineSecure(elem.Title, variables)
 
 	case *ast.MapElement:
-		elem.TitleHTML = proseLineVariablesSecure(elem.Title, variables)
+		elem.TitleHTML = substituteLineSecure(elem.Title, variables)
 
 	case *ast.MathElement:
 		// Content es LaTeX crudo (fuente de fórmula, no prosa) — mismo no-goal

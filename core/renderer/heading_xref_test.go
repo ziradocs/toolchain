@@ -78,7 +78,7 @@ func TestHeadingVariables_AfterXrefMatchParagraphText(t *testing.T) {
 			t.Errorf("el documento contiene %q", bad)
 		}
 	}
-	if n := strings.Count(html, `<a href="https://ok.example/p">doc</a>`); n < 3 {
-		t.Errorf("el enlace con variable aparece %d veces, quería al menos 3 (párrafo, <h2> y TOC)", n)
+	if n := strings.Count(html, `<a href="https://ok.example/p">doc</a>`); n < 2 {
+		t.Errorf("el enlace con variable aparece %d veces, quería al menos 2 (párrafo y <h2>)", n)
 	}
 }

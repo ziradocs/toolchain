@@ -10,7 +10,7 @@ import (
 
 // La prosa con listas escapa el HTML del autor igual que el camino de siempre.
 func TestProseWithListsEscapes(t *testing.T) {
-	got := renderProseWithLists("<b>x</b>\n- <script>a</script>\n  1. **b**", true)
+	got := renderProseWithLists("<b>x</b>\n- <script>a</script>\n  1. **b**", true, false)
 	if strings.Contains(got, "<script>") || strings.Contains(got, "<b>x") {
 		t.Fatalf("unescaped author HTML: %s", got)
 	}
@@ -24,15 +24,15 @@ func TestProseWithListsEscapes(t *testing.T) {
 // un item es texto de ese item; y un tabulador sangra a la parada de 4.
 func TestProseListsInQuotesAndCallouts(t *testing.T) {
 	for _, line := range []string{"  ```go", "  $$x^2$$", "  ---", "  <<chart: bar>>", "  # h"} {
-		got := renderProseWithLists("- a\n"+line, true)
+		got := renderProseWithLists("- a\n"+line, true, false)
 		if !strings.Contains(got, "<ul><li>a</li></ul>") {
 			t.Errorf("%q joined the item: %s", line, got)
 		}
 	}
-	if got := renderProseWithLists("- a\n  1998. el año", true); got != "<ul><li>a 1998. el año</li></ul>" {
+	if got := renderProseWithLists("- a\n  1998. el año", true, false); got != "<ul><li>a 1998. el año</li></ul>" {
 		t.Errorf("ordinal: %s", got)
 	}
-	if got := renderProseWithLists("- a\n\t- b", true); got != "<ul><li>a<ul><li>b</li></ul></li></ul>" {
+	if got := renderProseWithLists("- a\n\t- b", true, false); got != "<ul><li>a<ul><li>b</li></ul></li></ul>" {
 		t.Errorf("tab: %s", got)
 	}
 }

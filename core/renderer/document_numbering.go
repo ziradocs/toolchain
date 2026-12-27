@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/inline"
 )
 
 // NumberedSections dice, por índice de doc.ContentBlocks, qué bloques son
@@ -40,6 +41,7 @@ func NumberedSections(doc *ast.AST) []bool {
 	sections := 0
 	for i, block := range doc.ContentBlocks {
 		title, numbered := block.SectionTitle()
+		title = inline.StripComments(title, inline.Line)
 		out[i] = title != "" && (numbered || headingIsSection(doc, title))
 		if out[i] {
 			sections++
@@ -70,7 +72,7 @@ func headingIsSection(doc *ast.AST, heading string) bool {
 	if variables == nil {
 		variables = make(map[string]interface{})
 	}
-	variables = headingVariables(withLiteralCode(variables))
+	variables = headingVariables(withLiteralCode(withDocument(variables, nil)))
 	return TitleKey(proseLineVariables(heading, variables)) != TitleKey(proseLineVariables(fm.Title, variables))
 }
 

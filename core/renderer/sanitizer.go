@@ -334,12 +334,12 @@ func SanitizeCSSCustomProperty(name, value string) (safeValue string, ok bool) {
 // ProcessInlineMarkdownSecure procesa formato Markdown inline con sanitización
 // Esta versión escapa HTML antes de procesar markdown para prevenir XSS
 func ProcessInlineMarkdownSecure(text string) string {
-	// Primero escapar HTML para prevenir inyección
-	text = EscapeHTML(text)
+	return inlineLines(strings.Split(text, "\n"), ProcessInlineMarkdownSecureLine)
+}
 
-	// Ahora procesar formatos Markdown (que insertarán tags HTML seguros)
-	// Procesar listas con viñetas (- item)
-	lines := strings.Split(text, "\n")
+// inlineLines arma el HTML de unas líneas de prosa. format es el Markdown en
+// línea de una de ellas, sin escapar.
+func inlineLines(lines []string, format func(line string) string) string {
 	var processedLines []string
 
 	for _, line := range lines {
@@ -348,12 +348,10 @@ func ProcessInlineMarkdownSecure(text string) string {
 		// Procesar listas con viñetas
 		if strings.HasPrefix(trimmed, "- ") {
 			item := strings.TrimSpace(trimmed[2:]) // Remover "- "
-			item = ProcessInlineMarkdownFormatsSecure(item)
-			processedLines = append(processedLines, "<li>"+item+"</li>")
+			processedLines = append(processedLines, "<li>"+format(item)+"</li>")
 		} else if trimmed != "" {
 			// Procesar líneas normales
-			processed := ProcessInlineMarkdownFormatsSecure(trimmed)
-			processedLines = append(processedLines, processed)
+			processedLines = append(processedLines, format(trimmed))
 		} else {
 			// Línea vacía
 			processedLines = append(processedLines, "")
@@ -418,12 +416,18 @@ func ProcessInlineMarkdownSecureLine(text string) string {
 // A diferencia de ProcessInlineMarkdownSecureLine (pensada para texto de una
 // sola línea), esta SÍ preserva "\n" como "<br>".
 func ProcessInlineMarkdownSecureMultiline(text string) string {
-	text = EscapeHTML(text)
+	return multilineHTML(text, false)
+}
+
+func multilineHTML(text string, document bool) string {
 	lines := strings.Split(text, "\n")
+	if document {
+		lines = documentLines(lines)
+	}
 
 	var result strings.Builder
 	for i, line := range lines {
-		result.WriteString(ProcessInlineMarkdownFormatsSecure(strings.TrimSpace(line)))
+		result.WriteString(lineHTML(strings.TrimSpace(line), document))
 		if i < len(lines)-1 {
 			result.WriteString("<br>")
 		}
@@ -589,117 +593,7 @@ func processInlineFormats(text string, record func(InlineLink)) string {
 	// escondidos, así que ahí la barra se queda como está.
 	text = escapeInlineDelimiters(text)
 
-	// Procesar resaltado ==texto== -> <mark>texto</mark>
-	text = replaceFormat(inlineHighlightPattern, text, `<mark>$1</mark>`, 1)
-
-	// Procesar tachado ~~texto~~ -> <del>texto</del>
-	text = replaceFormat(inlineStrikethroughPattern, text, `<del>$1</del>`, 1)
-
-	// Procesar negrita+cursiva ***texto*** -> <strong><em>texto</em></strong>
-	// Debe correr ANTES de negrita/cursiva por separado: de lo contrario
-	// negrita (no-greedy **texto**) consume "**texto**" de "***texto***"
-	// dejando un "*" suelto, y luego cursiva envuelve ese "*" sobrante junto
-	// con el "</strong>" ya emitido, produciendo un anidado cruzado
-	// <strong><em>texto</strong></em> en vez de anidado válido (issue #101).
-	// El patrón exige un carácter de contexto (o inicio/fin de texto) sin
-	// "*" a cada lado del delimitador: sin esto, una racha de 4+ asteriscos
-	// (p.ej. "****texto****") consumía solo 3 de cada lado, dejando un "*"
-	// suelto que las pasadas de negrita/cursiva de más abajo re-envolvían
-	// alrededor del HTML ya emitido, produciendo un anidado roto. Con el
-	// contexto exigido, una racha de 4+ no matchea aquí y cae exactamente al
-	// mismo comportamiento pre-existente (ya en main antes de este fix) que
-	// ya tenían negrita/cursiva para ese caso límite.
-	text = replaceFormat(inlineBoldItalicPattern, text, `$1<strong><em>$2</em></strong>$3`, 2)
-
-	// Procesar negrita-con-cursiva-anidada-al-final **texto *anidado*** ->
-	// <strong>texto <em>anidado</em></strong> (issue #173; ver comentario en
-	// la declaración de inlineNestedItalicInBoldPattern). Debe correr ANTES
-	// que negrita genérica, por la misma razón que el patrón de arriba.
-	text = replaceFormat(inlineNestedItalicInBoldPattern, text, `$1<strong>$2<em>$3</em></strong>$4`, 2, 3)
-
-	// La simétrica: una negrita que abre con una cursiva pegada,
-	// ***texto* resto** -> <strong><em>texto</em> resto</strong>. Desde que
-	// una negrita no abre con otro "*" pegado, la negrita genérica de abajo
-	// abría en el segundo asterisco y la cursiva cerraba cruzándose
-	// (<em><strong>texto</em> resto</strong>).
-	text = replaceFormat(inlineLeadingItalicInBoldPattern, text, `$1<strong><em>$2</em>$3</strong>$4`, 2, 3)
-
-	// Procesar negritas **texto** -> <strong>texto</strong>
-	text = replaceFormat(inlineBoldPattern, text, `<strong>$1</strong>`, 1)
-
-	// Procesar cursivas *texto* -> <em>texto</em>
-	// La captura exige contenido no vacío y sin '*': un "**" residual (p.ej.
-	// una negrita sin cerrar que el regex de arriba no consumió) no debe
-	// producir un <em></em> vacío en el HTML generado (issue #12e1).
-	text = replaceFormat(inlineItalicPattern, text, `<em>$1</em>`, 1)
-
-	// Procesar spans con clase [contenido]{.token} -> tag fijo de la allowlist.
-	// Corre DESPUÉS de negrita/cursiva/código (para que el contenido interno ya
-	// lleve esos formatos aplicados: [**bold** text]{.danger} conserva la
-	// negrita) y ANTES del enlace: si un enlace queda DENTRO del contenido de un
-	// span ([ver [aquí](url)]{.info}), el "[^\]]+" del span se detiene en el
-	// primer "]", el span no matchea, y el enlace se procesa normal dejando los
-	// corchetes literales — una degradación inerte, preferible al anidado roto
-	// <a>…<span>…</a></span> que produciría correr el span DESPUÉS del enlace.
-	// El token se valida contra la allowlist FIJA inlineSpanTokens; en un miss
-	// se devuelve el match intacto (ya escapado), nunca una clase arbitraria.
-	text = inlineSpanPattern.ReplaceAllStringFunc(text, func(match string) string {
-		submatches := inlineSpanPattern.FindStringSubmatch(match)
-		if len(submatches) < 3 {
-			return match
-		}
-		content := submatches[1]
-		token := submatches[2]
-		// issue #63 code review finding #8: content puede cruzar el tag de
-		// una pasada anterior (p.ej. "**[a**]{.danger}" — el "**" de cierre
-		// cae DENTRO de los corchetes) — ver bracketContentTagsBalanced.
-		if !bracketContentTagsBalanced(content) {
-			return match
-		}
-		tags, ok := inlineSpanTokens[token]
-		if !ok {
-			// Token fuera de la allowlist: dejar el texto literal, sin inyectar.
-			return match
-		}
-		return tags[0] + content + tags[1]
-	})
-
-	// Procesar spans de idioma [contenido]{lang=fr} -> <span lang="fr">contenido</span>
-	// (issue #63). Corre DESPUÉS del span de clase (mismo razonamiento: el
-	// contenido interno ya lleva bold/italic/code aplicados) y ANTES del
-	// enlace (mismo razonamiento de degradación inerte que el span de clase).
-	//
-	// A diferencia de inlineSpanTokens (un mapa fijo cuyo propósito explícito
-	// es que el token capturado NUNCA llegue al HTML, solo se use como clave),
-	// acá el valor SÍ tiene que llegar a la salida — no hay forma de marcar
-	// "este pasaje está en francés" sin escribir "fr" en algún lado. Eso
-	// invierte el invariante que el resto de este archivo sostiene, así que
-	// la defensa se mueve a la validación en vez de a la indirección: el tag
-	// capturado se exige contra a11y.IsValidLangTag (BCP 47 sintáctico —
-	// ^[a-zA-Z]{2,8}(-[a-zA-Z0-9]{2,8})*$, ASCII puro por clases explícitas
-	// para bloquear homoglifos Unicode, ver su doc comment) ANTES de
-	// interpolarlo, más EscapeHTMLAttribute como defensa en profundidad. Un
-	// tag que no pasa el validador (p.ej. "es_MX", o el mismo "eſ" con el
-	// homoglifo de "s" larga) degrada a texto literal — mismo comportamiento
-	// que un miss de la allowlist del span de clase.
-	text = InlineLangSpanPattern.ReplaceAllStringFunc(text, func(match string) string {
-		submatches := InlineLangSpanPattern.FindStringSubmatch(match)
-		if len(submatches) < 3 {
-			return match
-		}
-		content := submatches[1]
-		tag := submatches[2]
-		// issue #63 code review finding #8: mismo chequeo que la pasada de
-		// span de clase — ver bracketContentTagsBalanced.
-		if !bracketContentTagsBalanced(content) {
-			return match
-		}
-		if !a11y.IsValidLangTag(tag) {
-			// Tag fuera de forma BCP 47: dejar el texto literal, sin inyectar.
-			return match
-		}
-		return `<span lang="` + EscapeHTMLAttribute(tag) + `">` + content + `</span>`
-	})
+	text = inlineFormats(text)
 
 	text = restoreLinkDestinations(text, destinations)
 
@@ -850,6 +744,126 @@ func processInlineFormats(text string, record func(InlineLink)) string {
 			return "<code>" + codeSpans[idx] + "</code>"
 		})
 	}
+
+	return text
+}
+
+// inlineFormats son las pasadas de formato, en orden: resaltado, tachado,
+// negrita, cursiva y los spans de clase y de idioma. text llega escapado, con el
+// código y los destinos detrás de centinelas. Las comparten las presentaciones
+// (processInlineFormats) y los documentos (documentInline).
+func inlineFormats(text string) string {
+	// Procesar resaltado ==texto== -> <mark>texto</mark>
+	text = replaceFormat(inlineHighlightPattern, text, `<mark>$1</mark>`, 1)
+
+	// Procesar tachado ~~texto~~ -> <del>texto</del>
+	text = replaceFormat(inlineStrikethroughPattern, text, `<del>$1</del>`, 1)
+
+	// Procesar negrita+cursiva ***texto*** -> <strong><em>texto</em></strong>
+	// Debe correr ANTES de negrita/cursiva por separado: de lo contrario
+	// negrita (no-greedy **texto**) consume "**texto**" de "***texto***"
+	// dejando un "*" suelto, y luego cursiva envuelve ese "*" sobrante junto
+	// con el "</strong>" ya emitido, produciendo un anidado cruzado
+	// <strong><em>texto</strong></em> en vez de anidado válido (issue #101).
+	// El patrón exige un carácter de contexto (o inicio/fin de texto) sin
+	// "*" a cada lado del delimitador: sin esto, una racha de 4+ asteriscos
+	// (p.ej. "****texto****") consumía solo 3 de cada lado, dejando un "*"
+	// suelto que las pasadas de negrita/cursiva de más abajo re-envolvían
+	// alrededor del HTML ya emitido, produciendo un anidado roto. Con el
+	// contexto exigido, una racha de 4+ no matchea aquí y cae exactamente al
+	// mismo comportamiento pre-existente (ya en main antes de este fix) que
+	// ya tenían negrita/cursiva para ese caso límite.
+	text = replaceFormat(inlineBoldItalicPattern, text, `$1<strong><em>$2</em></strong>$3`, 2)
+
+	// Procesar negrita-con-cursiva-anidada-al-final **texto *anidado*** ->
+	// <strong>texto <em>anidado</em></strong> (issue #173; ver comentario en
+	// la declaración de inlineNestedItalicInBoldPattern). Debe correr ANTES
+	// que negrita genérica, por la misma razón que el patrón de arriba.
+	text = replaceFormat(inlineNestedItalicInBoldPattern, text, `$1<strong>$2<em>$3</em></strong>$4`, 2, 3)
+
+	// La simétrica: una negrita que abre con una cursiva pegada,
+	// ***texto* resto** -> <strong><em>texto</em> resto</strong>. Desde que
+	// una negrita no abre con otro "*" pegado, la negrita genérica de abajo
+	// abría en el segundo asterisco y la cursiva cerraba cruzándose
+	// (<em><strong>texto</em> resto</strong>).
+	text = replaceFormat(inlineLeadingItalicInBoldPattern, text, `$1<strong><em>$2</em>$3</strong>$4`, 2, 3)
+
+	// Procesar negritas **texto** -> <strong>texto</strong>
+	text = replaceFormat(inlineBoldPattern, text, `<strong>$1</strong>`, 1)
+
+	// Procesar cursivas *texto* -> <em>texto</em>
+	// La captura exige contenido no vacío y sin '*': un "**" residual (p.ej.
+	// una negrita sin cerrar que el regex de arriba no consumió) no debe
+	// producir un <em></em> vacío en el HTML generado (issue #12e1).
+	text = replaceFormat(inlineItalicPattern, text, `<em>$1</em>`, 1)
+
+	// Procesar spans con clase [contenido]{.token} -> tag fijo de la allowlist.
+	// Corre DESPUÉS de negrita/cursiva/código (para que el contenido interno ya
+	// lleve esos formatos aplicados: [**bold** text]{.danger} conserva la
+	// negrita) y ANTES del enlace: si un enlace queda DENTRO del contenido de un
+	// span ([ver [aquí](url)]{.info}), el "[^\]]+" del span se detiene en el
+	// primer "]", el span no matchea, y el enlace se procesa normal dejando los
+	// corchetes literales — una degradación inerte, preferible al anidado roto
+	// <a>…<span>…</a></span> que produciría correr el span DESPUÉS del enlace.
+	// El token se valida contra la allowlist FIJA inlineSpanTokens; en un miss
+	// se devuelve el match intacto (ya escapado), nunca una clase arbitraria.
+	text = inlineSpanPattern.ReplaceAllStringFunc(text, func(match string) string {
+		submatches := inlineSpanPattern.FindStringSubmatch(match)
+		if len(submatches) < 3 {
+			return match
+		}
+		content := submatches[1]
+		token := submatches[2]
+		// issue #63 code review finding #8: content puede cruzar el tag de
+		// una pasada anterior (p.ej. "**[a**]{.danger}" — el "**" de cierre
+		// cae DENTRO de los corchetes) — ver bracketContentTagsBalanced.
+		if !bracketContentTagsBalanced(content) {
+			return match
+		}
+		tags, ok := inlineSpanTokens[token]
+		if !ok {
+			// Token fuera de la allowlist: dejar el texto literal, sin inyectar.
+			return match
+		}
+		return tags[0] + content + tags[1]
+	})
+
+	// Procesar spans de idioma [contenido]{lang=fr} -> <span lang="fr">contenido</span>
+	// (issue #63). Corre DESPUÉS del span de clase (mismo razonamiento: el
+	// contenido interno ya lleva bold/italic/code aplicados) y ANTES del
+	// enlace (mismo razonamiento de degradación inerte que el span de clase).
+	//
+	// A diferencia de inlineSpanTokens (un mapa fijo cuyo propósito explícito
+	// es que el token capturado NUNCA llegue al HTML, solo se use como clave),
+	// acá el valor SÍ tiene que llegar a la salida — no hay forma de marcar
+	// "este pasaje está en francés" sin escribir "fr" en algún lado. Eso
+	// invierte el invariante que el resto de este archivo sostiene, así que
+	// la defensa se mueve a la validación en vez de a la indirección: el tag
+	// capturado se exige contra a11y.IsValidLangTag (BCP 47 sintáctico —
+	// ^[a-zA-Z]{2,8}(-[a-zA-Z0-9]{2,8})*$, ASCII puro por clases explícitas
+	// para bloquear homoglifos Unicode, ver su doc comment) ANTES de
+	// interpolarlo, más EscapeHTMLAttribute como defensa en profundidad. Un
+	// tag que no pasa el validador (p.ej. "es_MX", o el mismo "eſ" con el
+	// homoglifo de "s" larga) degrada a texto literal — mismo comportamiento
+	// que un miss de la allowlist del span de clase.
+	text = InlineLangSpanPattern.ReplaceAllStringFunc(text, func(match string) string {
+		submatches := InlineLangSpanPattern.FindStringSubmatch(match)
+		if len(submatches) < 3 {
+			return match
+		}
+		content := submatches[1]
+		tag := submatches[2]
+		// issue #63 code review finding #8: mismo chequeo que la pasada de
+		// span de clase — ver bracketContentTagsBalanced.
+		if !bracketContentTagsBalanced(content) {
+			return match
+		}
+		if !a11y.IsValidLangTag(tag) {
+			// Tag fuera de forma BCP 47: dejar el texto literal, sin inyectar.
+			return match
+		}
+		return `<span lang="` + EscapeHTMLAttribute(tag) + `">` + content + `</span>`
+	})
 
 	return text
 }
@@ -1455,7 +1469,7 @@ func ProcessTextWithVariablesAndMarkdownSecure(text string, variables map[string
 	// literal, ver proseVariables)
 	processed, marks := proseVariables(text, variables)
 	// Luego procesar formato Markdown de forma segura
-	return marks.html(ProcessInlineMarkdownSecure(processed))
+	return marks.html(proseHTML(strings.Split(processed, "\n"), isDocument(variables)))
 }
 
 // cssValueBalanced recorre un valor CSS como lo tokeniza el navegador, lo

@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"go.ziradocs.com/core/v2/inline"
 )
 
 // literalCodeMarker es el valor que marca un mapa de variables con la opción de
@@ -26,10 +28,10 @@ const literalCodeKey = "\xffliteral-code"
 // código literal. La opción viaja así con el mapa por todas las funciones de
 // render y de población del AST, sin cambiar sus firmas: las que sustituyen
 // prosa (proseVariables y sus variantes) y cuerpos de código (codeBody) la
-// consultan. Un mapa nil queda nil: sin variables no se sustituye nada y todo
-// ya es literal.
+// consultan. La marca va aunque no haya variables: también dice que el texto es
+// de un documento (isDocument).
 func withLiteralCode(variables map[string]interface{}) map[string]interface{} {
-	if variables == nil || isLiteralCode(variables) {
+	if isLiteralCode(variables) {
 		return variables
 	}
 	marked := make(map[string]interface{}, len(variables)+1)
@@ -73,6 +75,17 @@ const (
 	layoutLists
 )
 
+// kind es el layout como lo nombra el paquete inline.
+func (l proseLayout) kind() inline.Kind {
+	switch l {
+	case layoutWhole:
+		return inline.Line
+	case layoutLists:
+		return inline.Prose
+	}
+	return inline.Lines
+}
+
 // proseVariables prepara un texto de prosa que después pasa por
 // ProcessInlineMarkdownSecure (línea por línea): sustituye `{{nombre}}` y
 // devuelve también las marcas que hay que deshacer en el HTML que salga de ese
@@ -107,8 +120,17 @@ func proseListVariables(text string, variables map[string]interface{}) (string, 
 // proseLineVariables sustituye `{{nombre}}` en un campo de texto plano de una
 // línea (un título de sección, el alt o el caption de una imagen) que se
 // escribe sin Markdown: con la opción de código literal, fuera de sus code
-// spans. Sin la opción es ProcessVariables.
+// spans. Sin la opción es ProcessVariables. En un documento sale además como lo
+// muestra inline.Plain: sin comentarios y con sus entidades y escapes resueltos.
 func proseLineVariables(text string, variables map[string]interface{}) string {
+	if isDocument(variables) {
+		return inline.Plain(substituteLine(inline.StripComments(text, inline.Line), variables))
+	}
+	return substituteLine(text, variables)
+}
+
+// substituteLine sustituye las {{variables}} de proseLineVariables.
+func substituteLine(text string, variables map[string]interface{}) string {
 	if !isLiteralCode(variables) || !strings.Contains(text, "{{") {
 		return ProcessVariables(text, variables)
 	}
@@ -160,55 +182,24 @@ func (m valueMarks) text(s string) string {
 
 var proseVariablePattern = regexp.MustCompile(`\{\{([a-zA-Z_][a-zA-Z0-9_]*)\}\}`)
 
-// privateUse son los rangos de caracteres de uso privado de Unicode: el del
-// plano básico y los de los planos 15 y 16.
-var privateUse = [][2]rune{{0xE000, 0xF8FF}, {0xF0000, 0xFFFFD}, {0x100000, 0x10FFFD}}
-
-// pickMarks elige dos caracteres de uso privado que no aparecen en used, para
-// marcar sin confundirse con nada que ya traigan el texto o los valores.
-// Recorre used una sola vez. Que no queden dos libres exigiría que el texto y
-// sus valores trajeran más de 137 000 caracteres de uso privado distintos;
-// entonces no se marca nada y los valores se sustituyen tal cual, como sin la
-// opción.
-func pickMarks(used string) valueMarks {
-	present := map[rune]bool{}
-	for _, r := range used {
-		if r >= 0xE000 && r <= 0xF8FF || r >= 0xF0000 {
-			present[r] = true
-		}
-	}
-	var picked []string
-	for _, rg := range privateUse {
-		for r := rg[0]; r <= rg[1] && len(picked) < 2; r++ {
-			if !present[r] {
-				picked = append(picked, string(r))
-			}
-		}
-	}
-	if len(picked) < 2 {
-		return valueMarks{}
-	}
-	return valueMarks{tick: picked[0], newline: picked[1]}
-}
-
 func proseMarkdownVariables(text string, variables map[string]interface{}, layout proseLayout) (string, valueMarks) {
+	text = documentSource(text, variables, layout.kind())
 	if !isLiteralCode(variables) || !strings.Contains(text, "{{") {
 		return ProcessVariables(text, variables), valueMarks{}
 	}
-	// Los valores que se van a sustituir, para elegir marcas que no traigan.
-	var used strings.Builder
-	used.WriteString(text)
 	marked := false
 	for _, m := range proseVariablePattern.FindAllStringSubmatch(text, -1) {
 		if value, ok := variables[m[1]]; ok {
 			v := fmt.Sprintf("%v", value)
-			used.WriteString(v)
 			marked = marked || strings.ContainsAny(v, "`\n\r")
 		}
 	}
 	var marks valueMarks
 	if marked {
-		marks = pickMarks(used.String())
+		// Al azar, como las de las notas (documentNotes): una entidad del texto
+		// (`&#xE000;`) se vuelve su carácter en el HTML, así que ninguno fijo
+		// sirve, aunque el texto no lo traiga escrito.
+		marks.tick, marks.newline = randomMarks()
 	}
 	outside := func(seg string) string {
 		if marks.tick == "" {
@@ -232,6 +223,16 @@ func proseMarkdownVariables(text string, variables map[string]interface{}, layou
 // unidad: con la opción de código literal no sustituye dentro de sus code
 // spans, igual que un encabezado `##` (proseLineVariables).
 func proseLineVariablesSecure(text string, variables map[string]interface{}) string {
+	if isDocument(variables) {
+		return EscapeHTML(proseLineVariables(text, variables))
+	}
+	return ProcessVariablesSecure(text, variables)
+}
+
+// substituteLineSecure es substituteLine con el resultado escapado: para los
+// textos que no son Markdown, como el título de un diagrama, el nombre de una
+// pestaña de código o los datos de un marcador de mapa.
+func substituteLineSecure(text string, variables map[string]interface{}) string {
 	if !isLiteralCode(variables) || !strings.Contains(text, "{{") {
 		return ProcessVariablesSecure(text, variables)
 	}

@@ -22,7 +22,13 @@ import (
 // El texto pasa por ProcessInlineMarkdownSecureLine (escapa y luego aplica el
 // Markdown inline de una línea); el anchor debe venir ya saneado.
 func HeadingHTML(level int, text, anchor string) string {
-	return fmt.Sprintf("<h%d id=\"%s\">%s</h%d>", level, anchor, ProcessInlineMarkdownSecureLine(text), level)
+	return headingHTML(level, text, anchor, false)
+}
+
+// headingHTML es HeadingHTML con el Markdown de un documento o el de una
+// presentación.
+func headingHTML(level int, text, anchor string, document bool) string {
+	return fmt.Sprintf("<h%d id=\"%s\">%s</h%d>", level, anchor, lineHTML(text, document), level)
 }
 
 // headingVariables es variables con cada valor escrito en una línea
@@ -39,7 +45,8 @@ func HeadingHTML(level int, text, anchor string) string {
 func headingVariables(variables map[string]interface{}) map[string]interface{} {
 	var flat map[string]interface{}
 	for k, v := range variables {
-		if _, marker := v.(literalCodeMarker); marker {
+		switch v.(type) {
+		case literalCodeMarker, documentMarker:
 			continue
 		}
 		if !strings.ContainsAny(fmt.Sprintf("%v", v), "\r\n") {
@@ -101,7 +108,7 @@ func HeadingContentHTML(el *ast.TextElement, variables map[string]interface{}) s
 	if el.Level > 0 && el.HeadingSource != "" &&
 		(el.Content == el.HeadingContent || el.Content == HeadingHTML(el.Level, el.HeadingSource, el.HeadingAnchor)) {
 		source, marks := proseLineMarkdownVariables(el.HeadingSource, variables)
-		return marks.html(HeadingHTML(el.Level, source, el.HeadingAnchor))
+		return marks.html(headingHTML(el.Level, source, el.HeadingAnchor, isDocument(variables)))
 	}
 	return ProcessVariablesEscapeValues(el.Content, variables)
 }

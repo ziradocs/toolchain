@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.ziradocs.com/core/v2/inline"
+
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
 )
@@ -133,15 +135,15 @@ func FuzzLiteralCodeProse(f *testing.F) {
 	// cambiar los code spans de la fuente (hallazgo 6 del review de #497).
 	vars := map[string]interface{}{"x": "VAL", "t": "a`b", "n": "p\nq"}
 	// La referencia sustituye los backticks y saltos de línea de los valores
-	// por las marcas que elige proseMarkdownVariables cuando ni el texto ni
-	// los valores las traen (U+E000, U+E001) y las deshace en el HTML: un valor
-	// no empareja con la fuente ni parte sus líneas.
+	// por unas marcas que el texto no trae, como proseMarkdownVariables, y las
+	// deshace en el HTML: un valor no empareja con la fuente ni parte sus
+	// líneas.
 	refMarks := valueMarks{tick: "\ue000", newline: "\ue001"}
 	refVars := map[string]interface{}{"x": "VAL", "t": "a" + refMarks.tick + "b", "n": "p" + refMarks.newline + "q"}
 	f.Add("Pre {{t}} mid `{{x}}` post {{x}}")
 	f.Add("- a {{n}} `{{x}}`\n  `{{t}}` {{t}}")
 	f.Fuzz(func(t *testing.T, text string) {
-		if strings.Contains(text, "zzfence") || strings.ContainsAny(text, refMarks.tick+refMarks.newline) {
+		if strings.Contains(text, "zzfence") || strings.ContainsAny(inline.DecodeEntities(text), refMarks.tick+refMarks.newline) {
 			return
 		}
 		for _, path := range literalProsePaths {
@@ -164,7 +166,12 @@ func FuzzLiteralCodeProse(f *testing.F) {
 				}
 				reference = strings.Join(lines, "\n")
 			}
-			want := refMarks.html(outsideCode(path.render(reference, refVars, false)))
+			want := outsideCode(path.render(reference, withDocument(refVars, nil), false))
+			if strings.Contains(path.name, "heading") {
+				// En un encabezado el salto de un valor es un espacio.
+				want = strings.ReplaceAll(want, refMarks.newline, " ")
+			}
+			want = refMarks.html(want)
 			for _, name := range []string{"x", "t", "n"} {
 				want = strings.ReplaceAll(want, "{{zzfence"+name+"}}", "{{"+name+"}}")
 			}

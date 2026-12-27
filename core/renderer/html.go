@@ -1102,7 +1102,7 @@ var OfflineElementClasses = []string{
 // Soporta 3 modos: browser (CDN), offline-assets (archivos), offline-inline (SVG embebido)
 func renderMermaidElement(elem *ast.MermaidElement, variables map[string]interface{}, ctx *RenderContext) string {
 	content := PrepareMermaidContent(ProcessVariables(elem.Content, variables), elem.DiagramType)
-	title := proseLineVariablesSecure(elem.Title, variables)
+	title := substituteLineSecure(elem.Title, variables)
 
 	ctx = resolveRenderContext(ctx)
 
@@ -1303,7 +1303,7 @@ func renderMathOfflineInline(content string, ctx *RenderContext) string {
 // Soporta 3 modos: browser (lazy), offline-assets (archivos), offline-inline (SVG embebido)
 func renderPlantUMLElement(elem *ast.PlantUMLElement, variables map[string]interface{}, ctx *RenderContext) string {
 	content := ProcessVariables(elem.Content, variables)
-	title := proseLineVariablesSecure(elem.Title, variables)
+	title := substituteLineSecure(elem.Title, variables)
 
 	// Sanitizar contenido
 	content = SanitizePlantUMLContent(content)
@@ -1481,7 +1481,7 @@ func ResolveChartJSONMode(elem *ast.ChartElement) (config map[string]interface{}
 // renderChartElement procesa gráficos con datos o JSON
 // Soporta 3 modos: browser (CDN), offline-assets (PNG), offline-inline (PNG embebido)
 func renderChartElement(elem *ast.ChartElement, variables map[string]interface{}, ctx *RenderContext) string {
-	title := proseLineVariablesSecure(elem.Title, variables)
+	title := substituteLineSecure(elem.Title, variables)
 
 	ctx = resolveRenderContext(ctx)
 
@@ -2638,7 +2638,7 @@ func applyExportOptimizations(options map[string]interface{}) {
 // renderMapElement procesa mapas con marcadores
 // Soporta 3 modos: browser (CDN), offline-assets (PNG), offline-inline (PNG embebido)
 func renderMapElement(elem *ast.MapElement, variables map[string]interface{}, ctx *RenderContext) string {
-	title := proseLineVariablesSecure(elem.Title, variables)
+	title := substituteLineSecure(elem.Title, variables)
 
 	ctx = resolveRenderContext(ctx)
 
@@ -2701,8 +2701,8 @@ func BuildMapConfig(elem *ast.MapElement, variables map[string]interface{}) MapC
 
 	// Convertir marcadores
 	for _, marker := range elem.Markers {
-		label := proseLineVariablesSecure(marker.Label, variables)
-		details := proseLineVariablesSecure(marker.Details, variables)
+		label := substituteLineSecure(marker.Label, variables)
+		details := substituteLineSecure(marker.Details, variables)
 
 		config.Markers = append(config.Markers, MapMarker{
 			Lat:     marker.Lat,
@@ -2759,8 +2759,8 @@ func renderMapBrowser(elem *ast.MapElement, variables map[string]interface{}) st
 		// ver sanitizer.go) — sin ella, un salto de línea/tab literal en
 		// el label/details de un marcador quedaría intacto dentro del
 		// atributo HTML generado.
-		label := NormalizeAttributeWhitespace(proseLineVariablesSecure(marker.Label, variables))
-		details := NormalizeAttributeWhitespace(proseLineVariablesSecure(marker.Details, variables))
+		label := NormalizeAttributeWhitespace(substituteLineSecure(marker.Label, variables))
+		details := NormalizeAttributeWhitespace(substituteLineSecure(marker.Details, variables))
 
 		fmt.Fprintf(&html, `<div class="map-marker" data-lat="%f" data-lng="%f" data-label="%s"`,
 			marker.Lat, marker.Lng, label)
@@ -2899,7 +2899,7 @@ func renderCodeGroupElement(elem *ast.CodeGroupElement, variables map[string]int
 		// leyenda, con las {{variables}} sustituidas fuera de sus code spans
 		// y sin Markdown. Es lo mismo que el LabelHTML del AST
 		// (populateElementHTML).
-		label := EscapeHTML(proseLineVariables(block.Label, variables))
+		label := substituteLineSecure(block.Label, variables)
 		fmt.Fprintf(&html, `<button type="button" class="code-group-tab%s" data-index="%d">%s</button>`,
 			activeClass, i, label)
 	}
@@ -2976,7 +2976,7 @@ var columnSubtitlePattern = regexp.MustCompile(`^#{2,4} (.*\S.*)`)
 // un <br>, como en el DOCX, y un "- " no abre una lista dentro del <strong>.
 func renderColumnSubtitle(text string, variables map[string]interface{}) string {
 	source, marks := proseVariables(text, variables)
-	return `<p class="grid-column-subtitle"><strong>` + marks.html(ProcessInlineMarkdownSecureMultiline(source)) + `</strong></p>`
+	return `<p class="grid-column-subtitle"><strong>` + marks.html(multilineHTML(source, isDocument(variables))) + `</strong></p>`
 }
 
 // renderRawColumnContent escribe el cuerpo de una columna cruda. Una línea

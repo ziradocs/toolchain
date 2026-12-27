@@ -14,6 +14,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/inline"
 	"go.ziradocs.com/core/v2/internal/footnote"
 	"go.ziradocs.com/core/v2/labels"
 	"go.ziradocs.com/core/v2/util"
@@ -155,6 +156,10 @@ func GenerateDocumentHTML(doc *ast.AST, opts DocumentHTMLOptions, ctx *RenderCon
 	if ctx.literalCode() {
 		variables = withLiteralCode(variables)
 	}
+	// Antes que las notas: una marca dentro de un comentario no es de ninguna.
+	links := inline.Read(doc)
+	variables = withDocument(variables, links)
+	doc = links.Body(doc, HeadingHTML)
 
 	opts.notes = nil
 	if opts.Footnotes {
@@ -162,7 +167,7 @@ func GenerateDocumentHTML(doc *ast.AST, opts DocumentHTMLOptions, ctx *RenderCon
 	}
 
 	// Header HTML
-	html.WriteString(generateDocumentHeader(doc, opts, cspNonce, blocksRemoteImages(ctx), ctx.Logger))
+	html.WriteString(generateDocumentHeader(doc, opts, variables, cspNonce, blocksRemoteImages(ctx), ctx.Logger))
 
 	// Watermark (issue #179): a single position:fixed overlay, emitted once
 	// right after <body> opens, covers every printed physical page —
@@ -255,11 +260,13 @@ func declaredDocumentTitle(doc *ast.AST) string {
 // documento (ver GenerateDocumentHTML).
 // offlineCSP elige BuildOfflineOutputCSP (salida de build sin imágenes
 // remotas permitidas) en vez de BuildDefaultOutputCSP.
-func generateDocumentHeader(doc *ast.AST, opts DocumentHTMLOptions, cspNonce string, offlineCSP bool, logger util.Logger) string {
+func generateDocumentHeader(doc *ast.AST, opts DocumentHTMLOptions, variables map[string]interface{}, cspNonce string, offlineCSP bool, logger util.Logger) string {
 	title := opts.Title
 	if title == "" {
 		title = declaredDocumentTitle(doc)
 	}
+	// Un título puede traer Markdown, y quedar vacío si era un comentario.
+	title = documentTitleText(opts.notes.plain(title), documentOnly(variables))
 	if title == "" {
 		title = "Document"
 	}
@@ -314,7 +321,7 @@ func generateDocumentHeader(doc *ast.AST, opts DocumentHTMLOptions, cspNonce str
     %s
 </head>
 <body class="%s">
-`, lang, themeMode, declaredThemeMode, cspMeta, EscapeHTML(opts.notes.plain(title)), generateDocumentStyles(opts, logger), generateDocumentScripts(opts), bodyClass)
+`, lang, themeMode, declaredThemeMode, cspMeta, title, generateDocumentStyles(opts, logger), generateDocumentScripts(opts), bodyClass)
 }
 
 // generateDocumentStyles genera los estilos CSS del documento. No recibe
@@ -2201,7 +2208,7 @@ func generateInitScripts(opts DocumentHTMLOptions, cspNonce string) string {
 // necesita ver el documento entero.
 func resolveSectionTitle(slide ast.ContentBlock) string {
 	title, _ := slide.SectionTitle()
-	return title
+	return inline.StripComments(title, inline.Line)
 }
 
 // generateDocumentTOC genera la tabla de contenidos
@@ -2220,9 +2227,8 @@ func generateDocumentTOC(doc *ast.AST, opts DocumentHTMLOptions, variables map[s
 		title, numbered := resolveSectionTitle(slide), numberedSections[i]
 
 		if title != "" {
-			titleProcessed := proseLineVariables(opts.notes.plain(title), headingVariables(variables))
 			anchor := sectionAnchors[i]
-			titleEscaped := EscapeHTML(titleProcessed)
+			titleEscaped := documentTitleText(opts.notes.plain(title), variables)
 
 			if opts.Numbering && numbered {
 				fmt.Fprintf(&toc, `        <li><a href="#%s">%d. %s</a>`, anchor, sectionNum, titleEscaped)
@@ -2402,7 +2408,7 @@ func extractHeadingsInOrder(content string, maxDepth int) []Subsection {
 		}
 
 		subsections = append(subsections, Subsection{
-			Title:  titleProcessed, // Mantener HTML para renderizado
+			Title:  tocHeadingHTML(titleProcessed), // Mantener HTML para renderizado
 			Anchor: anchor,
 			Level:  level,
 		})
@@ -2652,19 +2658,20 @@ func renderDocumentElement(element ast.Element, variables map[string]interface{}
 }
 
 // documentSectionHeading es el <h1> de una sección del cuerpo: el título
-// con sus {{variables}}, escapado, con su ancla y, si num > 0, su número.
+// con sus {{variables}} y su Markdown, igual que un encabezado `##`, con su
+// ancla y, si num > 0, su número.
 // class, si no está vacío, se agrega como atributo (el encabezado elevado al
 // bloque de título lleva "doc-title").
 func documentSectionHeading(title, anchor string, num int, class string, variables map[string]interface{}) string {
-	titleEscaped := EscapeHTML(proseLineVariables(title, headingVariables(variables)))
+	titleHTML := BlockTitleHTML(title, headingVariables(variables))
 	classAttr := ""
 	if class != "" {
 		classAttr = ` class="` + class + `"`
 	}
 	if num > 0 {
-		return fmt.Sprintf("<h1 id=\"%s\"%s>%d. %s</h1>\n", anchor, classAttr, num, titleEscaped)
+		return fmt.Sprintf("<h1 id=\"%s\"%s>%d. %s</h1>\n", anchor, classAttr, num, titleHTML)
 	}
-	return fmt.Sprintf("<h1 id=\"%s\"%s>%s</h1>\n", anchor, classAttr, titleEscaped)
+	return fmt.Sprintf("<h1 id=\"%s\"%s>%s</h1>\n", anchor, classAttr, titleHTML)
 }
 
 // sectionNumber es el número que lleva el encabezado de una sección: next
@@ -2758,7 +2765,7 @@ func generatePageViewBody(doc *ast.AST, opts DocumentHTMLOptions, variables map[
 
 	// El título aparece repetido en cada header/footer de página; escaparlo
 	// una sola vez aquí evita duplicar EscapeHTML en cada sitio de abajo.
-	docTitleEscaped := EscapeHTML(opts.notes.plain(docTitle))
+	docTitleEscaped := documentTitleText(opts.notes.plain(docTitle), documentOnly(variables))
 
 	// totalPages es el número de .document-page que este método va a
 	// emitir: 1 si no hay saltos de página (todo el documento cae en una
@@ -3274,9 +3281,8 @@ func generateViewerSidebar(doc *ast.AST, opts DocumentHTMLOptions, variables map
 		title, numbered := resolveSectionTitle(slide), numberedSections[i]
 
 		if title != "" {
-			titleProcessed := proseLineVariables(opts.notes.plain(title), headingVariables(variables))
 			anchor := sectionAnchors[i]
-			titleEscaped := EscapeHTML(titleProcessed)
+			titleEscaped := documentTitleText(opts.notes.plain(title), variables)
 
 			if opts.Numbering && numbered {
 				fmt.Fprintf(&sidebar, `        <a href="#%s" class="toc-link" data-section="%s">
