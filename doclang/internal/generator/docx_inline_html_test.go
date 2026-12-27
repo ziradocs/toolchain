@@ -207,7 +207,7 @@ func inlineTestUnits(line string) (units [][]int, image []bool) {
 		for i := range loc[:4] {
 			loc[i] += pos
 		}
-		if strings.Trim(string(b[loc[2]:loc[3]]), "\xff") == "" {
+		if label := string(b[loc[2]:loc[3]]); strings.Count(label, "\xff") == len(label) {
 			pos = loc[3]
 			continue
 		}
