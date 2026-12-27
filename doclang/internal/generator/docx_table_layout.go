@@ -315,6 +315,12 @@ var docxInlineSyntax = sync.OnceValue(func() []docxInlinePattern {
 // tal cual y así se mide: "__init__", "Costo [USD]" y "2**3" ocupan todos sus
 // caracteres.
 func docxHeaderRunes(header string) []docxStyledRune {
+	return docxMarkedHeaderRunes(docxMarkStrike(header))
+}
+
+// docxMarkedHeaderRunes es docxHeaderRunes sobre un texto con los tachados ya
+// marcados.
+func docxMarkedHeaderRunes(header string) []docxStyledRune {
 	var out []docxStyledRune
 	for _, seg := range docxInlineSegments(header, docxInlineSyntax()) {
 		text := header[seg.start:seg.end]
@@ -325,10 +331,10 @@ func docxHeaderRunes(header string) []docxStyledRune {
 			continue
 		}
 		if docxInlineSyntax()[seg.pattern].emphasis {
-			out = append(out, docxHeaderRunes(seg.inner)...)
+			out = append(out, docxMarkedHeaderRunes(seg.inner)...)
 			continue
 		}
-		for _, sr := range docxCellRunes(text) {
+		for _, sr := range docxCellRunes(docxStrikeMarkRemover.Replace(text)) {
 			if sr.kind == docxTextPlain {
 				sr.kind = docxTextBold
 			}
@@ -365,6 +371,7 @@ var docxCellImage = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)`)
 // destinos de vínculos ni las marcas. Es una lectura aproximada del Markdown
 // en línea, suficiente para medir.
 func docxCellRunes(cell string) []docxStyledRune {
+	cell = docxDropStrike(cell)
 	var out []docxStyledRune
 	bold := false
 	plain := func(s string) {

@@ -1930,7 +1930,7 @@ var docxHeadingSpanLangAttr = regexp.MustCompile(`\blang="([^"]*)"`)
 // renderHeadingInline parses html into one or more domain.Run, applying
 // size/color/baseBold to every run plus bold/italic/code/language for
 // whichever of the recognized tags (see docxHeadingTagPattern) each run of
-// text is nested inside. mark/del/a and a <span> with no lang attribute
+// text is nested inside, and strike for <del>. mark/a and a <span> with no lang attribute
 // (e.g. a class-styled span) are recognized as markup — so their contents
 // don't show up as literal "<tag>" text (finding #1's original bug) — but
 // carry no DOCX formatting of their own: out of scope for this fix, their
@@ -1949,6 +1949,7 @@ var docxHeadingSpanLangAttr = regexp.MustCompile(`\blang="([^"]*)"`)
 func (g *DOCXGenerator) renderHeadingInline(p domain.Paragraph, html string, imageAlts []string, size, color string, baseBold bool) error {
 	type activeState struct {
 		bold, italic, code, underline bool
+		strike                        bool
 		lang                          string
 	}
 	stack := []activeState{{bold: baseBold}}
@@ -1979,6 +1980,9 @@ func (g *DOCXGenerator) renderHeadingInline(p domain.Paragraph, html string, ima
 		}
 		if top.underline {
 			_ = r.SetUnderline(domain.UnderlineStyle(1))
+		}
+		if top.strike {
+			_ = r.SetStrike(true)
 		}
 		if top.lang != "" && a11y.IsValidLangTag(top.lang) {
 			if err := r.SetLanguage(&domain.Language{Val: top.lang}); err != nil {
@@ -2035,6 +2039,8 @@ func (g *DOCXGenerator) renderHeadingInline(p domain.Paragraph, html string, ima
 				next.code = true
 			case "u":
 				next.underline = true
+			case "del":
+				next.strike = true
 			case "sub", "sup", "small":
 				// Reconocidos como MARKUP para que su contenido no salga con
 				// las tags literales, pero sin formato propio: la librería de
@@ -2081,9 +2087,17 @@ func (g *DOCXGenerator) renderParagraph(doc domain.Document, content string) err
 	return g.renderInlineMarkdown(p, content)
 }
 
-// renderInlineMarkdown procesa markdown inline (**bold**, *italic*, `code`, [links])
+// renderInlineMarkdown procesa markdown inline (**bold**, *italic*, ~~strike~~,
+// `code`, [links])
 func (g *DOCXGenerator) renderInlineMarkdown(p domain.Paragraph, content string) error {
-	return g.walkDocxInlinePatterns(p, content, g.docxInlinePatterns(), nil)
+	return g.renderInlineSource(p, content, nil)
+}
+
+// renderInlineSource es renderInlineMarkdown con postRun sobre cada run. Es la
+// entrada para un texto fuente: marca sus tachados una sola vez (ver
+// docxMarkStrike) antes de partirlo.
+func (g *DOCXGenerator) renderInlineSource(p domain.Paragraph, content string, postRun func(r domain.Run) error) error {
+	return g.walkDocxInlinePatterns(p, docxMarkStrike(content), g.docxInlinePatterns(), postRun)
 }
 
 // docxInlinePattern es un par regex+apply del parser de markdown inline del
@@ -2180,7 +2194,7 @@ func docxSimpleRunApply(style func(r domain.Run) error) func(p domain.Paragraph,
 // estrictamente más corto que el match en cada nivel —la negrita se lleva los
 // cuatro asteriscos, el token los corchetes y las llaves.
 // docxEmphasisInnerPatterns es lo que puede aparecer adentro de un `**…**` o un
-// `*…*`: token de span, idioma, código, imagen y link. Es el set completo
+// `*…*`: tachado, token de span, idioma, código, imagen y link. Es el set completo
 // menos los propios bold/italic, que ya matchearon afuera.
 //
 // La lista se fue armando a los tropezones, y cada omisión costó una ronda:
@@ -2201,6 +2215,7 @@ func docxSimpleRunApply(style func(r domain.Run) error) func(p domain.Paragraph,
 // estrictamente más corto que el match en cada nivel.
 func (g *DOCXGenerator) docxEmphasisInnerPatterns() []docxInlinePattern {
 	return []docxInlinePattern{
+		g.docxStrikePattern(),
 		g.docxSpanTokenPattern(),
 		g.docxLangPattern(),
 		g.docxCodePattern(),
@@ -2444,6 +2459,8 @@ func (g *DOCXGenerator) docxImagePattern() docxInlinePattern {
 	return docxInlinePattern{
 		scan: docxScanInlineImages,
 		apply: func(p domain.Paragraph, alt string, dest string, _ string, postRun func(r domain.Run) error) error {
+			// El HTML deja en el alt el texto sin el <del>.
+			alt = docxStrikeMarkRemover.Replace(alt)
 			text := alt
 			if src, local := docxLocalImageSource(dest); local {
 				if path, size, ok := g.prepareLocalImage(src, 0, false); ok {
@@ -2580,7 +2597,7 @@ func (g *DOCXGenerator) docxApplyLink(p domain.Paragraph, text string, dest stri
 		}
 		return nil
 	}
-	return g.walkDocxInlinePatterns(p, text, []docxInlinePattern{g.docxImagePattern()}, stamp)
+	return g.walkDocxInlinePatterns(p, text, []docxInlinePattern{g.docxStrikePattern(), g.docxImagePattern()}, stamp)
 }
 
 // docxSpanTokenTextPattern reconoce un token de span `[texto]{.clase}`.
@@ -2672,7 +2689,7 @@ func (g *DOCXGenerator) docxLangPattern() docxInlinePattern {
 }
 
 // docxInlinePatterns es el set completo usado en prosa de cuerpo: code,
-// bold, italic, imágenes, links, idioma (issue #63) — en ese orden (code
+// bold, italic, imágenes, links, idioma (issue #63), span y tachado (code
 // primero para evitar procesar ** dentro de `). Imagen y link no dependen
 // del orden: el walker se queda con el match que empieza primero, un link
 // que contiene una imagen empieza en su "[" (antes que la imagen), y
@@ -2687,18 +2704,19 @@ func (g *DOCXGenerator) docxInlinePatterns() []docxInlinePattern {
 		g.docxLinkPattern(),
 		g.docxLangPattern(),
 		g.docxSpanTokenPattern(),
+		g.docxStrikePattern(),
 	}
 }
 
 // docxLangInnerPatterns es el subconjunto usado para procesar el texto
-// INTERNO de un [texto]{lang=xx} ya validado (finding #2): code/bold/italic
-// solamente, nunca links ni otro span de idioma anidado — el content-class
+// INTERNO de un [texto]{lang=xx} ya validado (finding #2): tachado y
+// code/bold/italic solamente, nunca links ni otro span de idioma anidado — el content-class
 // de InlineLangSpanPattern excluye "[", así que ninguno de los dos puede
 // aparecer ahí adentro para empezar (mismo razonamiento que
 // core/renderer/sanitizer.go's inlineSpanPattern doc comment sobre por qué
 // excluir "[" evita el straddle).
 func (g *DOCXGenerator) docxLangInnerPatterns() []docxInlinePattern {
-	return []docxInlinePattern{g.docxCodePattern(), g.docxBoldPattern(), g.docxItalicPattern()}
+	return []docxInlinePattern{g.docxStrikePattern(), g.docxCodePattern(), g.docxBoldPattern(), g.docxItalicPattern()}
 }
 
 // docxApplyLangSpan es el apply del patrón de idioma. Un tag inválido
@@ -2710,6 +2728,10 @@ func (g *DOCXGenerator) docxLangInnerPatterns() []docxInlinePattern {
 // literales, y estampa el idioma en cada run que esa recursión produzca.
 func (g *DOCXGenerator) docxApplyLangSpan(p domain.Paragraph, text string, lang string, matchedText string, postRun func(r domain.Run) error) error {
 	if !a11y.IsValidLangTag(lang) {
+		// El HTML aplica el tachado antes de rechazar el tag.
+		if docxStrikeMarkRemover.Replace(matchedText) != matchedText {
+			return g.walkDocxInlinePatterns(p, matchedText, []docxInlinePattern{g.docxStrikePattern()}, postRun)
+		}
 		r, err := p.AddRun()
 		if err != nil {
 			return err
@@ -2856,6 +2878,9 @@ func docxInlineSegments(content string, patterns []docxInlinePattern) []docxInli
 	cursors := make([]cursor, len(patterns))
 	for i := range patterns {
 		cursors[i].next = patterns[i].matcher(content, masked)
+		if strings.Contains(content, docxStrikeOpen) || strings.Contains(content, docxStrikeClose) {
+			cursors[i].next = docxStrikeBound(content, cursors[i].next)
+		}
 		cursors[i].search = true
 	}
 	var segs []docxInlineSegment
@@ -3232,7 +3257,7 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 		// estilos están pensados para el fondo de la página y no para el del
 		// encabezado.
 		g.inlineImageMaxWidthIn = docxCellImageWidthIn(colWidths[j])
-		err = g.walkDocxInlinePatterns(p, header, g.docxInlinePatterns(), func(r domain.Run) error {
+		err = g.renderInlineSource(p, header, func(r domain.Run) error {
 			_ = r.SetBold(true)
 			return r.SetColor(g.parseColor(g.style.TableHeaderColor))
 		})
@@ -3405,7 +3430,7 @@ func docxTableColumnWidths(elem *ast.TableElement, numCols, available, headerHal
 	for _, row := range elem.Rows {
 		for j := 0; j < numCols && j < len(row); j++ {
 			if docxIsShortToken(row[j]) {
-				mins[j] = max(mins[j], docxHeaderMinWidth(row[j], headerHalfPoints))
+				mins[j] = max(mins[j], docxHeaderMinWidth(docxDropStrike(row[j]), headerHalfPoints))
 			}
 		}
 	}
@@ -3460,7 +3485,7 @@ func docxColumnWeights(elem *ast.TableElement, numCols int) []int {
 	}
 	for _, row := range elem.Rows {
 		for j := 0; j < numCols && j < len(row); j++ {
-			measure(j, row[j])
+			measure(j, docxDropStrike(row[j]))
 		}
 	}
 	for j := range weights {
@@ -3532,7 +3557,7 @@ var docxCellLinkDest = regexp.MustCompile(`\]\([^)]*\)`)
 // docxCellWords es el texto de una celda que se mide para no partir sus
 // palabras: sin destinos de vínculos ni marcas de énfasis o código.
 func docxCellWords(cell string) string {
-	cell = docxCellLinkDest.ReplaceAllString(cell, "]")
+	cell = docxCellLinkDest.ReplaceAllString(docxDropStrike(cell), "]")
 	return strings.NewReplacer("**", "", "`", "", "[", "", "]", "", "!", "").Replace(cell)
 }
 
@@ -3551,7 +3576,7 @@ func sumInts(xs []int) int {
 var docxIDTokenPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]*(-[A-Z0-9]+){1,3}$`)
 
 func docxIsShortToken(cell string) bool {
-	t := strings.Trim(strings.TrimSpace(docxStripHeadingMarkup(cell)), "*_`")
+	t := strings.Trim(strings.TrimSpace(docxStripHeadingMarkup(docxDropStrike(cell))), "*_`")
 	return utf8.RuneCountInString(t) <= 12 && docxIDTokenPattern.MatchString(t)
 }
 
@@ -4713,7 +4738,7 @@ func (g *DOCXGenerator) renderQuizPollContent(p domain.Paragraph, text string, b
 			return nil
 		}
 	}
-	return g.walkDocxInlinePatterns(p, text, g.docxInlinePatterns(), base)
+	return g.renderInlineSource(p, text, base)
 }
 
 // renderSpecialBlock renderiza bloques especiales (info, warning, danger, success, tip)
@@ -5322,7 +5347,7 @@ func (g *DOCXGenerator) renderColumnLine(doc domain.Document, source, text strin
 	if err := p.SetKeepNext(true); err != nil {
 		return fmt.Errorf("invalid keepNext: %w", err)
 	}
-	return g.walkDocxInlinePatterns(p, text[m[2]:], g.docxInlinePatterns(), func(r domain.Run) error {
+	return g.renderInlineSource(p, text[m[2]:], func(r domain.Run) error {
 		return r.SetBold(true)
 	})
 }
