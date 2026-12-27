@@ -2161,7 +2161,7 @@ func (g *DOCXGenerator) writeInlineNode(p domain.Paragraph, content string, n *d
 		if strings.TrimSpace(n.arg) != "" {
 			g.recordUnavailable(docxUnavailableImage, n.arg)
 		}
-		return nil
+		return g.writeInline(p, content, n.children, n.innerStart, n.innerEnd, postRun)
 	case docxInlineStrike:
 		style = func(r domain.Run) error { return r.SetStrike(true) }
 	case docxInlineBold:

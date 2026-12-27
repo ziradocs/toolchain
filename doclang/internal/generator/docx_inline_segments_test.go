@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"go.ziradocs.com/core/v2/renderer"
 )
@@ -73,6 +74,17 @@ func TestDocxInlineLinksMatchHTMLWithCodeSpans(t *testing.T) {
 	}
 }
 
+// parseTime es el mejor tiempo de docxParseInline(s) en varias vueltas.
+func parseTime(s string, tries int) time.Duration {
+	best := time.Duration(1 << 62)
+	for range tries {
+		start := time.Now()
+		docxParseInline(s)
+		best = min(best, time.Since(start))
+	}
+	return best
+}
+
 // docxParseInline es lineal: con 4n tarda ~4 veces lo de n, también con
 // renglones adversos de un solo carácter y con delimitadores que se cruzan.
 func TestDocxParseInlineScalesLinearly(t *testing.T) {
@@ -80,7 +92,7 @@ func TestDocxParseInlineScalesLinearly(t *testing.T) {
 		t.Skip("mide tiempos")
 	}
 	repeat := func(s string) func(n int) string {
-		return func(n int) string { return strings.Repeat(s, n) }
+		return func(n int) string { return strings.Repeat(s, n/len(s)) }
 	}
 	for name, gen := range map[string]func(n int) string{
 		"tramos":                      repeat("Texto [a](https://e.com/p?a=1&b=2) y ![i](img/a.png \"t\") *é* "),
@@ -100,9 +112,26 @@ func TestDocxParseInlineScalesLinearly(t *testing.T) {
 		"anidados":                    repeat("*a **b [*c* `d`](u)** ~~e~~* "),
 		"[**a":                        repeat("[**a"),
 		"span en etiqueta":            repeat("[[a]{.kbd} **b**](u) "),
-		"etiqueta larga":              func(n int) string { return "[" + strings.Repeat("**a** `b` ", n) + "](u)" },
-		"negrita larga":               func(n int) string { return "**" + strings.Repeat("*a* [b](u) ", n) + "**" },
+		"etiqueta larga":              func(n int) string { return "[" + repeat("**a** `b` ")(n) + "](u)" },
+		"negrita larga":               func(n int) string { return "**" + repeat("*a* [b](u) ")(n) + "**" },
+		"cita":                        repeat("**a\nb** *c "),
+		"cita sin cerrar":             repeat("**a\n *b (***c "),
+		"cita que no abre":            repeat("a**, *b* **\n"),
 	} {
-		assertLinear(t, name, func(s string) { docxParseInline(s) }, gen)
+		// Se mide desde 32 KB. En textos cortos regexp usa otro algoritmo, con
+		// menos trabajo por byte, y el cambio entre los dos se confunde con un
+		// costo más que lineal.
+		small, large := gen(32<<10), gen(128<<10)
+		var t1, t4 time.Duration
+		for attempt := 0; ; attempt++ {
+			t1, t4 = parseTime(small, 3), parseTime(large, 2)
+			if t4 < 10*t1 {
+				break
+			}
+			if attempt == 4 {
+				t.Errorf("%s: %v con %d bytes y %v con %d (más que lineal)", name, t1, len(small), t4, len(large))
+				break
+			}
+		}
 	}
 }

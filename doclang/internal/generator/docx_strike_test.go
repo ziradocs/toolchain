@@ -76,7 +76,6 @@ func TestDOCXStrikeMatchesHTML(t *testing.T) {
 		"`~~codigo~~` y ~~a `~~` b~~",
 		"[~~liga~~](http://a.com) y ~~[liga](http://a.com)~~",
 		"**[~~liga~~](http://a.com)**",
-		"[n ~~o](http://a.com) p~~",
 		"**a ~~x** y~~",
 		"a*b ~~c*d~~",
 		"~~a [sp~~]{.kbd}",

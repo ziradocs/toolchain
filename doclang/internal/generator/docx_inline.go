@@ -8,7 +8,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
+	"go.ziradocs.com/core/v2/a11y"
 	"go.ziradocs.com/core/v2/renderer"
 )
 
@@ -22,6 +25,13 @@ import (
 // las mismas pasadas en el mismo orden, pero en vez de insertar etiquetas
 // anota rangos sobre la fuente, y devuelve el árbol que
 // (*DOCXGenerator).writeInline convierte en runs.
+//
+// En una cosa no sigue al HTML: en "[Plan Básico*](b) y [Plan Pro*](p)" el HTML
+// abre la cursiva en una etiqueta y la cierra en la otra, y pierde los dos
+// links. Aquí los links y las imágenes se leen antes (docxInlineUnits) y las
+// pasadas corren aparte en cada etiqueta y en lo de afuera, donde el link es
+// una sola pieza: un formato lo contiene entero o queda entero en su etiqueta,
+// como en CommonMark.
 //
 // Antes cada formato era un patrón suelto y ganaba el que empezaba primero:
 // "***ambos***" salía con asteriscos a la vista y la etiqueta de un link no
@@ -39,9 +49,8 @@ const (
 	docxInlineLang // [texto]{lang=xx}; arg es el tag
 	docxInlineImage
 	docxInlineLink
-	// docxInlineBlockedImage es la sintaxis de una imagen con el destino
-	// bloqueado: no se escribe, y su alt queda como texto entre dos nodos de
-	// estos. El primero lleva el destino en arg.
+	// docxInlineBlockedImage es una imagen con el destino bloqueado: se
+	// escribe solo su alt, con su formato.
 	docxInlineBlockedImage
 )
 
@@ -66,16 +75,31 @@ const (
 )
 
 var (
-	docxInlineHighlightPattern        = regexp.MustCompile(`==(` + docxInlineEdge + `.*?)==`)
-	docxInlineStrikePattern           = regexp.MustCompile(`~~(` + docxInlineEdge + `.*?)~~`)
-	docxInlineBoldItalicPattern       = regexp.MustCompile(`(^|[^*])\*\*\*(` + docxInlineEdgeNoStar + `|` + docxInlineEdgeNoStar + `.*?[^*])\*\*\*($|[^*])`)
-	docxInlineItalicEndsBoldPattern   = regexp.MustCompile(`(^|[^*])\*\*((?:` + docxInlineEdgeNoStar + `[^*]*)?)\*(` + docxInlineEdgeNoStar + `[^*\n]*)\*\*\*($|[^*])`)
-	docxInlineItalicStartsBoldPattern = regexp.MustCompile(`(^|[^*])\*\*\*(` + docxInlineEdgeNoStar + `[^*\n]*)\*([^*]*)\*\*($|[^*])`)
-	docxInlineBoldPattern             = regexp.MustCompile(`\*\*(` + docxInlineEdgeNoStar + `.*?)\*\*`)
-	docxInlineItalicPattern           = regexp.MustCompile(`\*(` + docxInlineEdgeNoStar + `[^*\n]*)\*`)
-	docxInlineMultilineBoldPattern    = regexp.MustCompile(`\*\*(` + docxInlineEdgeNoStar + `[^*]*)\*\*`)
-	docxInlineMultilineItalicPattern  = regexp.MustCompile(`\*(` + docxInlineEdgeNoStar + `[^*]*)\*`)
+	docxInlineHighlightPattern = regexp.MustCompile(`==(` + docxInlineEdge + `.*?)==`)
+	docxInlineStrikePattern    = regexp.MustCompile(`~~(` + docxInlineEdge + `.*?)~~`)
+
+	docxInlineBoldItalicPattern       = newDocxEmphasisPattern(true, `(^|[^*])\*\*\*(`+docxInlineEdgeNoStar+`|`+docxInlineEdgeNoStar+`.*?[^*])\*\*\*($|[^*])`)
+	docxInlineItalicEndsBoldPattern   = newDocxEmphasisPattern(true, `(^|[^*])\*\*((?:`+docxInlineEdgeNoStar+`[^*]*)?)\*(`+docxInlineEdgeNoStar+`[^*\n]*)\*\*\*($|[^*])`)
+	docxInlineItalicStartsBoldPattern = newDocxEmphasisPattern(true, `(^|[^*])\*\*\*(`+docxInlineEdgeNoStar+`[^*\n]*)\*([^*]*)\*\*($|[^*])`)
+	docxInlineBoldPattern             = newDocxEmphasisPattern(false, `\*\*(`+docxInlineEdgeNoStar+`.*?)\*\*`)
+	docxInlineItalicPattern           = newDocxEmphasisPattern(false, `\*(`+docxInlineEdgeNoStar+`[^*\n]*)\*`)
 )
+
+// docxEmphasisPattern es un patrón de negrita o cursiva: line, como en core, y
+// lines, el mismo cuando el texto tiene varias líneas (ver eachEmphasis).
+// context dice si empieza y termina con un grupo de contexto.
+type docxEmphasisPattern struct {
+	line, lines *regexp.Regexp
+	context     bool
+}
+
+func newDocxEmphasisPattern(context bool, expr string) docxEmphasisPattern {
+	return docxEmphasisPattern{
+		line:    regexp.MustCompile(expr),
+		lines:   regexp.MustCompile(`(?s)` + strings.ReplaceAll(expr, `[^*\n]`, `[^*]`)),
+		context: context,
+	}
+}
 
 // docxSpanTokenTextPattern reconoce un span con clase, `[texto]{.clase}`. Es
 // una copia de inlineSpanPattern de core; el de idioma sí está exportado
@@ -86,11 +110,13 @@ var docxSpanTokenTextPattern = regexp.MustCompile(`\[([^\[\]]+)\]\{\.([a-zA-Z0-9
 // y centinelas del HTML, no es espacio ni parte de ninguna sintaxis en línea.
 const docxInlineFill = '#'
 
-// docxInlineGone ocupa el lugar de la sintaxis que el HTML quita sin dejar
-// nada. No es UTF-8 válido, así que no se confunde con texto del autor.
+// docxInlineGone ocupa el lugar de una imagen que el HTML quita sin dejar nada:
+// bloqueada y sin alt. No es UTF-8 válido, así que no se confunde con texto del
+// autor.
 const docxInlineGone = 0xff
 
-// docxInlineReader lleva las pasadas de docxParseInline. text es content, del
+// docxInlineReader lleva las pasadas de docxParseInline sobre un tramo de la
+// línea: una etiqueta, o lo que queda afuera de todas. text es content, del
 // mismo largo, con lo resuelto tapado. tags marca dónde el HTML tendría una
 // etiqueta: 1 donde empieza un delimitador de apertura y -1 donde empieza uno
 // de cierre.
@@ -104,60 +130,148 @@ type docxInlineReader struct {
 // docxParseInline devuelve los formatos de content, en orden.
 //
 // Es lineal en el largo de content: el número de pasadas es fijo, los matches
-// de una pasada no se enciman, y las de links e imágenes usan un solo
-// linkScanner.
+// de una pasada no se enciman, las de links e imágenes usan un solo
+// linkScanner, y una etiqueta solo puede ir adentro de otra (la de una imagen
+// en la de un link).
 func docxParseInline(content string) []docxInlineNode {
 	if !strings.ContainsAny(content, "*~[`") {
 		return nil
 	}
-	r := &docxInlineReader{content: content, tags: make([]int8, len(content))}
+	var nodes []docxInlineNode
 
 	// El código y los destinos son literales: los formatos no los ven.
 	codeSpans := markdownCodeSpans(content)
 	noDestinations := docxMaskLinkDestinations(content)
-	r.text = []byte(noDestinations)
+	text := []byte(noDestinations)
 	for _, sp := range codeSpans {
 		// Un formato de una sola línea tampoco cruza el salto de un código.
-		r.fill(sp[0], sp[1], true)
+		docxInlineCover(text, sp[0], sp[1], true)
 		a, b := codeSpanContentBounds(content, sp[0], sp[1])
-		r.nodes = append(r.nodes, docxInlineNode{kind: docxInlineCode, start: sp[0], end: sp[1], innerStart: a, innerEnd: b})
+		nodes = append(nodes, docxInlineNode{kind: docxInlineCode, start: sp[0], end: sp[1], innerStart: a, innerEnd: b})
 	}
-	r.text = []byte(docxMaskEscapes(string(r.text)))
+	units := docxInlineUnits(content, noDestinations, text, codeSpans)
+	nodes = append(nodes, units...)
 
-	r.formats()
-	r.brackets()
+	text = []byte(docxMaskEscapes(string(text)))
+	// read corre las pasadas en [from, to); inside son sus links e imágenes.
+	read := func(from, to int, inside []docxInlineNode) {
+		r := &docxInlineReader{content: content[from:to], text: bytes.Clone(text[from:to])}
+		for next := from; len(inside) > 0; inside = inside[1:] {
+			u := inside[0]
+			if u.start < next {
+				continue // en la etiqueta de la anterior
+			}
+			// Los corchetes se quedan: [ver [a](url)]{.info} no es un span.
+			docxInlineCover(r.text, u.start-from, u.end-from, false)
+			r.text[u.innerStart-1-from], r.text[u.innerEnd-from] = '[', ']'
+			next = u.end
+		}
+		if bytes.ContainsAny(r.text, "*~=[") {
+			r.tags = make([]int8, len(r.text))
+			r.formats()
+			r.brackets()
+		}
+		for _, n := range r.nodes {
+			n.start, n.innerStart, n.innerEnd, n.end = n.start+from, n.innerStart+from, n.innerEnd+from, n.end+from
+			nodes = append(nodes, n)
+		}
+	}
+	read(0, len(content), units)
+	for i, u := range units {
+		inside := units[i+1:]
+		for k, v := range inside {
+			if v.start >= u.innerEnd {
+				inside = inside[:k]
+				break
+			}
+		}
+		read(u.innerStart, u.innerEnd, inside)
+	}
 
-	// Los links y las imágenes sí leen los destinos.
-	for i := range r.text {
+	slices.SortFunc(nodes, func(a, b docxInlineNode) int { return a.start - b.start })
+	next := 0
+	return docxInlineTree(nodes, &next, 0, len(content))
+}
+
+// docxInlineUnits devuelve los links y las imágenes de content, en orden: los
+// que el HTML reconoce si ningún formato se cruza con ellos. text es content
+// con el código y los destinos tapados.
+//
+// Las imágenes van antes que los links: en [![alt](img.png)](url) la etiqueta
+// es la imagen entera y el destino es url. Y antes que las dos van los spans,
+// porque una etiqueta no lleva "]": [[k]{.kbd}](url) es un link solo cuando
+// [k]{.kbd} ya se resolvió.
+func docxInlineUnits(content, noDestinations string, text []byte, codeSpans [][]int) []docxInlineNode {
+	if !strings.Contains(content, "](") {
+		return nil
+	}
+	text = bytes.Clone(text)
+	for _, loc := range docxSpanTokenTextPattern.FindAllIndex(text, -1) {
+		docxInlineCover(text, loc[0], loc[1], false)
+	}
+	for _, loc := range renderer.InlineLangSpanPattern.FindAllSubmatchIndex(text, -1) {
+		if a11y.IsValidLangTag(content[loc[4]:loc[5]]) {
+			docxInlineCover(text, loc[0], loc[1], false)
+		}
+	}
+	for i := range text {
 		if noDestinations[i] != content[i] {
-			r.text[i] = content[i]
-		} else if r.text[i] == docxInlineEscaped {
-			r.text[i] = docxInlineFill
+			text[i] = content[i]
 		}
 	}
 	for _, sp := range codeSpans {
-		r.fill(sp[0], sp[1], false)
+		docxInlineCover(text, sp[0], sp[1], false)
 	}
-	r.images()
-	r.links()
 
-	slices.SortFunc(r.nodes, func(a, b docxInlineNode) int { return a.start - b.start })
-	next := 0
-	return r.tree(&next, 0, len(content))
+	var units []docxInlineNode
+	images := docxScanInlineImages(string(text))
+	for pos := 0; strings.Contains(content, "!["); {
+		loc := images(pos)
+		if loc == nil {
+			break
+		}
+		n := docxInlineNode{kind: docxInlineImage, start: loc[0], innerStart: loc[2], innerEnd: loc[3], end: loc[1], arg: content[loc[4]:loc[5]]}
+		docxInlineCover(text, n.start, n.end, false)
+		if dest := docxImageDestPath(n.arg); docxLinkBlocked(dest) {
+			n.kind, n.arg = docxInlineBlockedImage, dest
+			if n.innerStart == n.innerEnd {
+				copy(text[n.start:n.end], bytes.Repeat([]byte{docxInlineGone}, n.end-n.start))
+			}
+		}
+		units = append(units, n)
+		pos = n.end
+	}
+	links := newLinkScanner(string(text), false)
+	for pos := 0; pos < len(text); {
+		loc, _ := links.find(pos)
+		if loc == nil {
+			break
+		}
+		if bytes.Count(text[loc[2]:loc[3]], []byte{docxInlineGone}) == loc[3]-loc[2] {
+			// Una etiqueta vacía no es un link.
+			pos = loc[3]
+			continue
+		}
+		pos = loc[1]
+		units = append(units, docxInlineNode{kind: docxInlineLink, start: loc[0], innerStart: loc[2], innerEnd: loc[3], end: loc[1], arg: content[loc[4]:loc[5]]})
+	}
+	slices.SortFunc(units, func(a, b docxInlineNode) int { return a.start - b.start })
+	return units
 }
 
-func (r *docxInlineReader) fill(from, to int, keepNewlines bool) {
+// docxInlineCover tapa text[from:to].
+func docxInlineCover(text []byte, from, to int, keepNewlines bool) {
 	for i := from; i < to; i++ {
-		if !keepNewlines || r.text[i] != '\n' {
-			r.text[i] = docxInlineFill
+		if !keepNewlines || text[i] != '\n' {
+			text[i] = docxInlineFill
 		}
 	}
 }
 
 // wrap resuelve un par de delimitadores: [start, innerStart) y [innerEnd, end).
 func (r *docxInlineReader) wrap(start, innerStart, innerEnd, end int) {
-	r.fill(start, innerStart, false)
-	r.fill(innerEnd, end, false)
+	docxInlineCover(r.text, start, innerStart, false)
+	docxInlineCover(r.text, innerEnd, end, false)
 	r.tags[start], r.tags[innerEnd] = 1, -1
 }
 
@@ -184,63 +298,115 @@ func (r *docxInlineReader) balanced(from, to int) bool {
 // de core.
 func (r *docxInlineReader) each(re *regexp.Regexp, groups []int, found func(loc []int)) {
 	for _, loc := range re.FindAllSubmatchIndex(r.text, -1) {
-		if !slices.ContainsFunc(groups, func(g int) bool { return !r.balanced(loc[2*g], loc[2*g+1]) }) {
+		if r.wellNested(loc, groups) {
 			found(loc)
 		}
 	}
 }
 
+func (r *docxInlineReader) wellNested(loc, groups []int) bool {
+	return !slices.ContainsFunc(groups, func(g int) bool { return !r.balanced(loc[2*g], loc[2*g+1]) })
+}
+
+// eachEmphasis es each para la negrita y la cursiva, que en una cita pueden
+// seguir en otra línea. El HTML lee cada línea por separado, y en
+// "**a\nb**, **c**" pone en negrita la coma; aquí el énfasis empieza donde lo
+// abrió el autor.
+//
+// Un asterisco suelto no se lleva así el énfasis de la línea que sigue: el que
+// cruza un salto de línea tiene que abrir y cerrar como pide CommonMark
+// (docxFlanking), y si no, se sigue buscando desde su apertura.
+func (r *docxInlineReader) eachEmphasis(p docxEmphasisPattern, groups []int, found func(loc []int)) {
+	if !strings.Contains(r.content, "\n") {
+		r.each(p.line, groups, found)
+		return
+	}
+	var locs [][]int
+	for pos := 0; ; {
+		loc := p.lines.FindSubmatchIndex(r.text[pos:])
+		if loc == nil {
+			break
+		}
+		for i := range loc {
+			loc[i] += pos
+		}
+		// Sin los caracteres de contexto que pide el patrón.
+		start, end := loc[0], loc[1]
+		if p.context {
+			start, end = loc[3], loc[len(loc)-2]
+		}
+		ok := r.wellNested(loc, groups)
+		if bytes.IndexByte(r.text[start:end], '\n') >= 0 {
+			opens, _ := docxFlanking(r.content, start)
+			_, closes := docxFlanking(r.content, end-1)
+			ok = ok && opens && closes
+			if !ok {
+				for pos = start; r.text[pos] == '*'; pos++ {
+				}
+				continue
+			}
+		}
+		if ok {
+			locs = append(locs, loc)
+		}
+		pos = end
+	}
+	for _, loc := range locs {
+		found(loc)
+	}
+}
+
+// docxFlanking dice si los asteriscos que rodean s[i] pueden abrir y cerrar un
+// énfasis según CommonMark (left- y right-flanking).
+func docxFlanking(s string, i int) (opens, closes bool) {
+	from, to := i, i+1
+	for from > 0 && s[from-1] == '*' {
+		from--
+	}
+	for to < len(s) && s[to] == '*' {
+		to++
+	}
+	class := func(c rune, size int) (space, punct bool) {
+		return size == 0 || unicode.IsSpace(c), size > 0 && (unicode.IsPunct(c) || unicode.IsSymbol(c))
+	}
+	spaceBefore, punctBefore := class(utf8.DecodeLastRuneInString(s[:from]))
+	spaceAfter, punctAfter := class(utf8.DecodeRuneInString(s[to:]))
+	opens = !spaceAfter && (!punctAfter || spaceBefore || punctBefore)
+	closes = !spaceBefore && (!punctBefore || spaceAfter || punctAfter)
+	return opens, closes
+}
+
 // formats corre las pasadas de resaltado, tachado, negrita y cursiva.
 func (r *docxInlineReader) formats() {
-	pair := func(re *regexp.Regexp, kind docxInlineKind) {
-		r.each(re, []int{1}, func(loc []int) {
+	pair := func(kind docxInlineKind) func(loc []int) {
+		return func(loc []int) {
 			r.add(docxInlineNode{kind: kind, start: loc[0], innerStart: loc[2], innerEnd: loc[3], end: loc[1]})
-		})
+		}
 	}
 	// El resaltado sale con sus "==" (#283), pero decide, como en el HTML, qué
 	// formatos se cruzan con él.
 	r.each(docxInlineHighlightPattern, []int{1}, func(loc []int) { r.wrap(loc[0], loc[2], loc[3], loc[1]) })
-	pair(docxInlineStrikePattern, docxInlineStrike)
-	stars := bytes.Clone(r.text)
+	r.each(docxInlineStrikePattern, []int{1}, pair(docxInlineStrike))
 
 	// Las tres formas de negrita con cursiva pegada van antes que la negrita
 	// y la cursiva sueltas, que se llevarían dos de sus tres asteriscos.
-	r.each(docxInlineBoldItalicPattern, []int{2}, func(loc []int) {
+	r.eachEmphasis(docxInlineBoldItalicPattern, []int{2}, func(loc []int) {
 		a, b := loc[4], loc[5]
 		r.add(docxInlineNode{kind: docxInlineBold, start: a - 3, innerStart: a - 1, innerEnd: b + 1, end: b + 3})
 		r.add(docxInlineNode{kind: docxInlineItalic, start: a - 1, innerStart: a, innerEnd: b, end: b + 1})
 	})
-	r.each(docxInlineItalicEndsBoldPattern, []int{2, 3}, func(loc []int) {
+	r.eachEmphasis(docxInlineItalicEndsBoldPattern, []int{2, 3}, func(loc []int) {
 		a, b := loc[6], loc[7]
 		r.add(docxInlineNode{kind: docxInlineBold, start: loc[4] - 2, innerStart: loc[4], innerEnd: b + 1, end: b + 3})
 		r.add(docxInlineNode{kind: docxInlineItalic, start: a - 1, innerStart: a, innerEnd: b, end: b + 1})
 	})
-	r.each(docxInlineItalicStartsBoldPattern, []int{2, 3}, func(loc []int) {
+	r.eachEmphasis(docxInlineItalicStartsBoldPattern, []int{2, 3}, func(loc []int) {
 		a, b := loc[4], loc[5]
 		r.add(docxInlineNode{kind: docxInlineBold, start: a - 3, innerStart: a - 1, innerEnd: loc[7], end: loc[7] + 2})
 		r.add(docxInlineNode{kind: docxInlineItalic, start: a - 1, innerStart: a, innerEnd: b, end: b + 1})
 	})
-	pair(docxInlineBoldPattern, docxInlineBold)
-	pair(docxInlineItalicPattern, docxInlineItalic)
-
-	// El HTML lee por separado cada línea de una cita y deja literal un
-	// énfasis que sigue en la otra; el DOCX siempre lo ha escrito, si no lleva
-	// otro adentro, y aquí lo toma de lo que las pasadas de arriba dejaron.
-	if !strings.Contains(r.content, "\n") {
-		return
-	}
-	multiline := func(re *regexp.Regexp, kind docxInlineKind) {
-		r.each(re, []int{1}, func(loc []int) {
-			if bytes.IndexByte(r.text[loc[2]:loc[3]], '\n') >= 0 && bytes.IndexByte(stars[loc[2]:loc[3]], '*') < 0 {
-				r.add(docxInlineNode{kind: kind, start: loc[0], innerStart: loc[2], innerEnd: loc[3], end: loc[1]})
-				// Una cursiva sí envuelve la negrita de esta pasada: ***a\nb***.
-				copy(stars[loc[0]:loc[2]], r.text[loc[0]:loc[2]])
-				copy(stars[loc[3]:loc[1]], r.text[loc[3]:loc[1]])
-			}
-		})
-	}
-	multiline(docxInlineMultilineBoldPattern, docxInlineBold)
-	multiline(docxInlineMultilineItalicPattern, docxInlineItalic)
+	r.eachEmphasis(docxInlineBoldPattern, []int{1}, pair(docxInlineBold))
+	r.eachEmphasis(docxInlineItalicPattern, []int{1}, pair(docxInlineItalic))
 }
 
 // brackets corre las pasadas de [texto]{.clase} y [texto]{lang=xx}. Una clase
@@ -261,81 +427,18 @@ func (r *docxInlineReader) brackets() {
 	})
 }
 
-// images corre la pasada de ![alt](destino), antes que la de links: en
-// [![alt](img.png)](url) la etiqueta es la imagen entera y el destino es url.
-func (r *docxInlineReader) images() {
-	if !strings.Contains(r.content, "![") {
-		return
-	}
-	next := docxScanInlineImages(string(r.text))
-	for pos := 0; pos < len(r.text); {
-		loc := next(pos)
-		if loc == nil {
-			return
-		}
-		pos = loc[1]
-		if !r.balanced(loc[2], loc[3]) {
-			continue
-		}
-		if dest := docxImageDestPath(r.content[loc[4]:loc[5]]); docxLinkBlocked(dest) {
-			// El HTML quita la sintaxis y deja el alt, con su formato, como
-			// si no hubiera imagen.
-			for i := loc[0]; i < loc[1]; i++ {
-				if i < loc[2] || i >= loc[3] {
-					r.text[i] = docxInlineGone
-				}
-			}
-			r.nodes = append(r.nodes,
-				docxInlineNode{kind: docxInlineBlockedImage, start: loc[0], innerStart: loc[2], innerEnd: loc[2], end: loc[2], arg: dest},
-				docxInlineNode{kind: docxInlineBlockedImage, start: loc[3], innerStart: loc[1], innerEnd: loc[1], end: loc[1]})
-			continue
-		}
-		n := docxInlineNode{kind: docxInlineImage, start: loc[0], innerStart: loc[2], innerEnd: loc[3], end: loc[1], arg: r.content[loc[4]:loc[5]]}
-		r.add(n)
-		// Para los links la imagen es una sola pieza.
-		r.fill(n.start, n.end, false)
-		clear(r.tags[n.start:n.end])
-	}
-}
-
-// links corre la pasada de [texto](destino).
-func (r *docxInlineReader) links() {
-	if !strings.Contains(r.content, "](") {
-		return
-	}
-	scan := newLinkScanner(string(r.text), false)
-	for pos := 0; pos < len(r.text); {
-		loc, _ := scan.find(pos)
-		if loc == nil {
-			return
-		}
-		if bytes.Count(r.text[loc[2]:loc[3]], []byte{docxInlineGone}) == loc[3]-loc[2] {
-			// Una etiqueta vacía no es un link.
-			pos = loc[3]
-			continue
-		}
-		pos = loc[1]
-		// Un formato que empieza en el destino y termina después cortaría el
-		// link: el destino de [[a]{.kbd}](x*y) z* no se tapó, porque hasta
-		// que se resuelve el span no hay link.
-		if r.balanced(loc[2], loc[3]) && r.balanced(loc[3], loc[1]) {
-			r.add(docxInlineNode{kind: docxInlineLink, start: loc[0], innerStart: loc[2], innerEnd: loc[3], end: loc[1], arg: r.content[loc[4]:loc[5]]})
-		}
-	}
-}
-
-// tree arma los hijos de [from, to) con los nodos que siguen desde next. Un
-// nodo dentro de un delimitador (una imagen en el destino de un link) no se
-// escribe.
-func (r *docxInlineReader) tree(next *int, from, to int) []docxInlineNode {
+// docxInlineTree arma los hijos de [from, to) con los nodos que siguen desde
+// next. Un nodo dentro de un delimitador (un code span en el destino de un
+// link) no se escribe.
+func docxInlineTree(nodes []docxInlineNode, next *int, from, to int) []docxInlineNode {
 	var out []docxInlineNode
-	for *next < len(r.nodes) && r.nodes[*next].start < to {
-		n := r.nodes[*next]
+	for *next < len(nodes) && nodes[*next].start < to {
+		n := nodes[*next]
 		*next++
 		if n.start < from || n.end > to {
 			continue
 		}
-		n.children = r.tree(next, n.innerStart, n.innerEnd)
+		n.children = docxInlineTree(nodes, next, n.innerStart, n.innerEnd)
 		out = append(out, n)
 		from = n.end
 	}

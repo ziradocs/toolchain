@@ -116,6 +116,7 @@ func TestDOCXTableHeader_LiteralCharactersCount(t *testing.T) {
 		"__init__": "__init__", "Costo [USD]": "Costo [USD]", "foo[0]": "foo[0]", "2**3": "2**3", "a * b": "a * b",
 		"**sin cerrar": "**sin cerrar", "!importante": "!importante", "2 \\* 3": "2 * 3",
 		"**Monto** [MXN]": "Monto [MXN]", "**Costo [USD]**": "Costo [USD]", "**`id` __init__**": "id __init__", "[Guía](https://example.com/a) `id`": "Guía id", "": "",
+		"[**id** __init__](https://example.com/a)": "id __init__", "![**Logo**](a.png)": " ",
 	} {
 		if got := docxHeaderText(header); got != want {
 			t.Errorf("docxHeaderText(%q) = %q, want %q", header, got, want)
