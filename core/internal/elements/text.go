@@ -11,6 +11,7 @@ import (
 	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/internal/fence"
 	"go.ziradocs.com/core/v2/internal/footnote"
+	"go.ziradocs.com/core/v2/internal/htmlcomment"
 )
 
 // EmptyTextRuleID es el aviso de un TEXT strict sin contenido. Es warning en
@@ -61,8 +62,8 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	consumed := 0
 
 	var content strings.Builder
-	var notes *strictNotes // nil salvo en el cuerpo de un documento
-	if ctx.FootnoteDefinitions {
+	var notes *strictNotes // nil salvo en un documento
+	if ctx.DocumentMarkdown {
 		notes = &strictNotes{}
 	}
 	var diags []diagnostics.Diagnostic
@@ -80,7 +81,7 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		if header != "" {
 			content.WriteString(header)
 			content.WriteString(" ")
-			notes.add(startIndex, header, footnote.Opens(header), 0)
+			notes.add(startIndex, header, ctx.FootnoteDefinitions && footnote.Opens(header), 0)
 		}
 		headerIndent := CalculateIndentLevel(ctx.Lines[startIndex])
 		textLine := startIndex
@@ -120,11 +121,25 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 				break
 			}
 
+			// En un documento, un comentario es su propio texto, con las líneas
+			// que ocupe.
+			if end, ok := ctx.commentAt(i); ok {
+				content.WriteString("<!-- ")
+				notes.comment(i, htmlcomment.Text(ctx.Lines[i:end+1]))
+				if first == -1 {
+					first = i
+				}
+				last = end
+				consumed += end - i + 1
+				i = end
+				continue
+			}
+
 			// Add the content with space separator
 			if trimmedLine != "" {
 				content.WriteString(trimmedLine)
 				content.WriteString(" ")
-				notes.add(i, trimmedLine, currentIndent-expectedIndent < footnote.Indent && footnote.Opens(trimmedLine), currentIndent-expectedIndent)
+				notes.add(i, trimmedLine, ctx.FootnoteDefinitions && currentIndent-expectedIndent < footnote.Indent && footnote.Opens(trimmedLine), currentIndent-expectedIndent)
 				if first == -1 {
 					first = i
 				}
@@ -143,6 +158,12 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 
 			// Stop at empty lines
 			if trimmed == "" {
+				break
+			}
+
+			// Un comentario de bloque interrumpe un párrafo, como en
+			// CommonMark: es su propio elemento.
+			if _, ok := ctx.commentAt(i); ok && i > startIndex {
 				break
 			}
 
@@ -309,8 +330,9 @@ func (ctx *ParseContext) opensFootnote(line string) bool {
 }
 
 // notesInList junta las definiciones de notas pegadas a los items de una
-// lista flex. No son texto de un item ni parten la lista: salen como párrafos
-// después de ella, y la lista sigue con sus niveles y sus números.
+// lista flex, y en un documento los comentarios. No son texto de un item ni
+// parten la lista: salen como párrafos después de ella, y la lista sigue con
+// sus niveles y sus números.
 type notesInList struct {
 	elements []ast.Element
 	diags    []diagnostics.Diagnostic
@@ -351,6 +373,28 @@ func (n *notesInList) take(ctx *ParseContext, i int, isItem func(line string) bo
 	}
 	n.tail += taken
 	return taken
+}
+
+// comment toma el comentario de bloque que empieza en la línea i, y devuelve
+// cuántas líneas tomó: 0 si ahí no hay ninguno.
+func (n *notesInList) comment(ctx *ParseContext, i int) int {
+	end, ok := ctx.commentAt(i)
+	if !ok {
+		return 0
+	}
+	n.elements = append(n.elements, ctx.comment(i, end))
+	n.tail += end - i + 1
+	return end - i + 1
+}
+
+// commentInList dice si el comentario que empieza en la línea i, después de una
+// en blanco, es de la lista: está en la columna content del último item o más
+// adentro, o tiene un item pegado abajo. Con una línea en blanco a cada lado y
+// sin sangría separa dos listas, que es como se escriben en Markdown.
+func (ctx *ParseContext) commentInList(i, content int) bool {
+	end, ok := ctx.commentAt(i)
+	return ok && (IndentColumns(ctx.Lines[i]) >= content ||
+		end+1 < len(ctx.Lines) && (&PointsParser{}).isListItem(strings.TrimSpace(ctx.Lines[end+1])))
 }
 
 // item anota que la lista sigue en la línea i.
@@ -408,7 +452,12 @@ const blockUnderFootnoteRule = "FOOTNOTE007"
 // un bloque con la sangría de sus párrafos. Si la nota va pegada a una lista,
 // ese bloque puede ser un item que la sigue: notesInList.follows quita el aviso.
 func (ctx *ParseContext) blockUnderFootnote(from int) (diagnostics.Diagnostic, bool) {
-	for from < len(ctx.Lines) && strings.TrimSpace(ctx.Lines[from]) == "" {
+	for from < len(ctx.Lines) {
+		if end, ok := ctx.commentAt(from); ok {
+			from = end
+		} else if strings.TrimSpace(ctx.Lines[from]) != "" {
+			break
+		}
 		from++
 	}
 	if from >= len(ctx.Lines) || IndentColumns(ctx.Lines[from]) < footnote.Indent {
@@ -427,9 +476,10 @@ func opensFootnoteParagraph(trimmed string) bool {
 // strictNotes separa el cuerpo de un TEXT strict de documento en los textos
 // que trae: una línea que empieza con `[^x]:` abre una nota; después de una
 // línea en blanco, cuatro columnas más de sangría que el cuerpo siguen la
-// nota en otro párrafo, y menos la cierran y abren un texto aparte. Sin
-// ninguna definición (found) el TEXT es un solo párrafo, como siempre. Sus
-// métodos no hacen nada sobre nil.
+// nota en otro párrafo, y menos la cierran y abren un texto aparte. Un
+// comentario de bloque también es un texto aparte. Sin ninguno de los dos
+// (found) el TEXT es un solo párrafo, como siempre. Sus métodos no hacen nada
+// sobre nil.
 type strictNotes struct {
 	texts      []strictText
 	found      bool
@@ -437,9 +487,10 @@ type strictNotes struct {
 }
 
 type strictText struct {
-	line  int
-	note  bool
-	parts []string
+	line    int
+	note    bool
+	comment bool
+	parts   []string
 }
 
 func (n *strictNotes) blank() {
@@ -455,7 +506,7 @@ func (n *strictNotes) add(line int, text string, opens bool, indent int) {
 	afterBlank := n.afterBlank
 	n.afterBlank = false
 	last := len(n.texts) - 1
-	if last < 0 || opens || n.texts[last].note && afterBlank && indent < footnote.Indent {
+	if last < 0 || opens || n.texts[last].comment || n.texts[last].note && afterBlank && indent < footnote.Indent {
 		n.found = n.found || opens
 		n.texts = append(n.texts, strictText{line: line, note: opens, parts: []string{text}})
 		return
@@ -469,6 +520,11 @@ func (n *strictNotes) add(line int, text string, opens bool, indent int) {
 		}
 	}
 	t.parts = append(t.parts, sep, text)
+}
+
+func (n *strictNotes) comment(line int, text string) {
+	n.found, n.afterBlank = true, false
+	n.texts = append(n.texts, strictText{line: line, comment: true, parts: []string{text}})
 }
 
 func (t *strictText) content() string { return strings.Join(t.parts, "") }

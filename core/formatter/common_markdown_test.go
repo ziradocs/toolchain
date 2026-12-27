@@ -4,7 +4,6 @@
 package formatter
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -113,9 +112,10 @@ func outline(doc *ast.AST) string {
 				out = append(out, fmt.Sprintf("quote %q %q", e.Content, e.Author))
 			case *ast.SpecialBlockElement:
 				out = append(out, fmt.Sprintf("%s %q +%d", e.BlockType, e.Content, len(e.Elements)))
+			case *ast.CodeElement:
+				out = append(out, fmt.Sprintf("code %q", e.Content))
 			default:
-				j, _ := json.Marshal(el)
-				out = append(out, string(el.GetType())+" "+string(j))
+				out = append(out, string(el.GetType()))
 			}
 		}
 	}
@@ -181,6 +181,62 @@ func TestFormatDocument_MixedTasksWithListTypes(t *testing.T) {
 		}
 		if got := outline(parseMarkdown(t, out)); got != want {
 			t.Errorf("%q, releído:\n%s\nquiero:\n%s", source, got, want)
+		}
+	}
+}
+
+// Un comentario de bloque es un solo elemento, con las líneas que ocupe, y lo
+// que hay adentro no se lee.
+func TestFormatDocument_BlockComments(t *testing.T) {
+	const inside = "<!--\n# Título\n\n## Otro\n\n- a\n  - [ ] b\n\n```\ncerca\n\n[^1]: nota\n\n---\n:::\n| a | b |\nSECTION \"x\"\n-->"
+	runMarkdownCases(t, []markdownCase{
+		{"una línea", "Antes.\n<!-- c -->\nDespués.\n", "text0 \"Antes.\"\ntext0 \"<!-- c -->\"\ntext0 \"Después.\"", "Antes.\n\n<!-- c -->\n\nDespués.\n"},
+		{"nada se lee adentro", "# T\n\nAntes.\n\n" + inside + "\n\nDespués[^1].\n\n[^1]: Nota.\n",
+			"# T\ntext0 \"Antes.\"\n" + fmt.Sprintf("text0 %q", inside) + "\ntext0 \"Después[^1].\"\ntext0 \"[^1]: Nota.\"",
+			"# T\n\nAntes.\n\n" + inside + "\n\nDespués[^1].\n\n[^1]: Nota.\n"},
+		{"sangrado", "  <!--\n    a\n  -->\n", "text0 \"<!--\\n  a\\n-->\"", "<!--\n  a\n-->\n"},
+		{"texto después del cierre", "<!-- a\nb --> c\nd\n", "text0 \"<!-- a\\nb --> c\"\ntext0 \"d\"", "<!-- a\nb --> c\n\nd\n"},
+		{"a media línea es texto", "<!-- a --> b\nc <!-- d -->\n", "text0 \"<!-- a --> b c <!-- d -->\"", "<!-- a --> b c <!-- d -->\n"},
+		{"sin cierre es texto", "<!-- a\n\n# T\n", "text0 \"<!-- a\"\n# T", "<!-- a\n\n# T\n"},
+		{"en código", "```\n<!-- a\n```\n\nb -->\n", "code \"<!-- a\"\ntext0 \"b -->\"", "```\n<!-- a\n```\n\nb -->\n"},
+	})
+}
+
+// Un comentario pegado a los items de una lista no la parte: sale después de
+// ella, como una nota. Con una línea en blanco a cada lado separa dos listas.
+func TestFormatDocument_CommentsInLists(t *testing.T) {
+	runMarkdownCases(t, []markdownCase{
+		{"entre números", "1. a\n<!-- c -->\n2. b\n", "ordered[1:\"a\" 2:\"b\"]\ntext0 \"<!-- c -->\"", "1. a\n2. b\n\n<!-- c -->\n"},
+		{"blanco arriba", "1. a\n\n<!-- c -->\n2. b\n", "ordered[1:\"a\" 2:\"b\"]\ntext0 \"<!-- c -->\"", "1. a\n2. b\n\n<!-- c -->\n"},
+		{"blanco abajo", "1. a\n<!-- c\n\nd -->\n\n2. b\n", "ordered[1:\"a\" 2:\"b\"]\ntext0 \"<!-- c\\n\\nd -->\"", "1. a\n2. b\n\n<!-- c\n\nd -->\n"},
+		{"dentro del item", "1. a\n\n   <!-- c -->\n\n2. b\n", "ordered[1:\"a\" 2:\"b\"]\ntext0 \"<!-- c -->\"", "1. a\n2. b\n\n<!-- c -->\n"},
+		{"sublista y tareas", "- [ ] a\n  <!-- c -->\n  - [ ] b\n<!-- d -->\n- [x] e\n", "tasks[false:\"a\"[false:\"b\"] true:\"e\"]\ntext0 \"<!-- c -->\"\ntext0 \"<!-- d -->\"", "- [ ] a\n  - [ ] b\n- [x] e\n\n<!-- c -->\n\n<!-- d -->\n"},
+		{"separa dos listas", "- a\n\n<!-- c -->\n\n- b\n", "unordered[\"a\"]\ntext0 \"<!-- c -->\"\nunordered[\"b\"]", "- a\n\n<!-- c -->\n\n- b\n"},
+		{"después de la lista", "- a\n<!-- c -->\nb\n", "unordered[\"a\"]\ntext0 \"<!-- c -->\"\ntext0 \"b\"", "- a\n\n<!-- c -->\n\nb\n"},
+		{"con texto en su línea", "- a\n  <!-- c --> b\n- d\n", `unordered["a <!-- c --> b" "d"]`, "- a <!-- c --> b\n- d\n"},
+		{"junto a una nota", "- a[^1]\n[^1]: nota\n<!-- c -->\n- b\n", "unordered[\"a[^1]\" \"b\"]\ntext0 \"[^1]: nota\"\ntext0 \"<!-- c -->\"", "- a[^1]\n- b\n\n[^1]: nota\n\n<!-- c -->\n"},
+	})
+}
+
+// En un bloque ::: el comentario se queda en su Content, y no lo cierra lo que
+// trae adentro.
+func TestFormatDocument_CommentsInBlocks(t *testing.T) {
+	runMarkdownCases(t, []markdownCase{
+		{"prosa", ":::note\na\n<!--\n  :::\n\n## b\n---\n-->\nc\n:::\n", "note \"a\\n<!--\\n  :::\\n\\n## b\\n---\\n-->\\nc\" +0", ":::note\na\n<!--\n  :::\n\n## b\n---\n-->\nc\n:::\n"},
+	})
+}
+
+// La normalización, que sólo corre completa cuando el documento parece escrito
+// por una IA, no toca lo que hay en un comentario, y no comenta una línea del
+// autor: un comentario no se dibuja.
+func TestParseDocument_NormalizationAndComments(t *testing.T) {
+	const comment = "<!--\n**Título:**\n\n\n\nSlide 1: a\n* b\n+ c\n[Imagen: d]\nCHART: e\n-->"
+	source := "Slide 1: Introducción\n\n" + comment + "\n\nCHART: Ventas por región\n\nSlide 2: Cierre\n\n[Image: foto]\n"
+	doc, _ := parser.New(util.NewNoop()).ParseDocument(source, "x.md")
+	got := outline(doc)
+	for _, want := range []string{fmt.Sprintf("text0 %q", comment), `text0 "CHART: Ventas por región"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("falta %s en:\n%s", want, got)
 		}
 	}
 }

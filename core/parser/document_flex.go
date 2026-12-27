@@ -11,10 +11,9 @@ import (
 	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/internal/elements"
 	"go.ziradocs.com/core/v2/internal/fence"
+	"go.ziradocs.com/core/v2/internal/htmlcomment"
 	"go.ziradocs.com/core/v2/internal/lineend"
-	"go.ziradocs.com/core/v2/internal/normalize"
 	"go.ziradocs.com/core/v2/internal/normalize/normalizer"
-	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
 	"go.ziradocs.com/core/v2/util"
 )
 
@@ -40,6 +39,8 @@ type DocumentFlexParser struct {
 	// fenceIndex lo comparten igual: dónde cierra cada cerca de código
 	// (internal/fence). Sin él cada elemento armaría el suyo.
 	fenceIndex *fence.Index
+	// commentIndex, igual: dónde se cierra cada comentario HTML.
+	commentIndex *htmlcomment.Index
 
 	// lineOffset son las líneas del archivo que preceden a lines[0]. Ver
 	// strictBody.lineOffset (strict.go) para la explicación completa (#245).
@@ -83,6 +84,7 @@ func (p *DocumentFlexParser) parseContext() *elements.ParseContext {
 		DocumentMarkdown:    true,
 		MathIndex:           p.mathIndex,
 		FenceIndex:          p.fenceIndex,
+		CommentIndex:        p.commentIndex,
 	}
 }
 
@@ -101,6 +103,7 @@ func NewDocumentFlexParser(input string, log util.Logger) *DocumentFlexParser {
 		registry:      elements.GetDefaultRegistry(),
 		mathIndex:     elements.NewMathIndex(),
 		fenceIndex:    fence.NewIndex(),
+		commentIndex:  &htmlcomment.Index{},
 		hasTitleBlock: false,
 		normalized:    false,
 	}
@@ -155,7 +158,7 @@ func NewDocumentFlexParserWithNormalization(input string, log util.Logger) *Docu
 	}
 
 	// Normalizar el contenido usando la API del factory
-	processedContent, report := normalize.ProcessWithDetection(input, detectionResult, base.DialectDocuments, log)
+	processedContent, report := normalizeDocument(input, bodyOffset, detectionResult, log)
 
 	wasModified := false
 	if report.WasModified {

@@ -9,6 +9,7 @@ import (
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
+	"go.ziradocs.com/core/v2/internal/htmlcomment"
 )
 
 // SpecialBlockParser maneja bloques especiales como :::info, :::warning, etc.
@@ -279,20 +280,32 @@ func (p *SpecialBlockParser) Parse(ctx *ParseContext, startIndex int) *ParseResu
 		proseRun.Reset()
 		proseStartLine = -1
 	}
-	appendProseLine := func(lineIndex int) {
+	appendProse := func(lineIndex int, text string) {
 		if proseStartLine == -1 {
 			proseStartLine = lineIndex
 		}
 		if proseRun.Len() > 0 {
 			proseRun.WriteString("\n")
 		}
-		proseRun.WriteString(keepListIndent(ctx.Lines[lineIndex], bodyIndent))
+		proseRun.WriteString(text)
 	}
 
 	i := startIndex + 1
 	closed := false
 	for i < len(ctx.Lines) {
 		trimmedLine := strings.TrimSpace(ctx.Lines[i])
+
+		// Lo que hay en un comentario no se lee: tampoco un ":::" ni un "---".
+		if end, ok := ctx.commentAt(i); ok {
+			text := htmlcomment.Text(ctx.Lines[i : end+1])
+			if content.Len() > 0 {
+				content.WriteString("\n")
+			}
+			content.WriteString(text)
+			appendProse(i, text)
+			i = end + 1
+			continue
+		}
 
 		if trimmedLine == ":::" {
 			// Found closing :::
@@ -334,7 +347,7 @@ func (p *SpecialBlockParser) Parse(ctx *ParseContext, startIndex int) *ParseResu
 		}
 
 		appendRawLine(ctx.Lines[i])
-		appendProseLine(i)
+		appendProse(i, keepListIndent(ctx.Lines[i], bodyIndent))
 		i++
 	}
 	flushProseRun()

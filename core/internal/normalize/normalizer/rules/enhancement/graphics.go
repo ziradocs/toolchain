@@ -28,6 +28,13 @@ func NewGraphicsRule(mode string) *GraphicsRule {
 	}
 }
 
+// AppliesTo implementa base.DialectScopedRule. En un documento, un comentario
+// HTML no se dibuja: comentar el placeholder borraría una línea que escribió el
+// autor.
+func (r *GraphicsRule) AppliesTo(d base.Dialect) bool {
+	return d != base.DialectDocuments || r.mode != "comment"
+}
+
 func (r *GraphicsRule) Apply(content string) (string, error) {
 	lines, modified := r.RewriteOutsideFormulas(strings.Split(content, "\n"), r.rewrite)
 	if modified {

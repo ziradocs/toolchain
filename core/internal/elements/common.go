@@ -12,6 +12,7 @@ import (
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/internal/fence"
+	"go.ziradocs.com/core/v2/internal/htmlcomment"
 	"go.ziradocs.com/core/v2/util"
 )
 
@@ -120,6 +121,10 @@ type ParseContext struct {
 	// flex: dónde cierra cada cerca de código (ver fence.Index). Nil: el
 	// primer parser que lo necesita arma uno para Lines.
 	FenceIndex *fence.Index
+
+	// CommentIndex lo comparten las secciones de un documento: dónde se cierra
+	// cada comentario HTML (ver commentAt). Nil: se arma uno para Lines.
+	CommentIndex *htmlcomment.Index
 
 	// SlideBoundaries lo fija strictBody en el cuerpo de un SLIDE de una
 	// presentación strict: ahí el separador de láminas también abre la lámina
@@ -317,6 +322,23 @@ func (ctx *ParseContext) fenceBody(start, end int, closed bool) (body []string, 
 	return append([]string(nil), ctx.Lines[start+1:stop]...), consumed
 }
 
+// commentAt dice si en un documento ctx.Lines[i] abre un comentario HTML de
+// bloque, y en qué línea termina. Lo que hay adentro no se lee.
+func (ctx *ParseContext) commentAt(i int) (end int, ok bool) {
+	if !ctx.DocumentMarkdown || !htmlcomment.Opens(strings.TrimSpace(ctx.Lines[i])) {
+		return 0, false
+	}
+	if ctx.CommentIndex == nil {
+		ctx.CommentIndex = &htmlcomment.Index{}
+	}
+	return ctx.CommentIndex.Block(ctx.Lines, i)
+}
+
+// comment es el comentario de ctx.Lines[i:end+1], tal como se escribió.
+func (ctx *ParseContext) comment(i, end int) *ast.TextElement {
+	return ast.NewTextElement(ctx.Position(i), htmlcomment.Text(ctx.Lines[i:end+1]))
+}
+
 // lookaheadParser lo implementa un ElementParser que no decide con su línea
 // sola: una cerca de tildes abre un bloque solo si cierra más abajo.
 type lookaheadParser interface {
@@ -380,6 +402,10 @@ func (r *Registry) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	}
 
 	line := ctx.Lines[startIndex]
+
+	if end, ok := ctx.commentAt(startIndex); ok {
+		return &ParseResult{Element: ctx.comment(startIndex, end), ConsumedLines: end - startIndex + 1}
+	}
 
 	// Intentar con cada parser registrado
 	for _, parser := range r.parsers {

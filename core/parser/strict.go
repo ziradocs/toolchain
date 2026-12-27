@@ -11,6 +11,7 @@ import (
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/internal/elements"
+	"go.ziradocs.com/core/v2/internal/htmlcomment"
 	"go.ziradocs.com/core/v2/internal/lineend"
 	"go.ziradocs.com/core/v2/layouts"
 	"go.ziradocs.com/core/v2/util"
@@ -62,6 +63,10 @@ type strictBody struct {
 	// elements.ParseContext.DocumentMarkdown). Lo fija NewDocumentStrictParser
 	// y lo hereda una columna tipada.
 	documentMarkdown bool
+
+	// commentIndex lo comparten los elementos: dónde se cierra cada comentario
+	// HTML de un documento.
+	commentIndex *htmlcomment.Index
 }
 
 // position traduce un índice 0-based dentro de p.lines a una posición
@@ -77,6 +82,12 @@ func (p *strictBody) position(lineIndex int) diagnostics.Position {
 // cuerpo, hilando lineOffset — único punto de construcción, en vez de 18
 // literales `elements.ParseContext{...}` idénticos salvo por esto (#245).
 func (p *strictBody) parseContext() *elements.ParseContext {
+	if p.documentMarkdown && p.commentIndex == nil {
+		// Un SECTION termina el elemento también dentro de un comentario.
+		p.commentIndex = &htmlcomment.Index{Stop: func(line string) bool {
+			return elements.OpensStrictBlock(line, p.slideBoundaries)
+		}}
+	}
 	return &elements.ParseContext{
 		Mode:            "strict",
 		SlideHeadings:   p.slideHeadings,
@@ -95,6 +106,7 @@ func (p *strictBody) parseContext() *elements.ParseContext {
 		SlideBoundaries:     p.slideBoundaries,
 		FootnoteDefinitions: p.footnoteDefinitions,
 		DocumentMarkdown:    p.documentMarkdown,
+		CommentIndex:        p.commentIndex,
 	}
 }
 

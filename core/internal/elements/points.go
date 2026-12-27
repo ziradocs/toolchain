@@ -10,6 +10,7 @@ import (
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
+	"go.ziradocs.com/core/v2/internal/htmlcomment"
 )
 
 // PointsParser maneja elementos de listas/puntos
@@ -350,11 +351,19 @@ func (p *PointsParser) parseTypedList(ctx *ParseContext, startIndex int, element
 		line := ctx.Lines[i]
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
-			if strict || (i+1 < len(ctx.Lines) && p.isListItem(strings.TrimSpace(ctx.Lines[i+1]))) {
+			if strict || i+1 < len(ctx.Lines) && (p.isListItem(strings.TrimSpace(ctx.Lines[i+1])) ||
+				len(stack) > 0 && ctx.commentInList(i+1, stack[len(stack)-1].indent+2)) {
 				consumed++
 				continue
 			}
 			break
+		}
+		if !strict && len(stack) > 0 {
+			if taken := notes.comment(ctx, i); taken > 0 {
+				consumed += taken
+				i += taken - 1
+				continue
+			}
 		}
 		if taken := notes.take(ctx, i, isItem); taken > 0 {
 			consumed += taken
@@ -552,7 +561,7 @@ func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, elem
 		// Stop at empty lines
 		if trimmed == "" {
 			// Allow one empty line within list
-			if i+1 < len(lines) && p.isListItem(trim(lines[i+1])) {
+			if i+1 < len(lines) && (p.isListItem(trim(lines[i+1])) || nest.last() != nil && ctx.commentInList(i+1, nest.lastContent())) {
 				paragraph = false
 				consumed++
 				continue
@@ -573,6 +582,14 @@ func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, elem
 		// nunca es continuación: corta la lista, como siempre.
 		if !p.isListItem(trimmed) {
 			last := nest.last()
+			if last != nil {
+				if taken := notes.comment(ctx, i); taken > 0 {
+					paragraph = false
+					consumed += taken
+					i += taken - 1
+					continue
+				}
+			}
 			// La definición de una nota sangrada dentro de un item es texto
 			// de ese item. Pegada a la lista, pero fuera de sus items, es su
 			// propio párrafo y la lista sigue después de ella. Debajo de una
@@ -588,7 +605,9 @@ func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, elem
 					continue
 				}
 			}
-			if last != nil && !StartsOtherBlock(trimmed) && (paragraph || indent >= nest.lastContent()) {
+			// Un comentario seguido de texto en su línea es texto del item.
+			startsOther := StartsOtherBlock(trimmed) && !(ctx.DocumentMarkdown && htmlcomment.Opens(trimmed))
+			if last != nil && !startsOther && (paragraph || indent >= nest.lastContent()) {
 				run.add(&last.Content, trimmed)
 				paragraph = true
 				consumed++

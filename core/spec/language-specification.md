@@ -1819,6 +1819,36 @@ There is no line-comment syntax. A line that starts with `//` is text in flex.
 In strict it is not an element: a `SLIDE` body discards it with the
 `STRICT003` warning and a `SECTION` body reports it as an error.
 
+A DocLang document has HTML comments. One that starts its line and ends a line is
+a **block comment**, a `text` element of its own whose `content` is the comment
+as written, blank lines included, without the indentation of its first line.
+Nothing inside it is read: no heading, list, fence, footnote definition, `:::` or
+`---`. Text after the `-->` of a comment of several lines is part of the element.
+`doclang fmt` keeps comments.
+
+```markdown
+<!-- Reviewed by legal.
+
+## Pending section
+-->
+```
+
+- A block comment ends a paragraph, as in CommonMark.
+- Next to a list item, or separated from one by a single blank line and either
+  indented to its text or followed by another item, it does not end the list or
+  restart its numbers: the element goes after the list, as a footnote definition
+  does. With a blank line on each side and no indentation it separates two lists,
+  the usual Markdown idiom.
+- In a `:::` block it stays in the `content` of the block, and a `:::` inside it
+  does not close the block. In a strict `TEXT` it is a `text` element of its own.
+- A comment with text before it, or after it on the same line (`<!-- a --> b`),
+  is part of its paragraph or list item. A `<!--` without a `-->` is text, and so
+  is one in a strict document that would only end in another `SECTION`.
+- In code, a comment is code. An `@include` line is expanded before comments are
+  read, also inside one.
+
+In a presentation `<!--` is text, as before.
+
 ### Directives
 
 Directives control slide and element behavior:
