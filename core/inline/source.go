@@ -198,6 +198,8 @@ func (d *Document) inlineLinks(text string, kind Kind) string {
 	// masked es text con lo que no abre ni cierra corchetes tapado, sin cambiar
 	// los índices.
 	masked := []byte(text)
+	// opened[i] es el último "[" del texto antes de i, o -1.
+	opened := make([]int, len(text)+1)
 	cover := func(start, end int) {
 		for i := start; i < end; i++ {
 			masked[i] = 'x'
@@ -209,6 +211,13 @@ func (d *Document) inlineLinks(text string, kind Kind) string {
 			destinations[tok.Start] = tok.End
 		} else {
 			cover(tok.Start, tok.End)
+		}
+	}
+	opened[0] = -1
+	for i, c := range masked {
+		opened[i+1] = opened[i]
+		if c == '[' {
+			opened[i+1] = i
 		}
 	}
 	type edit struct {
@@ -234,7 +243,7 @@ func (d *Document) inlineLinks(text string, kind Kind) string {
 				if images && !image {
 					continue
 				}
-				end, link := d.reference(text, masked, start, i, destinations)
+				end, link := d.reference(text, masked, start, i, opened[i] == start, destinations)
 				if link != "" {
 					edits = append(edits, edit{i + 1, end, "(" + link + ")"})
 				}
@@ -269,8 +278,10 @@ func (d *Document) inlineLinks(text string, kind Kind) string {
 
 // reference lee lo que sigue al "]" en text[at], que cierra el "[" de start.
 // link es el destino si es una liga por referencia, y end dónde termina la
-// construcción, o 0 si el corchete es texto.
-func (d *Document) reference(text string, masked []byte, start, at int, destinations map[int]int) (end int, link string) {
+// construcción, o 0 si el corchete es texto. innermost dice que no hay otro "["
+// en medio: una etiqueta no lleva corchetes, y así cada carácter se compara una
+// sola vez aunque los corchetes estén anidados.
+func (d *Document) reference(text string, masked []byte, start, at int, innermost bool, destinations map[int]int) (end int, link string) {
 	next := at + 1
 	if end := destinations[next]; end > 0 {
 		return end, ""
@@ -286,12 +297,14 @@ func (d *Document) reference(text string, masked []byte, start, at int, destinat
 			}
 			if strings.TrimSpace(text[next+1:i]) != "" {
 				label = text[next+1 : i]
+			} else if !innermost {
+				return i + 1, ""
 			}
 			// Con una etiqueta sin definir es texto, aunque la otra lo esté.
 			return i + 1, d.links[doctext.LabelKey(label)]
 		}
 	}
-	if strings.HasPrefix(label, "^") {
+	if !innermost || strings.HasPrefix(label, "^") {
 		return 0, ""
 	}
 	if link := d.links[doctext.LabelKey(label)]; link != "" {
