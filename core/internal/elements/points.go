@@ -87,6 +87,7 @@ func (p *PointsParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		return result
 	}
 	consumed := 0
+	var notes notesInList
 	line := strings.TrimSpace(ctx.Lines[startIndex])
 
 	if ctx.Mode == "strict" && strings.HasPrefix(line, "POINTS") {
@@ -168,14 +169,15 @@ func (p *PointsParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		}
 	} else {
 		// Parse Markdown-style list (flex mode or compatibility)
-		consumed = p.parseMarkdownList(ctx, startIndex, element)
+		consumed = p.parseMarkdownList(ctx, startIndex, element, &notes)
 	}
 
 	return &ParseResult{
 		Element:       element,
 		ConsumedLines: consumed,
 		Error:         nil,
-		Diagnostics:   diags,
+		Diagnostics:   append(diags, notes.diags...),
+		Rest:          notes.elements,
 	}
 }
 
@@ -327,6 +329,10 @@ func (p *PointsParser) parseTypedList(ctx *ParseContext, startIndex int, element
 	baseIndent := -1
 	consumed := start - startIndex
 	var diags []diagnostics.Diagnostic
+	var notes notesInList
+	isItem := func(line string) bool {
+		return p.isListItem(strings.TrimSpace(line))
+	}
 	for i := start; i < len(ctx.Lines); i++ {
 		line := ctx.Lines[i]
 		trimmed := strings.TrimSpace(line)
@@ -336,6 +342,11 @@ func (p *PointsParser) parseTypedList(ctx *ParseContext, startIndex int, element
 				continue
 			}
 			break
+		}
+		if taken := notes.take(ctx, i, isItem); taken > 0 {
+			consumed += taken
+			i += taken - 1
+			continue
 		}
 		indent := CalculateIndentLevel(line)
 		// "1)" es un marcador numerado también con nested-list-types-v1 y
@@ -433,7 +444,7 @@ func (p *PointsParser) parseTypedList(ctx *ParseContext, startIndex int, element
 	if len(element.Items) == 0 {
 		diags = append(diags, diagnostics.NewError("empty POINTS list", ctx.Position(startIndex), "points-parser"))
 	}
-	return &ParseResult{Element: element, ConsumedLines: consumed, Diagnostics: diags}
+	return &ParseResult{Element: element, ConsumedLines: consumed, Diagnostics: append(diags, notes.diags...), Rest: notes.elements}
 }
 
 func captureListOrdinal(line string, start **int64, count int) error {
@@ -476,8 +487,9 @@ func malformedPointMarker(line string) bool {
 	return i+1 == len(line) || line[i+1] == ' ' || line[i+1] == '\t'
 }
 
-// parseMarkdownList parsea una lista en formato Markdown
-func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, element *ast.PointsElement) int {
+// parseMarkdownList parsea una lista en formato Markdown. Las notas que se
+// definen pegadas a sus items quedan en notes.
+func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, element *ast.PointsElement, notes *notesInList) int {
 	lines := ctx.Lines
 	consumed := 0
 	baseIndent := -1
@@ -489,6 +501,25 @@ func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, elem
 	// continuación), no una línea en blanco. Es lo que en CommonMark decide la
 	// continuación perezosa y si una lista numerada puede interrumpir.
 	paragraph := false
+	// continues dice si una línea numerada es texto del último item y no el
+	// comienzo de una sublista: en CommonMark una lista numerada solo
+	// interrumpe un párrafo si empieza en 1, así que un item que abriría una
+	// sublista dentro del último item, justo después de su texto ("- a\n
+	// 1998. el año"), es texto de ese item. Más afuera de su columna de
+	// contenido el item cierra el de arriba y abre su lista sin esa condición
+	// ("- a\n2. b"). Una lista de letras ("a. x") no es de CommonMark: es del
+	// dialecto y sigue siendo lista.
+	continues := func(trimmed string, indent int) bool {
+		if nest.last() == nil || indent < nest.lastContent() || p.detectListType(trimmed) != "ordered" {
+			return false
+		}
+		n := listOrdinal(trimmed)
+		return n != nil && *n != 1
+	}
+	isItem := func(line string) bool {
+		trimmed := strings.TrimSpace(line)
+		return p.isListItem(trimmed) && !continues(trimmed, IndentColumns(line))
+	}
 	for i := startIndex; i < len(lines); i++ {
 		line := lines[i]
 		trimmed := strings.TrimSpace(line)
@@ -517,8 +548,15 @@ func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, elem
 		// nunca es continuación: corta la lista, como siempre.
 		if !p.isListItem(trimmed) {
 			last := nest.last()
-			if ctx.opensFootnote(line) {
-				break
+			// La definición de una nota sangrada dentro de un item es texto
+			// de ese item. Pegada a la lista, pero fuera de sus items, es su
+			// propio párrafo y la lista sigue después de ella.
+			if last != nil && nest.topLevel(indent) {
+				if taken := notes.take(ctx, i, isItem); taken > 0 {
+					consumed += taken
+					i += taken - 1
+					continue
+				}
 			}
 			if last != nil && !StartsOtherBlock(trimmed) && (paragraph || indent >= nest.lastContent()) {
 				run.add(&last.Content, trimmed)
@@ -540,19 +578,10 @@ func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, elem
 		kind := p.detectListType(trimmed)
 		delim := orderedDelimiter(trimmed)
 
-		// En CommonMark una lista numerada solo interrumpe un párrafo si
-		// empieza en 1: un item que abriría una sublista dentro del último
-		// item, justo después de su texto ("- a\n  1998. el año"), es texto
-		// de ese item. Más afuera de su columna de contenido el item cierra
-		// el de arriba y abre su lista sin esa condición ("- a\n2. b").
-		if last := nest.last(); last != nil && paragraph && kind == "ordered" && indent >= nest.lastContent() {
-			// Una lista de letras ("a. x") no es de CommonMark: es del dialecto
-			// y sigue siendo lista.
-			if n := listOrdinal(trimmed); n != nil && *n != 1 {
-				run.add(&last.Content, trimmed)
-				consumed++
-				continue
-			}
+		if paragraph && continues(trimmed, indent) {
+			run.add(&nest.last().Content, trimmed)
+			consumed++
+			continue
 		}
 
 		// Detectar tipo de lista en el primer elemento principal

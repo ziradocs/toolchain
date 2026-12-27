@@ -1711,13 +1711,23 @@ Sales grew 12%[^1] in the north[^north].
   the text, which may start on the next line. It opens its own paragraph even
   right after a paragraph, a list or another definition, without a blank line.
   `[^1](url)` is still a link and `[^1]{.danger}` a styled span.
+- *Next to a list.* A definition right after a list item, indented less than
+  the text of the outermost item, does not break the list: it becomes a
+  paragraph after the list, and the items below it keep their level and their
+  number (`1.`, definition, `2.` is one list). The text of that definition ends
+  at the next line that the list reads as an item, whatever its number.
 - *More paragraphs.* After a blank line, a paragraph indented four columns or
   more (a tab counts as four) continues the note. They are kept in the same
   `content`, without the indentation and separated by a blank line. An
   indented list, table, code block or any other block is not part of the note:
   it stays in the body, as before.
 - *Where.* Only in the body of a section. Inside a `:::` block, a column, a
-  quote, a list item or a table cell the line is text.
+  quote, a list item or a table cell the line is text. In a list item that
+  includes a line indented to the text of the item: in `1. Step[^1]` followed
+  by three spaces and `[^1]: Note`, that line continues the text of the step.
+  Task lists, and lists of a document that declares `nested-list-types-v1`,
+  have no continuation lines, so there the definition is always the one of
+  *Next to a list*.
 - *Strict.* Inside `TEXT`, a line that starts with `[^label]:` opens its own
   note, so one `TEXT` can give several paragraphs. After a blank line, four
   more columns than the `TEXT` body continue the note, and the body's own

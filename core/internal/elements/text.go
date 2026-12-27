@@ -243,6 +243,9 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 			if i > startIndex && ctx.opensFootnote(line) {
 				break
 			}
+			if i > startIndex && ctx.endsFootnote != nil && ctx.endsFootnote(line) {
+				break
+			}
 			// Una cerca de tildes corta el párrafo si cierra, como una de
 			// backticks (isOtherElementType) y como en CommonMark; si no
 			// cierra es texto del párrafo, como antes.
@@ -300,6 +303,37 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 // nota: `[^x]:` con menos de cuatro columnas de sangría.
 func (ctx *ParseContext) opensFootnote(line string) bool {
 	return ctx.FootnoteDefinitions && footnote.Opens(strings.TrimSpace(line)) && IndentColumns(line) < footnote.Indent
+}
+
+// notesInList junta las definiciones de notas pegadas a los items de una
+// lista flex. No son texto de un item ni parten la lista: salen como párrafos
+// después de ella, y la lista sigue con sus niveles y sus números.
+type notesInList struct {
+	elements []ast.Element
+	diags    []diagnostics.Diagnostic
+	// tail son las líneas tomadas después del último item de la lista.
+	tail int
+}
+
+// take lee las notas que empiezan en la línea i, sin líneas en blanco entre
+// ellas, y devuelve cuántas líneas tomó: 0 si ahí no se define ninguna.
+// isItem dice qué línea pegada a una nota es otra vez de la lista; un número
+// cualquiera la sigue, aunque un párrafo sólo lo corte el 1.
+func (n *notesInList) take(ctx *ParseContext, i int, isItem func(line string) bool) int {
+	if ctx.Mode == "strict" {
+		return 0
+	}
+	taken := 0
+	for i+taken < len(ctx.Lines) && ctx.opensFootnote(ctx.Lines[i+taken]) {
+		inner := *ctx
+		inner.endsFootnote = isItem
+		result := (&TextParser{}).Parse(&inner, i+taken)
+		n.elements = append(n.elements, result.Element)
+		n.diags = append(n.diags, result.Diagnostics...)
+		taken += result.ConsumedLines
+	}
+	n.tail += taken
+	return taken
 }
 
 // footnoteParagraphs lee los párrafos que siguen al primero de una nota en

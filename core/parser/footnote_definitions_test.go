@@ -27,6 +27,23 @@ func outline(doc *ast.AST) []string {
 				for _, item := range e.Items {
 					content += item.Content + ";"
 				}
+			case *ast.ChecklistElement:
+				for _, item := range e.Items {
+					content += item.Content + ";"
+				}
+			case *ast.GridElement:
+				var columns []string
+				for _, c := range e.Columns {
+					texts := []string{c.Content}
+					for i, nested := range c.Elements {
+						if i == 0 {
+							texts = nil
+						}
+						texts = append(texts, nested.(*ast.TextElement).Content)
+					}
+					columns = append(columns, strings.Join(texts, ","))
+				}
+				content = strings.Join(columns, "|")
 			case *ast.QuoteElement:
 				content = e.Content
 			case *ast.SpecialBlockElement:
@@ -62,9 +79,9 @@ func TestDocumentFootnoteDefinitions(t *testing.T) {
 		{"pegada a un párrafo", "Texto.\n   [^1]: Uno.\n", []string{"1 text Texto.", "2 text [^1]: Uno."}},
 		{"cuatro espacios siguen el párrafo", "Texto.\n    [^1]: Uno.\n", []string{"1 text Texto. [^1]: Uno."}},
 		{"pegada a una lista", "- a\n[^1]: Uno.\n- b\n", []string{
-			"1 points a;", "2 text [^1]: Uno.", "3 points b;"}},
+			"1 points a;b;", "2 text [^1]: Uno."}},
 		{"pegada a una lista numerada", "1. a\n   sigue\n   [^1]: Uno.\n", []string{
-			"1 points a sigue;", "3 text [^1]: Uno."}},
+			"1 points a sigue [^1]: Uno.;"}},
 		{"pegada a una tabla", "| a |\n|---|\n| b |\n[^1]: Uno.\n", []string{"1 table ", "4 text [^1]: Uno."}},
 		{"pegada a una cita", "> a\n[^1]: Uno.\n", []string{"1 quote a", "2 text [^1]: Uno."}},
 		{"pegada a un encabezado", "## A\n[^1]: Uno.\n## B\n", []string{
@@ -79,11 +96,102 @@ func TestDocumentFootnoteDefinitions(t *testing.T) {
 			"1 text [^1]: Uno.", "3 code "}},
 		{"en un bloque o una cita es texto", ":::note A\nx\n[^1]: Uno.\n:::\n\n> a\n> [^1]: Dos.\n\n- [^1]: Tres.\n", []string{
 			"1 special_block x\n[^1]: Uno.", "6 quote a\n[^1]: Dos.", "9 points [^1]: Tres.;"}},
+		{"en una columna es texto", "::: grid\n::: column\na\n[^1]: Uno.\n:::\n::: column typed\nb\n[^2]: Dos.\n\n    Tres.\n:::\n:::\n", []string{
+			"1 grid a\n[^1]: Uno.|b [^2]: Dos.,Tres."}},
+		{"una lista de tareas o código sangrados no son un párrafo", "[^1]: Uno.\n\n    1. a\n\n[^2]: Dos.\n\n    -[ ] b\n", []string{
+			"1 text [^1]: Uno.", "3 points a;", "5 text [^2]: Dos.", "7 checklist b;"}},
 		{"no son definiciones", "Texto\n[^1](u): a\n[^1]{.danger}: b\n[^a b]: c\n[1]: d\n", []string{
 			"1 text Texto [^1](u): a [^1]{.danger}: b [^a b]: c [1]: d"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := documentOutline(t, c.in); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(c.want, "\n"))
+			}
+		})
+	}
+}
+
+// listOutline resume las listas de un documento con sus niveles y sus números,
+// y los demás textos.
+func listOutline(doc *ast.AST) []string {
+	var out []string
+	var points func(items []ast.PointItem, level string)
+	points = func(items []ast.PointItem, level string) {
+		for _, item := range items {
+			mark := "-"
+			if item.Ordinal != nil {
+				mark = fmt.Sprintf("%d%s", *item.Ordinal, item.Delimiter)
+			}
+			out = append(out, level+mark+" "+item.Content)
+			points(item.SubPoints, level+"  ")
+		}
+	}
+	var checks func(items []ast.ChecklistItem, level string)
+	checks = func(items []ast.ChecklistItem, level string) {
+		for _, item := range items {
+			out = append(out, level+"[] "+item.Content)
+			checks(item.SubItems, level+"  ")
+		}
+	}
+	for _, block := range doc.ContentBlocks {
+		for _, el := range block.Elements {
+			switch e := el.(type) {
+			case *ast.TextElement:
+				out = append(out, e.Content)
+			case *ast.PointsElement:
+				out = append(out, "lista")
+				points(e.Items, "  ")
+			case *ast.ChecklistElement:
+				out = append(out, fmt.Sprintf("tareas %d-%d", e.Position.Line, e.EndPosition.Line))
+				checks(e.Items, "  ")
+			}
+		}
+	}
+	return out
+}
+
+// Una definición junto a una lista no le quita items ni les cambia el nivel o
+// el número: sangrada dentro de un item es su texto, y pegada a la lista sale
+// después de ella.
+func TestDocumentFootnoteDefinitionsNextToLists(t *testing.T) {
+	const typed = "---\nast_capabilities: [nested-list-types-v1]\n---\n\n"
+	for _, c := range []struct {
+		name, in string
+		want     []string
+	}{
+		{"dentro de un paso", "1. Uno[^1].\n   [^1]: Nota.\n2. Dos.\n3. Tres.\n", []string{
+			"lista", "  1. Uno[^1]. [^1]: Nota.", "  2. Dos.", "  3. Tres."}},
+		{"pegada a los pasos", "1. Uno[^1].\n[^1]: Nota.\n[^2]: Otra\nsigue.\n2. Dos.\n3. Tres.\n", []string{
+			"lista", "  1. Uno[^1].", "  2. Dos.", "  3. Tres.", "[^1]: Nota.", "[^2]: Otra sigue."}},
+		{"dentro de una viñeta con sublista", "- a[^1]\n  [^1]: nota\n  - b\n- c\n", []string{
+			"lista", "  - a[^1] [^1]: nota", "    - b", "  - c"}},
+		{"dentro de la viñeta de afuera", "- a\n  - b[^1]\n  [^1]: nota\n- c\n", []string{
+			"lista", "  - a", "    - b[^1] [^1]: nota", "  - c"}},
+		{"pegada antes de una sublista", "- a[^1]\n[^1]: nota\n\n    Dos.\n  - b\n\n- c\n", []string{
+			"lista", "  - a[^1]", "    - b", "  - c", "[^1]: nota\n\nDos."}},
+		{"menos sangrada que el texto del paso", "10. a[^1]\n   [^1]: nota\n11. b\n", []string{
+			"lista", "  10. a[^1]", "  11. b", "[^1]: nota"}},
+		{"un número que es texto", "- a[^1]\n[^1]: nota de\n  1998. sigue\n- b\n", []string{
+			"lista", "  - a[^1]", "  - b", "[^1]: nota de 1998. sigue"}},
+		{"después cambia el tipo de lista", "- a[^1]\n[^1]: nota\n2. b\n", []string{
+			"lista", "  - a[^1]", "[^1]: nota", "lista", "  2. b"}},
+		{"la lista termina en la nota", "1. a[^1]\n[^1]: nota\n\nTexto.\n", []string{
+			"lista", "  1. a[^1]", "[^1]: nota", "Texto."}},
+		{"tareas", "- [ ] a[^1]\n[^1]: nota\n  - [x] b\n  [^2]: otra\n- [ ] c\n[^3]: fin\n", []string{
+			"tareas 1-5", "  [] a[^1]", "    [] b", "  [] c", "[^1]: nota", "[^2]: otra", "[^3]: fin"}},
+		{"tareas y luego pasos", "- [ ] a[^1]\n[^1]: nota\n2. b\n", []string{
+			"tareas 1-1", "  [] a[^1]", "[^1]: nota", "lista", "  2. b"}},
+		{"una tarea más afuera que la primera", "  - [ ] a[^1]\n[^1]: nota\n- [x] b\n", []string{
+			"tareas 1-1", "  [] a[^1]", "[^1]: nota", "tareas 3-3", "  [] b"}},
+		{"listas con tipo", typed + "1. a[^1]\n[^1]: nota\n   - b\n   [^2]: otra\n2. c\n", []string{
+			"lista", "  1. a[^1]", "    - b", "  2. c", "[^1]: nota", "[^2]: otra"}},
+		{"sin lista un número no corta la nota", "Texto[^1].\n[^1]: nota de\n1998. sigue\n", []string{
+			"Texto[^1].", "[^1]: nota de 1998. sigue"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			doc, diags := New(util.NewNoop()).ParseDocument(c.in, "x.doclang")
+			assertNoErrors(t, diags)
+			if got := listOutline(doc); !reflect.DeepEqual(got, c.want) {
 				t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(c.want, "\n"))
 			}
 		})
@@ -150,6 +258,7 @@ func TestDocumentFootnoteDefinitionsLinear(t *testing.T) {
 		"con párrafos": "[^%d]: Nota.\n\n    [^1]: Dos.\n\n    Tres.\n",
 		"solas":        "[^%d]:\n\n",
 		"una nota":     "    [^%d]: Otro párrafo.\n\n",
+		"en una lista": "%d. Paso.\n[^a]: Nota.\n[^b]: Otra.\n",
 	} {
 		run := func(n int) time.Duration {
 			var b strings.Builder

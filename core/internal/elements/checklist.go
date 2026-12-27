@@ -41,6 +41,7 @@ func (p *ChecklistParser) Parse(ctx *ParseContext, startIndex int) *ParseResult 
 	pos := ctx.Position(startIndex)
 	element := ast.NewChecklistElement(pos)
 	consumed := 0
+	var notes notesInList
 	line := strings.TrimSpace(ctx.Lines[startIndex])
 	var diags []diagnostics.Diagnostic
 
@@ -60,21 +61,22 @@ func (p *ChecklistParser) Parse(ctx *ParseContext, startIndex int) *ParseResult 
 		diags = append(diags, d...)
 	} else {
 		// Markdown-style parsing
-		consumed = p.parseMarkdownChecklist(ctx, startIndex, element)
+		consumed = p.parseMarkdownChecklist(ctx, startIndex, element, &notes)
 	}
 
 	// Set end position
 	if consumed > 0 {
 		// índice de la última línea consumida (startIndex+consumed-1); misma
 		// aritmética que antes del offset (#245).
-		element.EndPosition = ctx.Position(startIndex + consumed - 1)
+		element.EndPosition = ctx.Position(startIndex + consumed - notes.tail - 1)
 	}
 
 	return &ParseResult{
 		Element:       element,
 		ConsumedLines: consumed,
 		Error:         nil,
-		Diagnostics:   diags,
+		Diagnostics:   append(diags, notes.diags...),
+		Rest:          notes.elements,
 	}
 }
 
@@ -174,12 +176,19 @@ func (p *ChecklistParser) parseStrictChecklist(ctx *ParseContext, startIndex, he
 	return consumed, diags
 }
 
-// parseMarkdownChecklist parsea una lista de tareas en formato Markdown
-func (p *ChecklistParser) parseMarkdownChecklist(ctx *ParseContext, startIndex int, element *ast.ChecklistElement) int {
+// parseMarkdownChecklist parsea una lista de tareas en formato Markdown. Las
+// notas que se definen pegadas a sus tareas quedan en notes. Una tarea no
+// tiene líneas de continuación: la definición es su propio párrafo también
+// sangrada dentro de ella.
+func (p *ChecklistParser) parseMarkdownChecklist(ctx *ParseContext, startIndex int, element *ast.ChecklistElement, notes *notesInList) int {
 	lines := ctx.Lines
 	consumed := 0
 	baseIndent := -1
 	var nest checklistNest
+	isItem := func(line string) bool {
+		trimmed := strings.TrimSpace(line)
+		return p.isChecklistItem(trimmed) || (&PointsParser{}).isListItem(trimmed)
+	}
 
 	for i := startIndex; i < len(lines); i++ {
 		line := lines[i]
@@ -195,6 +204,12 @@ func (p *ChecklistParser) parseMarkdownChecklist(ctx *ParseContext, startIndex i
 			break
 		}
 
+		if taken := notes.take(ctx, i, isItem); taken > 0 {
+			consumed += taken
+			i += taken - 1
+			continue
+		}
+
 		// Check if this is a checklist item
 		if !p.isChecklistItem(trimmed) {
 			break
@@ -205,12 +220,18 @@ func (p *ChecklistParser) parseMarkdownChecklist(ctx *ParseContext, startIndex i
 		if baseIndent == -1 {
 			baseIndent = indent
 		}
+		// checklistNest descarta una tarea más afuera que la primera. Después
+		// de una nota esa tarea abre otra lista.
+		if notes.tail > 0 && indent < baseIndent {
+			break
+		}
 
 		// Extract content and checked status
 		content, checked := p.parseChecklistContent(trimmed)
 		if content != "" {
 			nest.add(element, ast.NewChecklistItem(ctx.Position(i), content, checked), indent, baseIndent, trimmed)
 		}
+		notes.tail = 0
 
 		consumed++
 	}

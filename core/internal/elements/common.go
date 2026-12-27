@@ -102,6 +102,10 @@ type ParseContext struct {
 	// del primero: ese párrafo no abre otra nota aunque empiece con `[^x]:`.
 	footnoteBody bool
 
+	// endsFootnote lo fija una lista al leer una nota pegada a ella (ver
+	// notesInList): dice qué línea pegada a la nota sigue la lista.
+	endsFootnote func(line string) bool
+
 	// MathIndex lo comparten las láminas o secciones de un parser flex: dónde
 	// cierra o se detiene una fórmula de flex abierta (ver MathIndex). Nil:
 	// MathParser arma uno para Lines.
@@ -176,9 +180,10 @@ type ParseResult struct {
 	// recibe el resultado agrega los dos, en ese orden (ver Elements).
 	Trailing ast.Element
 
-	// Rest son los demás elementos de un TEXT strict de documento que trae
-	// definiciones de notas: cada una es su propio elemento (ver
-	// ParseContext.FootnoteDefinitions). ConsumedLines cuenta las líneas de
+	// Rest son los demás elementos que salen de estas líneas en un documento
+	// con definiciones de notas: las de un TEXT strict, cada una su propio
+	// elemento (ver ParseContext.FootnoteDefinitions), y las que van pegadas
+	// a una lista flex (ver notesInList). ConsumedLines cuenta las líneas de
 	// todos.
 	Rest []ast.Element
 }

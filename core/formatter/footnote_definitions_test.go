@@ -17,9 +17,9 @@ import (
 // primero, y releer la salida da el mismo documento y la misma salida, en los
 // dos dialectos.
 func TestFormatDocument_FootnoteDefinitions(t *testing.T) {
-	const source = "# Uno\n\nTexto[^1].\n[^1]: Primero.\n\n    Segundo\n    sigue.\n\n    [^2]: tercero.\n[^2]: Otra.\n- a\n[^b]: Tras lista.\n"
-	const flex = "# Uno\n\nTexto[^1].\n\n[^1]: Primero.\n\n    Segundo sigue.\n\n    [^2]: tercero.\n\n[^2]: Otra.\n\n- a\n\n[^b]: Tras lista.\n"
-	const strict = "---\nmode: strict\n---\n\nSECTION \"Uno\"\n  TEXT\n    Texto[^1].\n  TEXT\n    [^1]: Primero.\n\n        Segundo sigue.\n\n        [^2]: tercero.\n  TEXT\n    [^2]: Otra.\n  POINTS\n    - a\n  TEXT\n    [^b]: Tras lista.\n"
+	const source = "# Uno\n\nTexto[^1].\n[^1]: Primero.\n\n    Segundo\n    sigue.\n\n    [^2]: tercero.\n[^2]: Otra.\n- a\n[^b]: En la lista.\n  - b\n  [^2]: texto\n- c\n"
+	const flex = "# Uno\n\nTexto[^1].\n\n[^1]: Primero.\n\n    Segundo sigue.\n\n    [^2]: tercero.\n\n[^2]: Otra.\n\n- a\n  - b [^2]: texto\n- c\n\n[^b]: En la lista.\n"
+	const strict = "---\nmode: strict\n---\n\nSECTION \"Uno\"\n  TEXT\n    Texto[^1].\n  TEXT\n    [^1]: Primero.\n\n        Segundo sigue.\n\n        [^2]: tercero.\n  TEXT\n    [^2]: Otra.\n  POINTS\n    - a\n      - b [^2]: texto\n    - c\n  TEXT\n    [^b]: En la lista.\n"
 
 	parse := func(s string) *ast.AST {
 		t.Helper()
