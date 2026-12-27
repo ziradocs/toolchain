@@ -57,6 +57,13 @@ func TestFootnoteRule(t *testing.T) {
 		t.Errorf("avisos:\n%q\nse esperaban\n%q", got, want)
 	}
 
+	// Un item sangrado bajo una nota pegada a su lista sigue la lista.
+	for _, blank := range []string{"", "\n"} {
+		if _, diags := parser.New(util.NewNoop()).ParseDocument("- a[^1]\n[^1]: Uno.\n"+blank+"    - b\n", "x.doclang"); slices.Contains(ids(diags), "3 FOOTNOTE007") || slices.Contains(ids(diags), "4 FOOTNOTE007") {
+			t.Errorf("avisó %q", ids(diags))
+		}
+	}
+
 	// Los campos de texto plano no llevan notas: la definición se queda.
 	for _, field := range []string{
 		"> cita\n> — Ana[^1], *Libro*\n",

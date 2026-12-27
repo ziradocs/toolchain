@@ -387,12 +387,14 @@ func (p *TextParser) footnoteParagraphs(ctx *ParseContext, from int, content *st
 }
 
 // blockUnderFootnote avisa si lo que sigue a una nota, desde la línea from, es
-// un bloque con la sangría de sus párrafos.
+// un bloque con la sangría de sus párrafos. Un item de la lista a la que va
+// pegada la nota no lo es: sigue la lista.
 func (ctx *ParseContext) blockUnderFootnote(from int) (diagnostics.Diagnostic, bool) {
 	for from < len(ctx.Lines) && strings.TrimSpace(ctx.Lines[from]) == "" {
 		from++
 	}
-	if from >= len(ctx.Lines) || IndentColumns(ctx.Lines[from]) < footnote.Indent {
+	if from >= len(ctx.Lines) || IndentColumns(ctx.Lines[from]) < footnote.Indent ||
+		ctx.endsFootnote != nil && ctx.endsFootnote(ctx.Lines[from]) {
 		return diagnostics.Diagnostic{}, false
 	}
 	return diagnostics.NewWarning("this block is indented under a footnote, but a footnote holds only paragraphs: the block stays in the body",
