@@ -337,7 +337,8 @@ a `points`. A task under a plain bullet or under a number, or a task with plain
 items under it, stays in the `points` list, with its box as text at the start of
 `content` (`[ ] text`); core HTML draws that box, and a consumer of the JSON AST
 sees the text. `- [x](url)` and `- [x][ref]` are items with a link, not tasks.
-`doclang fmt` writes the runs of a mixed list together, as the author did. In a
+`doclang fmt` writes the runs of a mixed list together, as the author did. A strict
+`POINTS` of a document reads its tasks the same way. In a
 presentation, a list that starts with a task holds only tasks and one that starts
 with a bullet holds no box, as before.
 
@@ -1719,8 +1720,10 @@ resolved at render time and are not checked by the linter.
 
 A DocLang document reads its prose as CommonMark with the GitHub extensions. The
 rules below apply when it is drawn: `content` keeps what the author wrote, and
-`contentHTML` describes the drawn text. In a SlideLang presentation all of this
-is text, as before. The Go package `core/inline` holds these rules, so every
+`contentHTML` describes the drawn text. An element that is not drawn, because it
+only holds a comment or link definitions, has `content` and no `contentHTML`: a
+consumer of the JSON AST must not fall back to `content` for it. In a SlideLang
+presentation all of this is text, as before. The Go package `core/inline` holds these rules, so every
 generator can share them.
 
 - *Comments.* `<!-- … -->` is not drawn, in the middle of a line or as a
@@ -1742,8 +1745,15 @@ generator can share them.
   definition wins. `[text][label]` with a label that is not defined is text, and
   so is `[x]`.
 - *Escapes.* A backslash before any ASCII punctuation character makes it
-  literal. In a formula written in one line, `$$…$$` or `\(…\)`, the backslash
-  belongs to LaTeX and only `\*`, `\=` and `\~` are escapes.
+  literal. In a formula, `$$…$$` or `\(…\)` in one line or `\[…\]` in one or
+  several lines of a paragraph, the backslash belongs to LaTeX and only `\*`, `\=`
+  and `\~` are escapes. A defined label such as `a[1]` is not a link there.
+- *`\[…\]`.* It is a formula when it closes in the same paragraph, cell or list
+  item and what it holds looks like one: it has a LaTeX command (`\frac`,
+  `\alpha`) or a power (`x^2`), or it has `=` or `+` and is separated from both
+  brackets by a space or a line break (`\[ y = 2 \]`). Otherwise the backslashes
+  are escapes, as in CommonMark: `\[Note\]` shows `[Note]`, `\[key=value\]` shows
+  `[key=value]`, and `\[^1]` and `\[text](url)` are text.
 - *Character references.* `&nbsp;`, `&copy;`, `&#8212;` and the like are drawn
   as their character, never as HTML or as a delimiter: `&lt;b&gt;` shows `<b>`
   and `&#42;a&#42;` shows `*a*`. In code they are text.
@@ -1751,12 +1761,21 @@ generator can share them.
   text: `[Basic*](a) and [Pro*](b)` is two links with an asterisk. The text of a
   link may hold one level of brackets.
 
+A definition that no link uses is hidden only if its destination looks like an
+address: it has a `/`, a `#` or a `.` that is not at its end, goes between `<…>`,
+or starts with an allowed scheme. `[Note]: important`, `[TODO]: review.` and
+`[Client]: ACME (Mexico)` are drawn as the author wrote them, and
+`[//]: # (a comment)` is not. If a link uses the label, the definition is hidden
+whatever its destination is.
+
 A definition is written at the start of a paragraph of a section, one per line.
-Consecutive definitions are one `TextElement`, with a line break between them,
-which is not drawn; `fmt` writes them back in place. In strict they are the whole
+Consecutive definitions are one `TextElement`, with a line break between them;
+its `contentHTML` holds the lines that are drawn, if any. `fmt` writes them back
+in place. In strict they are the whole
 body of a `TEXT`.
 
-Differences from CommonMark: a definition in a list, a quote, a `:::` block or a
+Differences from CommonMark: an unused definition whose destination does not look
+like an address is text, as said above. A definition in a list, a quote, a `:::` block or a
 column is text, and so is one whose title is on the next line. An
 `[[x](a)]{.class}` span does not hold a link with its own text, only an autolink.
 A bare address without `<…>` (`name@example.com`) is not a link.
@@ -1901,6 +1920,12 @@ Nothing inside it is read: no heading, list, fence, footnote definition, `:::` o
   is one in a strict document that would only end in another `SECTION`.
 - In code, a comment is code. An `@include` line is expanded before comments are
   read, also inside one.
+- A comment does not cross the limit of a file. A `<!--` without its `-->` in an
+  included file is text, as in that file alone, whatever the document that
+  includes it has below; the same holds for one in the root. In a block comment
+  that opens and closes in its own file, a `-->` of a file included inside it does
+  not end it. The expanded text writes them as `\<!--` and `--\>`, on the same
+  line.
 
 In a presentation `<!--` is text, as before.
 

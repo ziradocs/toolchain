@@ -22,6 +22,9 @@
 //	for _, tok := range inline.Scan(text, inline.Lines) {
 //		// text[tok.Start:tok.End] is drawn as tok.Text
 //	}
+//
+// To draw a text line by line, as a quote is, join first with Units the lines
+// that are a single unit.
 package inline
 
 import "go.ziradocs.com/core/v2/internal/doctext"
