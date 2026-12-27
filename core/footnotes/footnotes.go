@@ -138,6 +138,7 @@ func Resolve(doc *ast.AST) *Set {
 			definitions = append(definitions, note)
 		}
 	}
+	var undefined []undefinedMark
 	walk(doc, func(f field) {
 		if f.role == copyField {
 			return
@@ -161,7 +162,7 @@ func Resolve(doc *ast.AST) *Set {
 				}
 			case note == nil:
 				if looksLikeNote(m, *f.text, len(defined) > 0) {
-					s.report(UndefinedReference, m.label, f.pos)
+					undefined = append(undefined, undefinedMark{m.label, f.pos, f.item && definesInItem(m, *f.text)})
 				}
 			case f.role == plainField:
 				s.report(UnsupportedReference, m.label, f.pos)
@@ -176,6 +177,7 @@ func Resolve(doc *ast.AST) *Set {
 			}
 		}
 	})
+	s.reportUndefined(undefined)
 	for _, note := range definitions {
 		if note.References == 0 {
 			s.report(UnusedDefinition, note.Label, note.Element.GetPosition())

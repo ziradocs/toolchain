@@ -79,6 +79,14 @@ func TestFootnoteRule(t *testing.T) {
 		}
 	}
 
+	inItem, _ := parser.New(util.NewNoop()).ParseDocument("1. A[^1]\n   [^1]: nota\n", "x.doclang")
+	diags = linter.New().WithDialect(linter.DialectDocuments).Lint(inItem)
+	if got := ids(diags); !slices.Equal(got, []string{"1 FOOTNOTE006"}) || !slices.ContainsFunc(diags, func(d diagnostics.Diagnostic) bool {
+		return strings.Contains(d.Message, "inside a list item") && strings.Contains(d.Message, "move the definition out of it")
+	}) {
+		t.Errorf("definida dentro de un elemento avisó %v", diags)
+	}
+
 	// Los campos de texto plano no llevan notas: la definición se queda.
 	for _, field := range []string{
 		"> cita\n> — Ana[^1], *Libro*\n",

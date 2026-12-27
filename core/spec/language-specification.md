@@ -1780,7 +1780,7 @@ The linter warns about what stays as text. None of these stop a build:
 | `FOOTNOTE003` | A definition whose label is already taken |
 | `FOOTNOTE004` | A reference inside a definition |
 | `FOOTNOTE005` | A reference in a plain text field, such as an alt text, a caption or the author of a quote |
-| `FOOTNOTE006` | A definition inside another block |
+| `FOOTNOTE006` | A definition inside a list item or another block |
 | `FOOTNOTE007` | A list, table, code block or other block indented under a definition (flex) |
 
 The AST keeps references and definitions as text, `contentHTML` included. The

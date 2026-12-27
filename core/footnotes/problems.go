@@ -28,7 +28,7 @@ const (
 	// caption of an image or the author of a quote.
 	UnsupportedReference
 	// MisplacedDefinition is a definition outside the paragraphs of a
-	// section: in a list, a table, a quote, a `:::` block or a column.
+	// section: in a list item, a table, a quote, a `:::` block or a column.
 	MisplacedDefinition
 )
 
@@ -52,6 +52,41 @@ func (s *Set) Problems() []Problem {
 
 func (s *Set) report(kind ProblemKind, label string, pos diagnostics.Position) {
 	s.problems = append(s.problems, Problem{Kind: kind, Label: label, Position: pos})
+}
+
+// undefinedMark es una referencia sin definición.
+type undefinedMark struct {
+	label string
+	pos   diagnostics.Position
+	// defines: parece la definición, escrita dentro de un elemento de lista.
+	defines bool
+}
+
+// definesInItem dice si m parece una definición sangrada dentro de un elemento
+// de lista: el parser la une al texto del elemento con un espacio.
+func definesInItem(m mark, text string) bool {
+	return m.start > 0 && text[m.start-1] == ' ' && m.end < len(text) && text[m.end] == ':'
+}
+
+// reportUndefined avisa de las referencias sin definición. Si la definición
+// está dentro de un elemento de lista, basta un aviso ahí. Una sola marca no
+// basta para suponerlo: "Según [^1]: …" también es una referencia.
+func (s *Set) reportUndefined(marks []undefinedMark) {
+	count, inItem := map[string]int{}, map[string]bool{}
+	for _, m := range marks {
+		count[s.key(m.label)]++
+	}
+	for _, m := range marks {
+		if k := s.key(m.label); m.defines && count[k] > 1 && !inItem[k] {
+			inItem[k] = true
+			s.report(MisplacedDefinition, m.label, m.pos)
+		}
+	}
+	for _, m := range marks {
+		if !inItem[s.key(m.label)] {
+			s.report(UndefinedReference, m.label, m.pos)
+		}
+	}
 }
 
 // looksLikeNote dice si una marca sin definición parece una nota y no una

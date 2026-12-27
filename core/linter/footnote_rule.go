@@ -52,7 +52,7 @@ func (r *FootnoteRule) Check(node ast.Node) []diagnostics.Diagnostic {
 		case footnotes.UnsupportedReference:
 			id, msg = "FOOTNOTE005", "footnote reference [^%[1]s] is in a plain text field, such as an alt text, a caption or the author of a quote, and stays as text"
 		case footnotes.MisplacedDefinition:
-			id, msg = "FOOTNOTE006", "footnote [^%[1]s] is defined inside another block and stays as text; move the definition to its own paragraph"
+			id, msg = "FOOTNOTE006", "footnote [^%[1]s] is defined inside a list item or another block and stays as text; move the definition out of it, to its own paragraph"
 		default:
 			continue
 		}

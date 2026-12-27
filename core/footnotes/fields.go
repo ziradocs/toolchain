@@ -35,6 +35,8 @@ type field struct {
 	// heading es el encabezado legado dueño del campo: su HTML también se
 	// arma desde el texto.
 	heading *ast.TextElement
+	// item: el texto de un elemento de lista.
+	item bool
 }
 
 // set cambia el texto del campo y, con heading, el HTML de su encabezado.
@@ -141,14 +143,14 @@ func walkElement(el ast.Element, text Kind, visit func(field)) {
 
 func walkPoints(items []ast.PointItem, visit func(field)) {
 	for i := range items {
-		visit(field{text: &items[i].Content, kind: Lines, pos: items[i].Position})
+		visit(field{text: &items[i].Content, kind: Lines, pos: items[i].Position, item: true})
 		walkPoints(items[i].SubPoints, visit)
 	}
 }
 
 func walkChecks(items []ast.ChecklistItem, visit func(field)) {
 	for i := range items {
-		visit(field{text: &items[i].Content, kind: Lines, pos: items[i].Position})
+		visit(field{text: &items[i].Content, kind: Lines, pos: items[i].Position, item: true})
 		walkChecks(items[i].SubItems, visit)
 	}
 }
