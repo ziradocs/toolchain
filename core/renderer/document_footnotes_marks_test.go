@@ -38,7 +38,8 @@ func TestRandomMarks(t *testing.T) {
 		open, close := randomMarks()
 		for _, mark := range []string{open, close} {
 			r, size := utf8.DecodeRuneInString(mark)
-			if size != len(mark) || !(r >= 0xF0000 && r <= 0xFFFFD || r >= 0x100000 && r <= 0x10FFFD) {
+			private := r >= 0xF0000 && r <= 0xFFFFD || r >= 0x100000 && r <= 0x10FFFD
+			if size != len(mark) || !private {
 				t.Fatalf("%+q no es de uso privado", mark)
 			}
 			seen[mark] = true
