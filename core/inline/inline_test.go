@@ -122,9 +122,9 @@ func text(content string) *ast.TextElement {
 }
 
 func TestDocumentSource(t *testing.T) {
-	d := Read(testDocument(text("[1]: //a.mx \"T\"\n[La  Guía]: <b c>\n[1]: otra"), text("[no]: es\nuna definición")))
+	d := Read(testDocument(text("[1]: //a.mx \"T\"\n[La  Guía]: </b c>\n[1]: otra"), text("[no]: es\nuna definición")))
 	for _, c := range []struct{ in, want string }{
-		{"[x][1], [la guía][] y [LA GUÍA]", `[x](//a.mx "T"), [la guía](<b c>) y [LA GUÍA](<b c>)`},
+		{"[x][1], [la guía][] y [LA GUÍA]", `[x](//a.mx "T"), [la guía](</b c>) y [LA GUÍA](</b c>)`},
 		{"![x][1] [![x][1]][1]", `![x](//a.mx "T") [![x](//a.mx "T")](//a.mx "T")`},
 		{"[x] [x][y] [1][y] [no] [^1] [1]{.kbd} [1](u)", "[x] [x][y] [1][y] [no] [^1] [1]{.kbd} [1](u)"},
 		{"`[1]` \\[1] <!-- [1] --> [a `]`][1]", "`[1]` \\[1] [a `]`](//a.mx \"T\")"},
@@ -145,13 +145,14 @@ func TestDefinitionText(t *testing.T) {
 		text("[Nota]: importante"),
 		text("[TODO]: revisar.\n[1]: https://a.mx\n[Cliente]: ACME (México) <!-- x -->"),
 		text("[usada]: palabra"), text("[1]: otra"), text("[Nota]: dos"),
-		text("[//]: # (comentario)\n[a]: <b>\n[c]: d.png\n[e]: f/g\n[h]: #i\n[j]: mailto:k\n[l]: ."),
-		text("[m]: javascript:x\n[Fecha]: 01/02/2026\n[Total]: $1,200.50\n[Correo]: ana@ejemplo.com\n[Sitio]: www.ejemplo.com"),
+		text("[//]: # (comentario)\n[a]: <https://b.mx/c d>\n[c]: d.png\n[e]: /f/g\n[h]: ../i\n[j]: mailto:k\n[l]: .\n[v]: <>"),
+		text("[m]: javascript:x\n[Fecha]: 01/02/2026\n[Total]: $1,200.50\n[Correo]: ana@ejemplo.com\n[Sitio]: www.ejemplo.com\n[Cliente b]: N/A\n[Ticket]: #1234\n[Nombre]: <nombre del cliente>"),
+		text("[TODO]: pedir la cotización al proveedor"),
 		text("Ver [la palabra][usada], [1] y [nota al pie]."),
 		text("no: es"),
 	)
 	want := []string{"[Nota]: importante", "[TODO]: revisar.\n[Cliente]: ACME (México)", "", "", "[Nota]: dos", "[c]: d.png\n[l]: .",
-		"[m]: javascript:x\n[Fecha]: 01/02/2026\n[Total]: $1,200.50\n[Correo]: ana@ejemplo.com"}
+		"[m]: javascript:x\n[Fecha]: 01/02/2026\n[Total]: $1,200.50\n[Correo]: ana@ejemplo.com\n[Cliente b]: N/A\n[Ticket]: #1234\n[Nombre]: <nombre del cliente>"}
 	d := Read(doc)
 	for i, el := range doc.ContentBlocks[0].Elements {
 		got, ok := d.DefinitionText(el)
@@ -166,7 +167,7 @@ func TestDefinitionText(t *testing.T) {
 	for _, el := range d.Body(doc, nil).ContentBlocks[0].Elements {
 		drawn = append(drawn, el.(*ast.TextElement).Content)
 	}
-	if got := strings.Join(drawn, "|"); got != strings.Join([]string{want[0], want[1], want[4], want[5], want[6], "Ver [la palabra](palabra), [1](https://a.mx) y [nota al pie].", "no: es"}, "|") {
+	if got := strings.Join(drawn, "|"); got != strings.Join([]string{want[0], want[1], want[4], want[5], want[6], "[TODO]: pedir la cotización al proveedor", "Ver [la palabra](palabra), [1](https://a.mx) y [nota al pie].", "no: es"}, "|") {
 		t.Errorf("Body da %s", got)
 	}
 	if got, ok := (*Document)(nil).DefinitionText(doc.ContentBlocks[0].Elements[1]); !ok || got != want[1] {
@@ -181,7 +182,7 @@ func TestDocumentBody(t *testing.T) {
 	block := ast.NewSpecialBlockElement(pos, "note", "")
 	block.Elements = []ast.Element{text("<!-- a -->"), text("[r]: v")}
 	empty := text("")
-	doc := testDocument(text("[r]: u"), text("<!-- a -->"), list, block, empty, ast.NewHeadingElement(pos, 2, "[r] <!-- a -->", "r"))
+	doc := testDocument(text("[r]: /u"), text("<!-- a -->"), list, block, empty, ast.NewHeadingElement(pos, 2, "[r] <!-- a -->", "r"))
 	out := Read(doc).Body(doc, func(int, string, string) string { return "" })
 
 	elements := out.ContentBlocks[0].Elements
@@ -189,14 +190,14 @@ func TestDocumentBody(t *testing.T) {
 		t.Fatalf("quedan %d elementos", len(elements))
 	}
 	items := elements[0].(*ast.PointsElement).Items
-	if len(items) != 2 || items[0].Content != "[r](u)" || items[1].Content != "" || len(items[1].SubPoints) != 1 {
+	if len(items) != 2 || items[0].Content != "[r](/u)" || items[1].Content != "" || len(items[1].SubPoints) != 1 {
 		t.Errorf("elementos de la lista: %+v", items)
 	}
 	// Dentro de un bloque `[r]: v` es texto, con su propia liga.
-	if nested := elements[1].(*ast.SpecialBlockElement).Elements; len(nested) != 1 || nested[0].(*ast.TextElement).Content != "[r](u): v" {
+	if nested := elements[1].(*ast.SpecialBlockElement).Elements; len(nested) != 1 || nested[0].(*ast.TextElement).Content != "[r](/u): v" {
 		t.Errorf("elementos del bloque: %+v", nested)
 	}
-	if h := elements[3].(*ast.HeadingElement); h.Text != "[r](u)" || h.Anchor != "r" {
+	if h := elements[3].(*ast.HeadingElement); h.Text != "[r](/u)" || h.Anchor != "r" {
 		t.Errorf("encabezado: %+v", h)
 	}
 	if len(doc.ContentBlocks[0].Elements) != 6 || len(list.Items) != 3 || list.Items[1].Content != "[r]" || len(block.Elements) != 2 {

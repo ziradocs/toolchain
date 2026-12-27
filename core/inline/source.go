@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"unicode"
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/internal/doctext"
@@ -99,6 +98,9 @@ type Document struct {
 	// hay definiciones que lo necesitan.
 	used    map[string]bool
 	reading bool
+	// doubtful son las etiquetas cuya definición quizá es texto (isAddress): true
+	// si es la que gana.
+	doubtful map[string]bool
 }
 
 // Read collects the link reference definitions of doc. They count as
@@ -107,13 +109,10 @@ type Document struct {
 // first one wins. One that no link uses and whose destination does not look
 // like an address, `[Note]: important`, is text too.
 func Read(doc *ast.AST) *Document {
-	d := &Document{links: map[string]string{}, used: map[string]bool{}}
+	d := &Document{links: map[string]string{}, used: map[string]bool{}, doubtful: map[string]bool{}}
 	if doc == nil {
 		return d
 	}
-	// doubtful son las etiquetas con una definición que no parece dirección:
-	// true si además es la que gana.
-	doubtful := map[string]bool{}
 	paragraphs := map[*string]bool{}
 	for i := range doc.ContentBlocks {
 		for _, el := range doc.ContentBlocks[i].Elements {
@@ -124,12 +123,12 @@ func Read(doc *ast.AST) *Document {
 					d.links[def.key] = def.link
 				}
 				if !def.address {
-					doubtful[def.key] = doubtful[def.key] || !defined
+					d.doubtful[def.key] = d.doubtful[def.key] || !defined
 				}
 			}
 		}
 	}
-	if len(doubtful) == 0 {
+	if len(d.doubtful) == 0 {
 		return d
 	}
 	d.reading = true
@@ -139,7 +138,7 @@ func Read(doc *ast.AST) *Document {
 		}
 	})
 	d.reading = false
-	for key, wins := range doubtful {
+	for key, wins := range d.doubtful {
 		if wins && !d.used[key] {
 			delete(d.links, key)
 		}
@@ -221,25 +220,19 @@ func parseDefinition(line string) (definition, bool) {
 	if !ok || p.Spaced || p.Consumed != len(link)+1 {
 		return definition{}, false
 	}
-	return definition{line, key, link, isAddress(link, link[p.DestStart:p.DestEnd])}, true
+	return definition{line, key, link, isAddress(strings.Trim(link[p.DestStart:p.DestEnd], "<>"))}, true
 }
 
-var schemePrefix = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*):`)
+// addressPrefix es el principio de un destino que con seguridad es una dirección.
+var addressPrefix = regexp.MustCompile(`(?i)^(?:(?:https?|ftp)://|mailto:|www\.|\.{0,2}/.)`)
 
-// isAddress dice si dest, el destino con el que empieza link, parece una
-// dirección: va entre `<>`, empieza con "#", "www." o un esquema permitido, o
-// trae "/" y alguna letra. Una fecha, una cantidad, un correo o el nombre de un
-// archivo no lo parecen: si nadie usa la definición, es más probable que sean
-// texto del autor, y ocultarlo lo perdería sin aviso.
-func isAddress(link, dest string) bool {
-	if link[0] == '<' || strings.HasPrefix(dest, "#") || strings.HasPrefix(strings.ToLower(dest), "www.") {
-		return true
-	}
-	if strings.Contains(dest, "/") && strings.ContainsFunc(dest, unicode.IsLetter) {
-		return true
-	}
-	m := schemePrefix.FindStringSubmatch(dest)
-	return m != nil && AllowedScheme(strings.ToLower(m[1]))
+// isAddress dice si dest, el destino de una definición, es con seguridad una
+// dirección: una URL, una ruta que empieza con "/", "./" o "../", o el "#" solo
+// de los comentarios `[//]: # (…)`. De lo demás no se puede saber: `N/A`,
+// `#1234`, `01/02/2026` o `<pendiente>` son texto del autor, y ocultarlo cuando
+// nadie usa la definición lo perdería sin aviso.
+func isAddress(dest string) bool {
+	return dest == "" || dest == "#" || addressPrefix.MatchString(dest)
 }
 
 // Source returns text, the source of one field of the document, without
@@ -373,6 +366,10 @@ func (d *Document) reference(text string, masked []byte, start, at int, innermos
 		}
 	}
 	if !innermost || strings.HasPrefix(label, "^") {
+		return 0, ""
+	}
+	if strings.HasPrefix(text[next:], ":") && d.doubtful[doctext.LabelKey(label)] {
+		// `[TODO]: otra cosa` repite la etiqueta, no la usa.
 		return 0, ""
 	}
 	if link := d.link(label); link != "" {

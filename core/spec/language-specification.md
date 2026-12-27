@@ -1761,12 +1761,14 @@ generator can share them.
   text: `[Basic*](a) and [Pro*](b)` is two links with an asterisk. The text of a
   link may hold one level of brackets.
 
-A definition that no link uses is hidden only if its destination looks like an
-address: it has a `/` and a letter, goes between `<…>`, or starts with `#`,
-`www.` or an allowed scheme. `[Note]: important`, `[Client]: ACME (Mexico)`,
-`[Date]: 01/02/2026` and `[Total]: $1,200.50` are drawn as the author wrote them, and
-`[//]: # (a comment)` is not. If a link uses the label, the definition is hidden
-whatever its destination is.
+A definition that no link uses is hidden only if its destination is certainly an
+address: an `http`, `https`, `ftp` or `mailto` URL, `www.…`, a path that starts
+with `/`, `./` or `../`, or the lone `#` of a comment, `[//]: # (a comment)`.
+Anything else is drawn as the author wrote it: `[Note]: important`,
+`[Client]: N/A`, `[Date]: 01/02/2026`, `[Ticket]: #1234`. If a link uses the
+label, the definition is hidden whatever its destination is. For a definition
+that is not certainly an address, `[TODO]: something else` repeats the label and
+does not use it.
 
 A definition is written at the start of a paragraph of a section, one per line.
 Consecutive definitions are one `TextElement`, with a line break between them;
@@ -1774,8 +1776,8 @@ its `contentHTML` holds the lines that are drawn, if any. `fmt` writes them back
 in place. In strict they are the whole
 body of a `TEXT`.
 
-Differences from CommonMark: an unused definition whose destination does not look
-like an address is text, as said above. A definition in a list, a quote, a `:::` block or a
+Differences from CommonMark: an unused definition whose destination is not
+certainly an address is text, as said above. A definition in a list, a quote, a `:::` block or a
 column is text, and so is one whose title is on the next line. An
 `[[x](a)]{.class}` span does not hold a link with its own text, only an autolink.
 A bare address without `<…>` (`name@example.com`) is not a link.
