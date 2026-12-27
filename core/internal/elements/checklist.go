@@ -148,7 +148,7 @@ func (p *ChecklistParser) parseStrictChecklist(ctx *ParseContext, startIndex, he
 			content, checked := p.parseStrictChecklistContent(trimmed)
 			if content != "" {
 				run.flush()
-				nest.add(element, ast.NewChecklistItem(ctx.Position(i), content, checked), currentIndent, expectedIndent, trimmed)
+				nest.add(element, ast.NewChecklistItem(ctx.Position(i), content, checked), currentIndent, trimmed)
 			} else {
 				// Un ítem sin texto no llega al AST, como siempre; ahora con
 				// aviso (CHECKLIST002).
@@ -183,7 +183,6 @@ func (p *ChecklistParser) parseStrictChecklist(ctx *ParseContext, startIndex, he
 func (p *ChecklistParser) parseMarkdownChecklist(ctx *ParseContext, startIndex int, element *ast.ChecklistElement, notes *notesInList) int {
 	lines := ctx.Lines
 	consumed := 0
-	baseIndent := -1
 	var nest checklistNest
 	isItem := func(line string) bool {
 		trimmed := strings.TrimSpace(line)
@@ -217,19 +216,11 @@ func (p *ChecklistParser) parseMarkdownChecklist(ctx *ParseContext, startIndex i
 
 		// Sangría en columnas, con tabuladores a paradas de 4 como CommonMark.
 		indent := IndentColumns(line)
-		if baseIndent == -1 {
-			baseIndent = indent
-		}
-		// checklistNest descarta una tarea más afuera que la primera. Después
-		// de una nota esa tarea abre otra lista.
-		if notes.tail > 0 && indent < baseIndent {
-			break
-		}
 
 		// Extract content and checked status
 		content, checked := p.parseChecklistContent(trimmed)
 		if content != "" {
-			nest.add(element, ast.NewChecklistItem(ctx.Position(i), content, checked), indent, baseIndent, trimmed)
+			nest.add(element, ast.NewChecklistItem(ctx.Position(i), content, checked), indent, trimmed)
 		}
 		notes.item(ctx, i)
 
@@ -242,7 +233,8 @@ func (p *ChecklistParser) parseMarkdownChecklist(ctx *ParseContext, startIndex i
 // checklistNest arma el árbol de una lista de tareas con la misma regla que
 // legacyNest (points.go): una tarea es sub-tarea de la de arriba solo si su
 // marcador empieza en la columna de contenido de esa tarea o más adentro (la
-// que sigue a "- "); en strict, si está más sangrada que ella. Antes solo había
+// que sigue a "- "); en strict, si está más sangrada que ella. Si no llega, es
+// su hermana, también cuando está más afuera que la primera. Antes solo había
 // dos niveles: todo lo que pasaba del base se colgaba del último item base.
 // SubItems ya era recursivo en el AST y en el esquema, así que el JSON no
 // cambia de forma.
@@ -258,10 +250,7 @@ type checklistLevel struct {
 	item    *ast.ChecklistItem
 }
 
-func (n *checklistNest) add(element *ast.ChecklistElement, item *ast.ChecklistItem, indent, baseIndent int, trimmed string) {
-	if indent < baseIndent {
-		return
-	}
+func (n *checklistNest) add(element *ast.ChecklistElement, item *ast.ChecklistItem, indent int, trimmed string) {
 	// "- [x] a": el contenido de la tarea empieza después de "- ". En la
 	// forma strict "[x] a" no hay viñeta, y basta una columna más.
 	width := 1
@@ -291,17 +280,17 @@ func (n *checklistNest) last() *ast.ChecklistItem {
 	return n.stack[len(n.stack)-1].item
 }
 
+// markdownChecklistItemRe es una tarea en Markdown: - [ ], - [x] o - [X].
+var markdownChecklistItemRe = regexp.MustCompile(`^[-*+]\s*\[([xX\s])\]\s*(.*)`)
+
 // isChecklistItem verifica si una línea es un item de checklist
 func (p *ChecklistParser) isChecklistItem(line string) bool {
-	// Markdown checklist format: - [ ] or - [x] or - [X]
-	re := regexp.MustCompile(`^[-*+]\s*\[([xX\s])\]\s*(.*)`)
-	return re.MatchString(line)
+	return markdownChecklistItemRe.MatchString(line)
 }
 
 // parseChecklistContent extrae el contenido y estado de un item de checklist
 func (p *ChecklistParser) parseChecklistContent(line string) (string, bool) {
-	re := regexp.MustCompile(`^[-*+]\s*\[([xX\s])\]\s*(.*)`)
-	matches := re.FindStringSubmatch(line)
+	matches := markdownChecklistItemRe.FindStringSubmatch(line)
 
 	if len(matches) < 3 {
 		return "", false

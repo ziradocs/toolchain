@@ -425,3 +425,33 @@ func TestChecklistParser_ParseStrict_MixedBulletStyles(t *testing.T) {
 		t.Fatalf("Expected 4 items, got %d", len(checklist.Items))
 	}
 }
+
+// Una tarea menos sangrada que la primera es su hermana. Antes se perdía su
+// texto. Vale también en una presentación.
+func TestChecklistParser_LessIndentedItem(t *testing.T) {
+	for source, want := range map[string]string{
+		"   - [ ] uno\n- [x] dos":                  "uno|dos",
+		"   - [ ] uno\n\n- [x] dos":                "uno|dos",
+		"   - [ ] uno\n  - [x] dos\n - [ ] tres":   "uno|dos|tres",
+		"    - [ ] uno\n- [x] dos\n  - [ ] tres":   "uno|dos(tres)",
+		"\t- [ ] uno\n\t\t- [ ] dos\n- [ ] tres":   "uno(dos)|tres",
+		"  - [ ] uno\n    - [ ] dos\n\n- [ ] tres": "uno(dos)|tres",
+	} {
+		result := (&ChecklistParser{}).Parse(&ParseContext{Mode: "flex", Lines: strings.Split(source, "\n")}, 0)
+		var show func(items []ast.ChecklistItem) string
+		show = func(items []ast.ChecklistItem) string {
+			var parts []string
+			for _, it := range items {
+				s := it.Content
+				if len(it.SubItems) > 0 {
+					s += "(" + show(it.SubItems) + ")"
+				}
+				parts = append(parts, s)
+			}
+			return strings.Join(parts, "|")
+		}
+		if got := show(result.Element.(*ast.ChecklistElement).Items); got != want {
+			t.Errorf("%q: %s, quiero %s", source, got, want)
+		}
+	}
+}
