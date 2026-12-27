@@ -496,7 +496,7 @@ func formatFlexChecklist(items []ast.ChecklistItem) string {
 		if item.Checked {
 			mark = "x"
 		}
-		fmt.Fprintf(&b, "- [%s] %s", mark, item.Content)
+		fmt.Fprintf(&b, "- [%s] %s", mark, itemSource(item.Content, 2))
 		if len(item.SubItems) > 0 {
 			b.WriteString("\n")
 			b.WriteString(indent(formatFlexChecklist(item.SubItems), 2))

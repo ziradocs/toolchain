@@ -240,3 +240,68 @@ func TestParseDocument_NormalizationAndComments(t *testing.T) {
 		}
 	}
 }
+
+// Dos espacios o una diagonal al final de una línea parten ahí su párrafo: el
+// Content lleva "\\\n", y es lo que escribe fmt.
+func TestFormatDocument_HardBreaks(t *testing.T) {
+	runMarkdownCases(t, []markdownCase{
+		{"dos espacios", "uno  \ndos\ntres   \ncuatro\n", "text0 \"uno\\\\\\ndos tres\\\\\\ncuatro\"", "uno\\\ndos tres\\\ncuatro\n"},
+		{"diagonal", "uno\\\ndos\n", "text0 \"uno\\\\\\ndos\"", "uno\\\ndos\n"},
+		{"al final del párrafo", "uno  \n\ndos\\\n\ntres\n", "text0 \"uno\"\ntext0 \"dos\\\\\"\ntext0 \"tres\"", "uno\n\ndos\\\n\ntres\n"},
+		{"diagonal escapada", "uno\\\\\ndos\\\\  \ntres\n", "text0 \"uno\\\\\\\\ dos\\\\\\\\\\\\\\ntres\"", "uno\\\\ dos\\\\\\\ntres\n"},
+		{"en un code span", "a `b  \nc\\\nd` e  \nf\n", "text0 \"a `b c\\\\ d` e\\\\\\nf\"", "a `b c\\ d` e\\\nf\n"},
+		{"antes de otro bloque", "uno  \n- dos  \n\n> tres  \n", "text0 \"uno\"\nunordered[\"dos\"]\nquote \"tres\" \"\"", "uno\n\n- dos\n\n> tres\n"},
+		{"br del autor", "uno<br>dos\n", "text0 \"uno<br>dos\"", "uno<br>dos\n"},
+		{"items", "1. uno  \n   dos\n   - tres\\\n     cuatro\n2. cinco  \nseis\n", "ordered[1:\"uno\\\\\\ndos\"[\"tres\\\\\\ncuatro\"] 2:\"cinco\\\\\\nseis\"]",
+			"1. uno\\\n   dos\n   - tres\\\n     cuatro\n2. cinco\\\n   seis\n"},
+		{"tareas", "- [ ] uno  \n  dos\n  - [x] tres\\\n    cuatro\n", "tasks[false:\"uno\\\\\\ndos\"[true:\"tres\\\\\\ncuatro\"]]", "- [ ] uno\\\n  dos\n  - [x] tres\\\n    cuatro\n"},
+		{"cita", "> uno  \n> dos\\\n> tres\n>\n> cuatro  \n", "quote \"uno\\\\\\ndos\\\\\\ntres\\n\\ncuatro\" \"\"", "> uno\\\n> dos\\\n> tres\n> \n> cuatro\n"},
+		{"cita con lista y código", "> - uno  \n>   dos  \n> - tres\n>\n> ```\n> a  \n> b\n> ```\n", "quote \"- uno\\\\\\ndos\\n- tres\\n\\n```\\na\\nb\\n```\" \"\"", "> - uno\\\n> dos\n> - tres\n> \n> ```\n> a\n> b\n> ```\n"},
+		{"nota", "a[^1]\n\n[^1]: uno  \n    dos\n\n    tres\\\n    cuatro\n", "text0 \"a[^1]\"\ntext0 \"[^1]: uno\\\\\\ndos\\n\\ntres\\\\\\ncuatro\"", "a[^1]\n\n[^1]: uno\\\n    dos\n\n    tres\\\n    cuatro\n"},
+	})
+}
+
+// Con tipos de lista (nested-list-types-v1) y en strict, un item sólo sigue en
+// la línea de abajo después de un salto forzado.
+func TestParseDocument_HardBreaksInOneLineItems(t *testing.T) {
+	typed := "---\nmode: flex\nschema_version: 2.15.0\nast_capabilities: [nested-list-types-v1]\n---\n\n"
+	strict := "---\nmode: strict\n---\n\nSECTION \"s\"\n"
+	for _, c := range []struct{ name, source, want string }{
+		{"con tipos", typed + "- uno  \n  dos\n  1. tres\\\n     cuatro\n- cinco\n", "unordered[\"uno\\\\\\ndos\"[1:\"tres\\\\\\ncuatro\"] \"cinco\"]"},
+		{"con tipos, salto suave", typed + "- uno\n  dos\n", "unordered[\"uno\"]\ntext0 \"dos\""},
+		{"POINTS", strict + "  POINTS\n    - uno  \n      dos\n    - tres\n", "# s\nunordered[\"uno\\\\\\ndos\" \"tres\"]"},
+		{"POINTS y lo que sigue", strict + "  POINTS\n    - uno\\\n  TEXT\n    dos  \n    - tres\n\n    cuatro\n", "# s\nunordered[\"uno\\\\\"]\ntext0 \"dos - tres cuatro\""},
+		{"CHECKLIST", strict + "  CHECKLIST\n    [ ] uno  \n      dos\n      tres\n", "# s\ntasks[false:\"uno\\\\\\ndos tres\"]"},
+	} {
+		if got := outline(parseMarkdown(t, c.source)); got != c.want {
+			t.Errorf("%s:\n%s\nquiero:\n%s", c.name, got, c.want)
+		}
+	}
+}
+
+// En strict los comentarios entre items van después de la lista, y entre
+// elementos son su propio texto.
+func TestFormatDocumentStrict_Comments(t *testing.T) {
+	doc := parseMarkdown(t, "---\nmode: strict\n---\n\nSECTION \"s\"\n  <!-- a: b -->\n  POINTS\n    - uno\n    <!--\n      TEXT\n\n    -->\n    - dos\n  CHECKLIST\n    [ ] tres\n    <!-- c -->\n    [x] cuatro\n")
+	want := "# s\ntext0 \"<!-- a: b -->\"\nunordered[\"uno\" \"dos\"]\ntext0 \"<!--\\n  TEXT\\n\\n-->\"\ntasks[false:\"tres\" true:\"cuatro\"]\ntext0 \"<!-- c -->\""
+	if got := outline(doc); got != want {
+		t.Errorf("%s\nquiero:\n%s", got, want)
+	}
+	out, err := FormatDocumentStrict(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := outline(parseMarkdown(t, out)); got != want {
+		t.Errorf("releído:\n%s\nfmt:\n%s", got, out)
+	}
+}
+
+// Una presentación une esas líneas con un espacio, como siempre.
+func TestParsePresentation_NoCommonMarkdown(t *testing.T) {
+	source := "---\nmode: flex\n---\n\n# T\n\nuno  \ndos\\\ntres\n<!-- c -->\n\n- a  \n  b\n\n> c  \n> d\n"
+	doc, _ := parser.New(util.NewNoop()).Parse(source, "x.slidelang")
+	want := "# T\ntext0 \"uno dos\\\\ tres <!-- c -->\"\nunordered[\"a b\"]\nquote \"c\\nd\" \"\""
+	if got := outline(doc); got != want {
+		t.Errorf("%s\nquiero:\n%s", got, want)
+	}
+}

@@ -81,7 +81,7 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		if header != "" {
 			content.WriteString(header)
 			content.WriteString(" ")
-			notes.add(startIndex, header, ctx.FootnoteDefinitions && footnote.Opens(header), 0)
+			notes.add(startIndex, proseLine{header, ctx.hardBreak(ctx.Lines[startIndex])}, ctx.FootnoteDefinitions && footnote.Opens(header), 0)
 		}
 		headerIndent := CalculateIndentLevel(ctx.Lines[startIndex])
 		textLine := startIndex
@@ -139,7 +139,7 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 			if trimmedLine != "" {
 				content.WriteString(trimmedLine)
 				content.WriteString(" ")
-				notes.add(i, trimmedLine, ctx.FootnoteDefinitions && currentIndent-expectedIndent < footnote.Indent && footnote.Opens(trimmedLine), currentIndent-expectedIndent)
+				notes.add(i, ctx.proseLine(line), ctx.FootnoteDefinitions && currentIndent-expectedIndent < footnote.Indent && footnote.Opens(trimmedLine), currentIndent-expectedIndent)
 				if first == -1 {
 					first = i
 				}
@@ -152,6 +152,7 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		}
 	} else {
 		// Flex mode: collect consecutive text lines but be smart about lists
+		var lines []proseLine
 		for i := startIndex; i < len(ctx.Lines); i++ {
 			line := ctx.Lines[i]
 			trimmed := strings.TrimSpace(line)
@@ -282,12 +283,14 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 			}
 
 			// Process line as normal text content
-			if content.Len() > 0 {
-				content.WriteString(" ")
+			next := ctx.proseLine(line)
+			if i == startIndex && ctx.FootnoteDefinitions && footnote.Opens(trimmed) && strings.HasSuffix(trimmed, "]:") {
+				next.brk = noBreak // el texto de la nota empieza abajo
 			}
-			content.WriteString(trimmed)
+			lines = append(lines, next)
 			consumed++
 		}
+		content.WriteString(joinLines(lines, " "))
 		if ctx.FootnoteDefinitions && !ctx.footnoteBody && footnote.Opens(content.String()) {
 			consumed += p.footnoteParagraphs(ctx, startIndex+consumed, &content)
 			if d, ok := ctx.blockUnderFootnote(startIndex + consumed); ok {
@@ -313,7 +316,7 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		Error:         nil,
 		Diagnostics:   diags,
 	}
-	if notes != nil && notes.found {
+	if notes != nil && len(notes.texts) > 0 {
 		// El primero queda en la línea del TEXT, como siempre.
 		result.Element = ast.NewTextElement(pos, notes.texts[0].content())
 		for _, t := range notes.texts[1:] {
@@ -378,13 +381,12 @@ func (n *notesInList) take(ctx *ParseContext, i int, isItem func(line string) bo
 // comment toma el comentario de bloque que empieza en la línea i, y devuelve
 // cuántas líneas tomó: 0 si ahí no hay ninguno.
 func (n *notesInList) comment(ctx *ParseContext, i int) int {
-	end, ok := ctx.commentAt(i)
-	if !ok {
-		return 0
+	comment, taken := ctx.Comment(i)
+	if comment != nil {
+		n.elements = append(n.elements, comment)
 	}
-	n.elements = append(n.elements, ctx.comment(i, end))
-	n.tail += end - i + 1
-	return end - i + 1
+	n.tail += taken
+	return taken
 }
 
 // commentInList dice si el comentario que empieza en la línea i, después de una
@@ -474,15 +476,13 @@ func opensFootnoteParagraph(trimmed string) bool {
 }
 
 // strictNotes separa el cuerpo de un TEXT strict de documento en los textos
-// que trae: una línea que empieza con `[^x]:` abre una nota; después de una
+// que trae, casi siempre uno: una línea que empieza con `[^x]:` abre una nota; después de una
 // línea en blanco, cuatro columnas más de sangría que el cuerpo siguen la
 // nota en otro párrafo, y menos la cierran y abren un texto aparte. Un
-// comentario de bloque también es un texto aparte. Sin ninguno de los dos
-// (found) el TEXT es un solo párrafo, como siempre. Sus métodos no hacen nada
+// comentario de bloque también es un texto aparte. Sus métodos no hacen nada
 // sobre nil.
 type strictNotes struct {
 	texts      []strictText
-	found      bool
 	afterBlank bool
 }
 
@@ -490,7 +490,10 @@ type strictText struct {
 	line    int
 	note    bool
 	comment bool
-	parts   []string
+	// done son los párrafos anteriores de una nota, y lines las líneas del
+	// último.
+	done  string
+	lines []proseLine
 }
 
 func (n *strictNotes) blank() {
@@ -499,7 +502,7 @@ func (n *strictNotes) blank() {
 	}
 }
 
-func (n *strictNotes) add(line int, text string, opens bool, indent int) {
+func (n *strictNotes) add(line int, text proseLine, opens bool, indent int) {
 	if n == nil {
 		return
 	}
@@ -507,27 +510,32 @@ func (n *strictNotes) add(line int, text string, opens bool, indent int) {
 	n.afterBlank = false
 	last := len(n.texts) - 1
 	if last < 0 || opens || n.texts[last].comment || n.texts[last].note && afterBlank && indent < footnote.Indent {
-		n.found = n.found || opens
-		n.texts = append(n.texts, strictText{line: line, note: opens, parts: []string{text}})
+		n.texts = append(n.texts, strictText{line: line, note: opens, lines: []proseLine{text}})
 		return
 	}
 	t := &n.texts[last]
-	sep := " "
-	if t.note && afterBlank {
-		// Tras un `[^x]:` solo no hay párrafo que separar.
-		if _, _, ok := footnote.Definition(t.parts[0]); ok || len(t.parts) > 1 {
-			sep = footnote.ParagraphBreak
-		}
+	above := &t.lines[len(t.lines)-1]
+	if afterBlank || t.note && len(t.lines) == 1 && t.done == "" && !hasDefinition(above.text) || interruptsParagraph(text.text) {
+		above.brk = noBreak
 	}
-	t.parts = append(t.parts, sep, text)
+	// Tras un `[^x]:` solo no hay párrafo que separar.
+	if t.note && afterBlank && (t.done != "" || len(t.lines) > 1 || hasDefinition(above.text)) {
+		t.done, t.lines = t.content()+footnote.ParagraphBreak, nil
+	}
+	t.lines = append(t.lines, text)
+}
+
+func hasDefinition(text string) bool {
+	_, _, ok := footnote.Definition(text)
+	return ok
 }
 
 func (n *strictNotes) comment(line int, text string) {
-	n.found, n.afterBlank = true, false
-	n.texts = append(n.texts, strictText{line: line, comment: true, parts: []string{text}})
+	n.afterBlank = false
+	n.texts = append(n.texts, strictText{line: line, comment: true, lines: []proseLine{{text: text}}})
 }
 
-func (t *strictText) content() string { return strings.Join(t.parts, "") }
+func (t *strictText) content() string { return t.done + joinLines(t.lines, " ") }
 
 // isOtherElementType checks if a line indicates another element type
 func (p *TextParser) isOtherElementType(line string, mode string) bool {

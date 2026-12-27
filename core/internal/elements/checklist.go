@@ -10,6 +10,7 @@ import (
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
+	"go.ziradocs.com/core/v2/internal/footnote"
 )
 
 // ChecklistParser maneja elementos de listas de tareas/checklists
@@ -69,7 +70,7 @@ func (p *ChecklistParser) Parse(ctx *ParseContext, startIndex int) *ParseResult 
 		startIndex++
 
 		// Process indented checklist items
-		n, d := p.parseStrictChecklist(ctx, startIndex, headerIndent, element)
+		n, d := p.parseStrictChecklist(ctx, startIndex, headerIndent, element, &notes)
 		consumed += n
 		diags = append(diags, d...)
 	} else {
@@ -104,7 +105,7 @@ const ChecklistEmptyItemRuleID = "CHECKLIST002"
 
 // parseStrictChecklist parsea una lista de tareas en modo estricto. La
 // cabecera CHECKLIST tiene sangría headerIndent (ver EndsStrictBody).
-func (p *ChecklistParser) parseStrictChecklist(ctx *ParseContext, startIndex, headerIndent int, element *ast.ChecklistElement) (int, []diagnostics.Diagnostic) {
+func (p *ChecklistParser) parseStrictChecklist(ctx *ParseContext, startIndex, headerIndent int, element *ast.ChecklistElement, notes *notesInList) (int, []diagnostics.Diagnostic) {
 	var diags []diagnostics.Diagnostic
 	lines := ctx.Lines
 	consumed := 0
@@ -121,6 +122,7 @@ func (p *ChecklistParser) parseStrictChecklist(ctx *ParseContext, startIndex, he
 
 		// Skip empty lines
 		if trimmed == "" {
+			run.last = noBreak
 			consumed++
 			continue
 		}
@@ -143,6 +145,14 @@ func (p *ChecklistParser) parseStrictChecklist(ctx *ParseContext, startIndex, he
 			break
 		}
 
+		// Un comentario de un documento va después de la lista.
+		if taken := notes.comment(ctx, i); taken > 0 {
+			run.last = noBreak
+			consumed += taken
+			i += taken - 1
+			continue
+		}
+
 		// Check if line starts a new element. Una línea más sangrada que
 		// CHECKLIST solo corta con la palabra clave completa (issue #489),
 		// pero solo cuando ya hay un ítem: antes del primero no hay cuerpo
@@ -160,7 +170,7 @@ func (p *ChecklistParser) parseStrictChecklist(ctx *ParseContext, startIndex, he
 		if p.isStrictChecklistItem(trimmed) {
 			content, checked := p.parseStrictChecklistContent(trimmed)
 			if content != "" {
-				run.flush()
+				run.item(ctx.hardBreak(line))
 				nest.add(element, ast.NewChecklistItem(ctx.Position(i), content, checked), currentIndent, trimmed)
 			} else {
 				// Un ítem sin texto no llega al AST, como siempre; ahora con
@@ -173,7 +183,10 @@ func (p *ChecklistParser) parseStrictChecklist(ctx *ParseContext, startIndex, he
 			// Continuation line: pertenece al último item abierto, el más
 			// profundo, que es el que la línea sigue. Se junta en run y se
 			// escribe de una vez (ver continuationRun).
-			run.add(&last.Content, trimmed)
+			if !ContinuesItem(trimmed) || footnote.Opens(trimmed) {
+				run.last = noBreak
+			}
+			run.add(&last.Content, ctx.proseLine(line))
 		} else if last == nil {
 			// Antes del primer ítem no hay a qué pegarla: se descarta,
 			// como siempre, pero con aviso.

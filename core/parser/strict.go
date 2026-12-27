@@ -539,6 +539,15 @@ func (p *strictBody) parseIndentedElements(
 		if stopAt != nil && stopAt(trimmedLine) {
 			break
 		}
+		// Un comentario HTML de un documento. Va antes que las propiedades
+		// porque adentro puede haber un ':'.
+		if p.documentMarkdown && htmlcomment.Opens(trimmedLine) {
+			if comment, n := p.parseContext().Comment(p.currentLine); comment != nil {
+				block.Elements = append(block.Elements, comment)
+				p.currentLine += n
+				continue
+			}
+		}
 		// Encabezado de subsección de un slide. Va antes que las propiedades
 		// porque `SECTION "Q1: ventas"` tiene un ':' que parseBlockPropertyLine
 		// leería como clave/valor.
@@ -556,10 +565,7 @@ func (p *strictBody) parseIndentedElements(
 		if strings.HasPrefix(trimmedLine, "TEXT") {
 			block.Elements = append(block.Elements, p.parseTextElements()...)
 		} else if strings.HasPrefix(trimmedLine, "POINTS") {
-			element := p.parsePointsElement()
-			if element != nil {
-				block.Elements = append(block.Elements, element)
-			}
+			block.Elements = append(block.Elements, p.parsePointsElements()...)
 		} else if strings.HasPrefix(trimmedLine, "CODE") {
 			element := p.parseCodeElement()
 			if element != nil {
@@ -581,10 +587,7 @@ func (p *strictBody) parseIndentedElements(
 				block.Elements = append(block.Elements, element)
 			}
 		} else if strings.HasPrefix(trimmedLine, "CHECKLIST") {
-			element := p.parseChecklistElement()
-			if element != nil {
-				block.Elements = append(block.Elements, element)
-			}
+			block.Elements = append(block.Elements, p.parseChecklistElements()...)
 		} else if strings.HasPrefix(trimmedLine, ":::code-group") {
 			element := p.parseCodeGroupElement()
 			if element != nil {
@@ -1062,8 +1065,17 @@ func (p *strictBody) applyElementResult(result *elements.ParseResult, elementNam
 	return result.Element
 }
 
-// parseTextElements lee un TEXT. Es un elemento, salvo en un documento con
-// definiciones de notas: ahí cada una es el suyo (ParseResult.Rest).
+// applyElementsResult es applyElementResult para un elemento que en un documento
+// puede dar varios: cada definición de una nota y cada comentario es el suyo
+// (ParseResult.Rest).
+func (p *strictBody) applyElementsResult(result *elements.ParseResult, elementName string) []ast.Element {
+	element := p.applyElementResult(result, elementName)
+	if element == nil {
+		return nil
+	}
+	return append([]ast.Element{element}, result.Rest...)
+}
+
 func (p *strictBody) parseTextElements() []ast.Element {
 	if p.currentLine >= len(p.lines) {
 		return nil
@@ -1075,14 +1087,10 @@ func (p *strictBody) parseTextElements() []ast.Element {
 	ctx := p.parseContext()
 
 	result := p.runElement(textParser, ctx)
-	element := p.applyElementResult(result, "TEXT")
-	if element == nil {
-		return nil
-	}
-	return append([]ast.Element{element}, result.Rest...)
+	return p.applyElementsResult(result, "TEXT")
 }
 
-func (p *strictBody) parsePointsElement() ast.Element {
+func (p *strictBody) parsePointsElements() []ast.Element {
 	if p.currentLine >= len(p.lines) {
 		return nil
 	}
@@ -1093,7 +1101,7 @@ func (p *strictBody) parsePointsElement() ast.Element {
 	ctx := p.parseContext()
 
 	result := p.runElement(pointsParser, ctx)
-	return p.applyElementResult(result, "POINTS")
+	return p.applyElementsResult(result, "POINTS")
 }
 
 func (p *strictBody) parseCodeElement() ast.Element {
@@ -1217,7 +1225,7 @@ func (p *strictBody) parseQuoteElement() ast.Element {
 	return p.applyElementResult(result, "QUOTE")
 }
 
-func (p *strictBody) parseChecklistElement() ast.Element {
+func (p *strictBody) parseChecklistElements() []ast.Element {
 	if p.currentLine >= len(p.lines) {
 		return nil
 	}
@@ -1228,7 +1236,7 @@ func (p *strictBody) parseChecklistElement() ast.Element {
 	ctx := p.parseContext()
 
 	result := p.runElement(checklistParser, ctx)
-	return p.applyElementResult(result, "CHECKLIST")
+	return p.applyElementsResult(result, "CHECKLIST")
 }
 
 func (p *strictBody) parseSpecialBlockElement() ast.Element {

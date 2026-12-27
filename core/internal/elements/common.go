@@ -334,9 +334,14 @@ func (ctx *ParseContext) commentAt(i int) (end int, ok bool) {
 	return ctx.CommentIndex.Block(ctx.Lines, i)
 }
 
-// comment es el comentario de ctx.Lines[i:end+1], tal como se escribió.
-func (ctx *ParseContext) comment(i, end int) *ast.TextElement {
-	return ast.NewTextElement(ctx.Position(i), htmlcomment.Text(ctx.Lines[i:end+1]))
+// Comment es el comentario HTML de bloque que empieza en ctx.Lines[i], tal como
+// se escribió, y las líneas que ocupa, o nil si ahí no hay ninguno.
+func (ctx *ParseContext) Comment(i int) (*ast.TextElement, int) {
+	end, ok := ctx.commentAt(i)
+	if !ok {
+		return nil, 0
+	}
+	return ast.NewTextElement(ctx.Position(i), htmlcomment.Text(ctx.Lines[i:end+1])), end - i + 1
 }
 
 // lookaheadParser lo implementa un ElementParser que no decide con su línea
@@ -403,8 +408,8 @@ func (r *Registry) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 
 	line := ctx.Lines[startIndex]
 
-	if end, ok := ctx.commentAt(startIndex); ok {
-		return &ParseResult{Element: ctx.comment(startIndex, end), ConsumedLines: end - startIndex + 1}
+	if comment, n := ctx.Comment(startIndex); comment != nil {
+		return &ParseResult{Element: comment, ConsumedLines: n}
 	}
 
 	// Intentar con cada parser registrado

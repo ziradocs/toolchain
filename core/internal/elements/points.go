@@ -103,6 +103,7 @@ func (p *PointsParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		// Detectar tipo de lista basado en el primer elemento
 		firstItemProcessed := false
 		nest := legacyNest{strict: true}
+		var run continuationRun
 		expectedIndent := -1 // Auto-detect indentation level
 
 		// Collect indented lines
@@ -117,6 +118,7 @@ func (p *PointsParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 			currentIndent := CalculateIndentLevel(line)
 			// Skip empty lines
 			if trimmed == "" {
+				run.last = noBreak
 				consumed++
 				continue
 			}
@@ -145,6 +147,14 @@ func (p *PointsParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 				break
 			}
 
+			// Un comentario de un documento va después de la lista.
+			if taken := notes.comment(ctx, i); taken > 0 {
+				run.last = noBreak
+				consumed += taken
+				i += taken - 1
+				continue
+			}
+
 			// Check if this is any type of list item (-, numbers, letters)
 			if p.isListItem(trimmed) {
 				indent := CalculateIndentLevel(line) // Detectar tipo de lista en el primer elemento principal
@@ -157,8 +167,12 @@ func (p *PointsParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 
 				if content != "" && indent >= expectedIndent {
 					item := ast.NewPointItem(ctx.Position(i), content)
+					run.item(ctx.hardBreak(line))
 					nest.add(element, item, indent, trimmed, p.detectListType(trimmed))
 				}
+			} else if last := nest.last(); last != nil && run.last != noBreak && ContinuesItem(trimmed) {
+				// Después de un salto forzado el texto del item sigue abajo.
+				run.add(&last.Content, ctx.proseLine(line))
 			} else {
 				// Una línea que no es item no tiene dónde ir: el POINTS strict
 				// no tiene continuaciones. Se consume como siempre, pero con
@@ -172,6 +186,7 @@ func (p *PointsParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 
 			consumed++
 		}
+		run.flush()
 	} else {
 		// Parse Markdown-style list (flex mode or compatibility)
 		consumed = p.parseMarkdownList(ctx, startIndex, element, &notes)
@@ -340,6 +355,7 @@ func (p *PointsParser) parseTypedList(ctx *ParseContext, startIndex int, element
 		item   *ast.PointItem
 	}
 	var stack []level
+	var run continuationRun
 	baseIndent := -1
 	consumed := start - startIndex
 	var diags []diagnostics.Diagnostic
@@ -353,13 +369,15 @@ func (p *PointsParser) parseTypedList(ctx *ParseContext, startIndex int, element
 		if trimmed == "" {
 			if strict || i+1 < len(ctx.Lines) && (p.isListItem(strings.TrimSpace(ctx.Lines[i+1])) ||
 				len(stack) > 0 && ctx.commentInList(i+1, stack[len(stack)-1].indent+2)) {
+				run.last = noBreak
 				consumed++
 				continue
 			}
 			break
 		}
-		if !strict && len(stack) > 0 {
+		if strict && CalculateIndentLevel(line) >= max(baseIndent, 1) || !strict && len(stack) > 0 {
 			if taken := notes.comment(ctx, i); taken > 0 {
+				run.last = noBreak
 				consumed += taken
 				i += taken - 1
 				continue
@@ -371,6 +389,15 @@ func (p *PointsParser) parseTypedList(ctx *ParseContext, startIndex int, element
 			continue
 		}
 		indent := CalculateIndentLevel(line)
+		// Con tipos, un item sólo tiene una línea de continuación después de un
+		// salto forzado. Un número la abre como en parseMarkdownList, y en
+		// strict siempre es un item.
+		if len(stack) > 0 && run.last != noBreak && ContinuesItem(trimmed) && (!strict || indent >= baseIndent) &&
+			(!p.isListItem(trimmed) || !strict && indent >= stack[len(stack)-1].indent+2) {
+			run.add(&stack[len(stack)-1].item.Content, ctx.proseLine(line))
+			consumed++
+			continue
+		}
 		// "1)" es un marcador numerado también con nested-list-types-v1 y
 		// list-start-v1, como en CommonMark y como sin la capacidad. Desde que
 		// CanParse lo reclama (#458), rechazarlo aquí dejaba la primera línea
@@ -432,6 +459,7 @@ func (p *PointsParser) parseTypedList(ctx *ParseContext, startIndex int, element
 			if item.Content == "" {
 				diags = append(diags, diagnostics.NewError("empty list item", ctx.Position(i), "points-parser"))
 			} else {
+				run.item(ctx.hardBreak(line))
 				element.Items = append(element.Items, *item)
 				stack = append(stack, level{indent: indent, item: &element.Items[len(element.Items)-1]})
 			}
@@ -458,12 +486,14 @@ func (p *PointsParser) parseTypedList(ctx *ParseContext, startIndex int, element
 			if item.Content == "" {
 				diags = append(diags, diagnostics.NewError("empty nested list item", ctx.Position(i), "points-parser"))
 			} else {
+				run.item(ctx.hardBreak(line))
 				parent.SubPoints = append(parent.SubPoints, *item)
 				stack = append(stack, level{indent: indent, item: &parent.SubPoints[len(parent.SubPoints)-1]})
 			}
 		}
 		consumed++
 	}
+	run.flush()
 	if len(element.Items) == 0 {
 		diags = append(diags, diagnostics.NewError("empty POINTS list", ctx.Position(startIndex), "points-parser"))
 	}
@@ -563,6 +593,7 @@ func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, elem
 			// Allow one empty line within list
 			if i+1 < len(lines) && (p.isListItem(trim(lines[i+1])) || nest.last() != nil && ctx.commentInList(i+1, nest.lastContent())) {
 				paragraph = false
+				run.last = noBreak
 				consumed++
 				continue
 			}
@@ -585,6 +616,7 @@ func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, elem
 			if last != nil {
 				if taken := notes.comment(ctx, i); taken > 0 {
 					paragraph = false
+					run.last = noBreak
 					consumed += taken
 					i += taken - 1
 					continue
@@ -608,7 +640,7 @@ func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, elem
 			// Un comentario seguido de texto en su línea es texto del item.
 			startsOther := StartsOtherBlock(trimmed) && !(ctx.DocumentMarkdown && htmlcomment.Opens(trimmed))
 			if last != nil && !startsOther && (paragraph || indent >= nest.lastContent()) {
-				run.add(&last.Content, trimmed)
+				run.add(&last.Content, ctx.proseLine(line))
 				paragraph = true
 				consumed++
 				continue
@@ -629,7 +661,7 @@ func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, elem
 		delim := orderedDelimiter(trimmed)
 
 		if paragraph && continues(trimmed, indent) {
-			run.add(&nest.last().Content, trimmed)
+			run.add(&nest.last().Content, ctx.proseLine(line))
 			notes.item(ctx, i)
 			consumed++
 			continue
@@ -678,7 +710,7 @@ func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, elem
 			item := ast.NewPointItem(ctx.Position(i), content)
 			// add puede mover el item abierto al crecer su slice: las
 			// continuaciones pendientes se escriben antes.
-			run.flush()
+			run.item(ctx.hardBreak(line))
 			nest.add(element, item, indent, trimmed, kind)
 		}
 		notes.item(ctx, i)
@@ -694,30 +726,41 @@ func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, elem
 // continuationRun junta las líneas de continuación de un mismo item y las
 // escribe de una vez. Antes cada línea hacía `Content += " " + línea`, que
 // copia el texto entero por línea: una continuación de n líneas costaba
-// O(n²). El resultado es el mismo texto, unido por espacios.
+// O(n²). Un salto forzado parte el texto donde está (ver joinLines).
 //
 // target apunta al Content de un item que vive en un slice del AST, así que
-// hay que llamar a flush antes de cualquier append que pueda mover ese slice
-// y antes de devolver el elemento.
+// hay que llamar a item antes de cualquier append que pueda mover ese slice y
+// a flush antes de devolver el elemento.
 type continuationRun struct {
 	target *string
-	parts  []string
+	lines  []proseLine
+	// last es cómo termina la última línea del item, con o sin continuación.
+	last hardBreak
 }
 
-func (r *continuationRun) add(target *string, line string) {
+// item cierra el item anterior y empieza uno cuya primera línea termina en brk.
+func (r *continuationRun) item(brk hardBreak) {
+	r.flush()
+	r.last = brk
+}
+
+func (r *continuationRun) add(target *string, line proseLine) {
 	if r.target != target {
 		r.flush()
 		r.target = target
+		r.lines = append(r.lines, proseLine{text: *target})
 	}
-	r.parts = append(r.parts, line)
+	r.lines[len(r.lines)-1].brk = r.last
+	r.lines = append(r.lines, line)
+	r.last = line.brk
 }
 
 func (r *continuationRun) flush() {
-	if r.target != nil && len(r.parts) > 0 {
-		*r.target += " " + strings.Join(r.parts, " ")
+	if len(r.lines) > 0 {
+		*r.target = joinLines(r.lines, " ")
 	}
 	r.target = nil
-	r.parts = r.parts[:0]
+	r.lines = r.lines[:0]
 }
 
 // IsListItem checks if a line is a list item (public method)

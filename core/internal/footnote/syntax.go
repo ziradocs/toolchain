@@ -87,15 +87,23 @@ func Paragraphs(content string) []string {
 	return strings.Split(content, ParagraphBreak)
 }
 
-// Source escribe content como va en la fuente: repone la sangría de los
-// párrafos de una nota después del primero. Lo que no es una definición con
-// varios párrafos queda igual.
+// Source escribe content como va en la fuente: repone la sangría de las líneas
+// de una nota después de la primera. Lo que no es una definición de varias
+// líneas queda igual.
 func Source(content string) string {
-	paragraphs := Paragraphs(content)
-	if paragraphs == nil {
+	if !strings.Contains(content, "\n") {
 		return content
 	}
-	return strings.Join(paragraphs, ParagraphBreak+strings.Repeat(" ", Indent))
+	if _, _, ok := Definition(content); !ok {
+		return content
+	}
+	lines := strings.Split(content, "\n")
+	for i := 1; i < len(lines); i++ {
+		if lines[i] != "" {
+			lines[i] = strings.Repeat(" ", Indent) + lines[i]
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // invisible son los caracteres que una etiqueta no puede llevar por no verse:

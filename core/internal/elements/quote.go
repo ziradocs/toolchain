@@ -223,6 +223,7 @@ func (p *QuoteParser) parseFlex(ctx *ParseContext, startIndex int, pos diagnosti
 	// los items de lista (keepListIndent), que es lo que dice qué item
 	// cuelga de cuál.
 	var body []string
+	var breaks []hardBreak
 	for i := startIndex; i < len(ctx.Lines); i++ {
 		line := strings.TrimSpace(ctx.Lines[i])
 
@@ -234,6 +235,7 @@ func (p *QuoteParser) parseFlex(ctx *ParseContext, startIndex int, pos diagnosti
 		rest := strings.TrimPrefix(line, ">")
 		rest = strings.TrimPrefix(rest, " ")
 		body = append(body, rest)
+		breaks = append(breaks, ctx.hardBreak(ctx.Lines[i]))
 		consumed++
 	}
 	// La base es la menor sangría del cuerpo: una primera línea de prosa más
@@ -247,11 +249,15 @@ func (p *QuoteParser) parseFlex(ctx *ParseContext, startIndex int, pos diagnosti
 			base = n
 		}
 	}
+	for i, rest := range body {
+		body[i] = keepListIndent(rest, base)
+	}
+	ctx.breakQuoteLines(body, breaks)
 	for _, rest := range body {
 		if contentBuilder.Len() > 0 {
 			contentBuilder.WriteString("\n")
 		}
-		contentBuilder.WriteString(keepListIndent(rest, base))
+		contentBuilder.WriteString(rest)
 	}
 
 	// Extraer autor si está en formato "-- Autor" al final

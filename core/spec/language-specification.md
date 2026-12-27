@@ -1840,7 +1840,8 @@ Nothing inside it is read: no heading, list, fence, footnote definition, `:::` o
   does. With a blank line on each side and no indentation it separates two lists,
   the usual Markdown idiom.
 - In a `:::` block it stays in the `content` of the block, and a `:::` inside it
-  does not close the block. In a strict `TEXT` it is a `text` element of its own.
+  does not close the block. In a strict `TEXT`, `POINTS` or `CHECKLIST`, or
+  between two elements of a `SECTION`, it is a `text` element of its own.
 - A comment with text before it, or after it on the same line (`<!-- a --> b`),
   is part of its paragraph or list item. A `<!--` without a `-->` is text, and so
   is one in a strict document that would only end in another `SECTION`.
@@ -1848,6 +1849,38 @@ Nothing inside it is read: no heading, list, fence, footnote definition, `:::` o
   read, also inside one.
 
 In a presentation `<!--` is text, as before.
+
+### Hard line breaks (documents)
+
+The lines of a paragraph, a list item, a task or a footnote are joined with a
+space. In a DocLang document a line that ends in two or more spaces, or in a
+backslash, breaks there, as in CommonMark:
+
+```markdown
+12 Main Street\
+Springfield
+```
+
+`content` carries the break as a backslash and a newline, whichever way it was
+written: `"12 Main Street\\\nSpringfield"` in JSON. `doclang fmt` writes the
+backslash. `<br>` stays in `content` as written.
+
+- The break needs another line of the same block below it. At the end of a
+  paragraph, or before a line that opens a list or another block, two spaces are
+  dropped and a backslash is text.
+- Inside a code span there is no break, and an escaped backslash (`\\`) is not one.
+- A quote already keeps its line breaks in `content`; a hard break adds the
+  backslash to its line, except inside a code block. A `:::` body does not need
+  one: each of its lines is already a line of its own.
+- In a strict `TEXT` or `CHECKLIST` the same rule applies to the lines of the
+  body. A strict `POINTS` item, and an item of a flex list with
+  `nested-list-types-v1` or `list-start-v1`, has one line; after a hard break it
+  goes on in the next one.
+- A line that ends in a backslash and spaces (`a\  `) does not break. CommonMark
+  breaks there and keeps the backslash.
+
+In a presentation these lines are joined with a space, and the backslash stays,
+as before.
 
 ### Directives
 
