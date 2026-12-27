@@ -74,6 +74,9 @@ func outline(doc *ast.AST) string {
 		var parts []string
 		for _, it := range items {
 			s := fmt.Sprintf("%q", it.Content)
+			if it.Task {
+				s = "task:" + s
+			}
 			if it.Ordinal != nil {
 				s = fmt.Sprintf("%d:%s", *it.Ordinal, s)
 			}
@@ -152,9 +155,9 @@ func TestFormatDocument_MixedTasks(t *testing.T) {
 	runMarkdownCases(t, []markdownCase{
 		{"empieza en tarea", "- [ ] a\n- b\n- [x] c\n", "tasks[false:\"a\"]\nunordered[\"b\"]\ntasks[true:\"c\"]", "- [ ] a\n- b\n- [x] c\n"},
 		{"empieza en viñeta", "- a\n\n- [ ] b\n- [X] c\n  - [ ] d\n", "unordered[\"a\"]\ntasks[false:\"b\" true:\"c\"[false:\"d\"]]", "- a\n- [ ] b\n- [x] c\n  - [ ] d\n"},
-		{"tarea bajo viñeta", "- a\n  - [ ] b\n  - c\n- [x] d\n", "unordered[\"a\"[\"[ ] b\" \"c\"]]\ntasks[true:\"d\"]", "- a\n  - [ ] b\n  - c\n- [x] d\n"},
-		{"viñeta y número bajo tarea", "- [ ] a\n  - b\n- [ ] c\n  1. [x] d\n", `unordered["[ ] a"["b"] "[ ] c"[1:"[x] d"]]`, "- [ ] a\n  - b\n- [ ] c\n  1. [x] d\n"},
-		{"numerada", "1. [ ] a\n2. b\n", `ordered[1:"[ ] a" 2:"b"]`, "1. [ ] a\n2. b\n"},
+		{"tarea bajo viñeta", "- a\n  - [ ] b\n  - c\n- [x] d\n", "unordered[\"a\"[task:\"[ ] b\" \"c\"]]\ntasks[true:\"d\"]", "- a\n  - [ ] b\n  - c\n- [x] d\n"},
+		{"viñeta y número bajo tarea", "- [ ] a\n  - b\n- [ ] c\n  1. [x] d\n", `unordered[task:"[ ] a"["b"] task:"[ ] c"[1:task:"[x] d"]]`, "- [ ] a\n  - b\n- [ ] c\n  1. [x] d\n"},
+		{"numerada", "1. [ ] a\n2. b\n", `ordered[1:task:"[ ] a" 2:"b"]`, "1. [ ] a\n2. b\n"},
 		{"sigue en otra línea", "- [ ] a\n  sigue\n- [ ] b\nperezosa\n", `tasks[false:"a sigue" false:"b perezosa"]`, "- [ ] a sigue\n- [ ] b perezosa\n"},
 		{"sin espacio", "-[ ] a\n-[x]b\n", `tasks[false:"a" true:"b"]`, "- [ ] a\n- [x] b\n"},
 		{"un enlace no es una casilla", "- [x](u)\n- [x][r]\n- [ ]\n", `unordered["[x](u)" "[x][r]" "[ ]"]`, "- [x](u)\n- [x][r]\n- [ ]\n"},
@@ -182,6 +185,29 @@ func TestFormatDocument_MixedTasksWithListTypes(t *testing.T) {
 		if got := outline(parseMarkdown(t, out)); got != want {
 			t.Errorf("%q, releído:\n%s\nquiero:\n%s", source, got, want)
 		}
+		strict, err := FormatDocumentStrict(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := outline(parseMarkdown(t, strict)); got != want {
+			t.Errorf("%q, releído en strict:\n%s\nquiero:\n%s", source, got, want)
+		}
+	}
+}
+
+// Un POINTS de un documento strict lee las tareas como la misma lista en flex.
+// En una presentación son texto.
+func TestStrictPointsTasks(t *testing.T) {
+	const body = "  POINTS\n    - a\n      - [x] b\n    - [ ] c\n    - [x](u)\n  TEXT\n    d\n"
+	doc := parseMarkdown(t, "---\nmode: strict\n---\n\nSECTION \"s\"\n"+body)
+	want := "# s\nunordered[\"a\"[task:\"[x] b\"]]\ntasks[false:\"c\"]\nunordered[\"[x](u)\"]\ntext0 \"d\""
+	if got := outline(doc); got != want {
+		t.Errorf("%s\nquiero:\n%s", got, want)
+	}
+	deck, _ := parser.New(util.NewNoop()).Parse("---\nmode: strict\n---\n\nSLIDE content\n"+body, "x.slidelang")
+	want = "unordered[\"a\"[\"[x] b\"] \"[ ] c\" \"[x](u)\"]\ntext0 \"d\""
+	if got := outline(deck); got != want {
+		t.Errorf("presentación:\n%s\nquiero:\n%s", got, want)
 	}
 }
 

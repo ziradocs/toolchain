@@ -85,7 +85,7 @@ func (p *PointsParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	if ctx.NestedListTypes || ctx.ListStart {
 		result := p.parseTypedList(ctx, startIndex, element)
 		result.Diagnostics = append(diags, result.Diagnostics...)
-		if ctx.DocumentMarkdown && ctx.Mode == "flex" {
+		if ctx.DocumentMarkdown {
 			lists := splitTasks(ctx, element, startIndex+result.ConsumedLines-result.tail)
 			result.Element, result.Rest = lists[0], append(lists[1:], result.Rest...)
 		}
@@ -187,27 +187,25 @@ func (p *PointsParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 			consumed++
 		}
 		run.flush()
+		// startIndex ya está después de la línea POINTS, que cuenta en consumed.
+		startIndex--
 	} else {
 		// Parse Markdown-style list (flex mode or compatibility)
 		consumed = p.parseMarkdownList(ctx, startIndex, element, &notes)
-		if ctx.DocumentMarkdown && ctx.Mode == "flex" {
-			lists := splitTasks(ctx, element, startIndex+consumed-notes.tail)
-			return &ParseResult{
-				Element:       lists[0],
-				ConsumedLines: consumed,
-				Diagnostics:   notes.diags,
-				Rest:          append(lists[1:], notes.elements...),
-			}
-		}
 	}
 
-	return &ParseResult{
+	result := &ParseResult{
 		Element:       element,
 		ConsumedLines: consumed,
 		Error:         nil,
 		Diagnostics:   append(diags, notes.diags...),
 		Rest:          notes.elements,
 	}
+	if ctx.DocumentMarkdown {
+		lists := splitTasks(ctx, element, startIndex+consumed-notes.tail)
+		result.Element, result.Rest = lists[0], append(lists[1:], notes.elements...)
+	}
+	return result
 }
 
 // legacyNest arma el árbol de una lista sin nested-list-types-v1 con la regla
