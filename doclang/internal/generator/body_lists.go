@@ -64,9 +64,9 @@ type quoteBlock struct {
 	quote bool
 }
 
-// maxQuoteDepth es cuántas citas se anidan, como en el HTML. Más adentro el ">"
-// es texto.
-const maxQuoteDepth = 16
+// maxQuoteDepth es cuántas citas se anidan, contando la de afuera, como en el
+// HTML. Más adentro el ">" es texto.
+const maxQuoteDepth = 17
 
 // quoteBlocks parte el contenido de una cita con las reglas del HTML
 // (renderQuoteProse en core/renderer): una línea en blanco separa párrafos, una

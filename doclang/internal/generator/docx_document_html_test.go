@@ -226,6 +226,8 @@ var docHTMLCases = map[string]struct {
 
 	"cita con párrafos":   {"> uno\n>\n> **dos**\n>\n> - tres\n>\n> cuatro\n", []string{"uno", "dos", "tres", "cuatro"}},
 	"cita anidada":        {"> uno\n>\n> dos\n> > anidada\n> >\n> > > más\n>\n> tres\n", []string{"uno", "dos", "anidada", "más", "tres"}},
+	"diecisiete citas":    {strings.Repeat("> ", 17) + "honda\n", []string{"honda"}},
+	"dieciocho citas":     {strings.Repeat("> ", 18) + "honda\n", []string{"> honda"}},
 	"tareas en una lista": {"- uno\n  - [ ] dos **tres**\n  - cuatro\n- [x] cinco\n  - seis\n", []string{"uno", "☐ dos tres", "cuatro", "☑ cinco", "seis"}},
 
 	"fórmula en un párrafo": {"Sea \\[\nx = \\frac{a}{b} \\\\\ny = 2*a \\, b*c + d*e\n\\] y *fin*.\n\nUna \\[nota\\].\n", []string{"Sea \\[ x = \\frac{a}{b} \\\\ y = 2a \\, bc + de \\] y fin*.", "Una [nota]."}},
