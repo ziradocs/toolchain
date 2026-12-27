@@ -1,56 +1,79 @@
 // Copyright 2026 Misael Monterroca
 // SPDX-License-Identifier: Apache-2.0
 
-package footnotes
+// Package doctext recorre los campos de texto de un documento. Lo comparten
+// las notas al pie (footnotes) y la lectura del Markdown en línea (inline),
+// para que las dos vean los mismos campos.
+package doctext
 
 import (
 	"slices"
+	"strings"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
+	"go.ziradocs.com/core/v2/internal/footnote"
 )
 
-type role int
+// Kind is how a field splits its text before reading the inline Markdown,
+// which decides where a code span or a link can start and end.
+type Kind int
 
 const (
-	// bodyField: un campo con referencias.
-	bodyField role = iota
-	// titleField: el título de una sección, también con referencias.
-	titleField
-	// definitionField: un párrafo que define una nota.
-	definitionField
-	// plainField: texto plano, donde una marca se queda literal.
-	plainField
-	// copyField: otra vista de un campo ya visitado (Headers y Rows de una
-	// tabla con Cells, el Content de un ::: con Elements). No se cuenta.
-	copyField
+	// Lines reads each line on its own: paragraphs, list items, table cells
+	// and columns.
+	Lines Kind = iota
+	// Line reads the text as one line: headings and titles.
+	Line
+	// Prose is Lines, except that a list item goes on over its continuation
+	// lines: quotes and `:::` blocks.
+	Prose
 )
 
-// field es un campo de texto del documento.
-type field struct {
-	text *string
-	kind Kind
-	role role
-	pos  diagnostics.Position
-	// heading es el encabezado legado dueño del campo: su HTML también se
+// Role es el papel de un campo.
+type Role int
+
+const (
+	// Body: un campo con Markdown en línea.
+	Body Role = iota
+	// Title: el título de una sección, también con Markdown.
+	Title
+	// Definition: un párrafo que define una nota.
+	Definition
+	// Plain: texto plano.
+	Plain
+	// Copy: otra vista de un campo ya visitado (Headers y Rows de una
+	// tabla con Cells, el Content de un ::: con Elements).
+	Copy
+)
+
+// Field es un campo de texto del documento.
+type Field struct {
+	Text *string
+	Kind Kind
+	Role Role
+	Pos  diagnostics.Position
+	// Heading es el encabezado legado dueño del campo: su HTML también se
 	// arma desde el texto.
-	heading *ast.TextElement
-	// item: el texto de un elemento de lista.
-	item bool
+	Heading *ast.TextElement
+	// Item: el texto de un elemento de lista.
+	Item bool
 }
 
-// set cambia el texto del campo y, con heading, el HTML de su encabezado.
-func (f field) set(text string, heading func(level int, text, anchor string) string) {
-	*f.text = text
-	if h := f.heading; h != nil && heading != nil {
+// Set cambia el texto del campo y, con heading, el HTML de su encabezado.
+func (f Field) Set(text string, heading func(level int, text, anchor string) string) {
+	*f.Text = text
+	if h := f.Heading; h != nil && heading != nil {
 		h.Content = heading(h.Level, text, h.HeadingAnchor)
 		h.HeadingContent = h.Content
 	}
 }
 
-// walk visita los campos de texto de doc en el orden en que se leen. Es el
-// único recorrido del paquete: contar, sustituir y renombrar ven lo mismo.
-func walk(doc *ast.AST, visit func(field)) {
+// Walk visita los campos de texto de doc en el orden en que se leen.
+func Walk(doc *ast.AST, visit func(Field)) {
 	if doc == nil {
 		return
 	}
@@ -60,11 +83,10 @@ func walk(doc *ast.AST, visit func(field)) {
 		if *title == "" {
 			title = &block.Heading
 		}
-		visit(field{text: title, kind: Line, role: titleField, pos: block.Position})
+		visit(Field{Text: title, Kind: Line, Role: Title, Pos: block.Position})
 		for _, el := range block.Elements {
-			if _, _, ok := definitionOf(el); ok {
-				t := el.(*ast.TextElement)
-				visit(field{text: &t.Content, kind: Lines, role: definitionField, pos: t.Position})
+			if t, ok := el.(*ast.TextElement); ok && isNote(t) {
+				visit(Field{Text: &t.Content, Kind: Lines, Role: Definition, Pos: t.Position})
 				continue
 			}
 			walkElement(el, Lines, visit)
@@ -72,26 +94,43 @@ func walk(doc *ast.AST, visit func(field)) {
 	}
 }
 
+// isNote dice si un párrafo de una sección define una nota al pie.
+func isNote(t *ast.TextElement) bool {
+	if t.IsRawHTML || t.Level > 0 {
+		return false
+	}
+	_, _, ok := footnote.Definition(t.Content)
+	return ok
+}
+
+// LabelKey es la forma en que se comparan las etiquetas de notas y ligas: sin
+// distinguir mayúsculas ni cómo está codificado un acento, y con cada tramo de
+// espacios como uno solo.
+func LabelKey(label string) string {
+	key := norm.NFC.String(cases.Fold().String(norm.NFC.String(label)))
+	return strings.Join(strings.Fields(key), " ")
+}
+
 // walkElement visita un elemento. text es cómo se lee un párrafo ahí.
-func walkElement(el ast.Element, text Kind, visit func(field)) {
+func walkElement(el ast.Element, text Kind, visit func(Field)) {
 	pos := el.GetPosition()
 	plain := func(texts ...*string) {
 		for _, t := range texts {
-			visit(field{text: t, kind: Line, role: plainField, pos: pos})
+			visit(Field{Text: t, Kind: Line, Role: Plain, Pos: pos})
 		}
 	}
 	switch e := el.(type) {
 	case *ast.TextElement:
 		switch {
 		case !e.IsRawHTML:
-			visit(field{text: &e.Content, kind: text, pos: pos})
+			visit(Field{Text: &e.Content, Kind: text, Pos: pos})
 		case e.Level > 0 && e.HeadingSource != "" && e.Content == e.HeadingContent:
 			// Con otro Content (un --filter lo cambió) se dibuja ese HTML y
 			// no la fuente.
-			visit(field{text: &e.HeadingSource, kind: Line, pos: pos, heading: e})
+			visit(Field{Text: &e.HeadingSource, Kind: Line, Pos: pos, Heading: e})
 		}
 	case *ast.HeadingElement:
-		visit(field{text: &e.Text, kind: Line, pos: pos})
+		visit(Field{Text: &e.Text, Kind: Line, Pos: pos})
 	case *ast.PointsElement:
 		walkPoints(e.Items, visit)
 	case *ast.ChecklistElement:
@@ -100,22 +139,22 @@ func walkElement(el ast.Element, text Kind, visit func(field)) {
 		walkTable(e, visit)
 		plain(&e.Caption)
 	case *ast.QuoteElement:
-		visit(field{text: &e.Content, kind: Prose, pos: pos})
+		visit(Field{Text: &e.Content, Kind: Prose, Pos: pos})
 		plain(&e.Author, &e.Source)
 	case *ast.SpecialBlockElement:
-		visit(field{text: &e.Title, kind: Line, pos: pos})
-		content := field{text: &e.Content, kind: Prose, pos: pos}
+		visit(Field{Text: &e.Title, Kind: Line, Pos: pos})
+		content := Field{Text: &e.Content, Kind: Prose, Pos: pos}
 		if len(e.Elements) > 0 {
-			content.role = copyField
+			content.Role = Copy
 		}
 		visit(content)
 		for _, nested := range e.Elements {
 			walkElement(nested, Prose, visit)
 		}
 	case *ast.GridElement:
-		visit(field{text: &e.Content, kind: Lines, pos: pos})
+		visit(Field{Text: &e.Content, Kind: Lines, Pos: pos})
 		for i := range e.Columns {
-			visit(field{text: &e.Columns[i].Content, kind: Lines, pos: e.Columns[i].Position})
+			visit(Field{Text: &e.Columns[i].Content, Kind: Lines, Pos: e.Columns[i].Position})
 			for _, nested := range e.Columns[i].Elements {
 				walkElement(nested, Lines, visit)
 			}
@@ -141,41 +180,41 @@ func walkElement(el ast.Element, text Kind, visit func(field)) {
 	}
 }
 
-func walkPoints(items []ast.PointItem, visit func(field)) {
+func walkPoints(items []ast.PointItem, visit func(Field)) {
 	for i := range items {
-		visit(field{text: &items[i].Content, kind: Lines, pos: items[i].Position, item: true})
+		visit(Field{Text: &items[i].Content, Kind: Lines, Pos: items[i].Position, Item: true})
 		walkPoints(items[i].SubPoints, visit)
 	}
 }
 
-func walkChecks(items []ast.ChecklistItem, visit func(field)) {
+func walkChecks(items []ast.ChecklistItem, visit func(Field)) {
 	for i := range items {
-		visit(field{text: &items[i].Content, kind: Lines, pos: items[i].Position, item: true})
+		visit(Field{Text: &items[i].Content, Kind: Lines, Pos: items[i].Position, Item: true})
 		walkChecks(items[i].SubItems, visit)
 	}
 }
 
 // walkTable visita las celdas una vez. Cells es la vista que manda si la hay:
 // Headers y Rows repiten el contenido de una celda combinada.
-func walkTable(t *ast.TableElement, visit func(field)) {
-	flat := bodyField
+func walkTable(t *ast.TableElement, visit func(Field)) {
+	flat := Body
 	for i := range t.Cells {
 		for j := range t.Cells[i] {
-			flat = copyField
-			visit(field{text: &t.Cells[i][j].Content, kind: Lines, pos: rowPosition(t, i-len(t.Cells)+len(t.Rows))})
+			flat = Copy
+			visit(Field{Text: &t.Cells[i][j].Content, Kind: Lines, Pos: rowPosition(t, i-len(t.Cells)+len(t.Rows))})
 		}
 	}
 	for i := range t.TableRows {
 		for j := range t.TableRows[i].Cells {
-			visit(field{text: &t.TableRows[i].Cells[j].Content, kind: Lines, role: copyField, pos: t.Position})
+			visit(Field{Text: &t.TableRows[i].Cells[j].Content, Kind: Lines, Role: Copy, Pos: t.Position})
 		}
 	}
 	for j := range t.Headers {
-		visit(field{text: &t.Headers[j], kind: Lines, role: flat, pos: t.Position})
+		visit(Field{Text: &t.Headers[j], Kind: Lines, Role: flat, Pos: t.Position})
 	}
 	for i := range t.Rows {
 		for j := range t.Rows[i] {
-			visit(field{text: &t.Rows[i][j], kind: Lines, role: flat, pos: rowPosition(t, i)})
+			visit(Field{Text: &t.Rows[i][j], Kind: Lines, Role: flat, Pos: rowPosition(t, i)})
 		}
 	}
 }
@@ -188,9 +227,9 @@ func rowPosition(t *ast.TableElement, i int) diagnostics.Position {
 	return t.Position
 }
 
-// clone copia un elemento hasta los campos que visita walkElement, para
+// Clone copia un elemento hasta los campos que visita walkElement, para
 // cambiarlos sin tocar el original. Lo que no lleva referencias se comparte.
-func clone(el ast.Element) ast.Element {
+func Clone(el ast.Element) ast.Element {
 	switch e := el.(type) {
 	case *ast.TextElement:
 		c := *e
@@ -243,7 +282,7 @@ func clone(el ast.Element) ast.Element {
 func cloneAll(elements []ast.Element) []ast.Element {
 	out := slices.Clone(elements)
 	for i := range out {
-		out[i] = clone(out[i])
+		out[i] = Clone(out[i])
 	}
 	return out
 }

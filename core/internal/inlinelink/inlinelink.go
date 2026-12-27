@@ -54,11 +54,15 @@ type Parts struct {
 // renderer.ScanLinkDestination).
 func Scan(s string) (Parts, bool) {
 	p, ok := scanLinkParts(s, nil)
+	return p.export(), ok
+}
+
+func (p linkParts) export() Parts {
 	return Parts{
 		DestStart: p.destStart, DestEnd: p.destEnd,
 		TitleStart: p.titleStart, TitleEnd: p.titleEnd,
 		Consumed: p.consumed, Spaced: p.spaced,
-	}, ok
+	}
 }
 
 // Unescape quita la barra invertida de cada escape de puntuación ASCII.
@@ -82,6 +86,14 @@ func New(text string, image, escaped bool) *Finder {
 // es lineal si cada búsqueda empieza donde terminó la anterior. spaced es
 // Parts.Spaced.
 func (f *Finder) Find(from int) (loc []int, spaced bool) { return f.f.find(from) }
+
+// Destination lee el destino que sigue al "(" en el byte v de un texto sin
+// escapar, como Scan, y con las mismas memorias que Find: leer los de un texto
+// de izquierda a derecha es lineal.
+func (f *Finder) Destination(v int) (Parts, bool) {
+	p, ok := f.f.scanParts(v)
+	return p.export(), ok
+}
 
 // HasAttrs dice si en p empieza un bloque de atributos {clave=valor}.
 func (f *Finder) HasAttrs(p int) bool {

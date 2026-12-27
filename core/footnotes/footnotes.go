@@ -40,11 +40,9 @@ import (
 	"sort"
 	"strings"
 
-	"golang.org/x/text/cases"
-	"golang.org/x/text/unicode/norm"
-
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
+	"go.ziradocs.com/core/v2/internal/doctext"
 	"go.ziradocs.com/core/v2/internal/footnote"
 )
 
@@ -139,33 +137,33 @@ func Resolve(doc *ast.AST) *Set {
 		}
 	}
 	var undefined []undefinedMark
-	walk(doc, func(f field) {
-		if f.role == copyField {
+	doctext.Walk(doc, func(f doctext.Field) {
+		if f.Role == doctext.Copy {
 			return
 		}
-		if label, ok := opening(*f.text); ok {
-			s.places[place{key(label), f.pos}]++
+		if label, ok := opening(*f.Text); ok {
+			s.places[place{key(label), f.Pos}]++
 		}
-		refs, openings := scan(*f.text, f.kind)
-		if f.role == definitionField {
+		refs, openings := scan(*f.Text, f.Kind)
+		if f.Role == doctext.Definition {
 			openings = nil // la suya
 		}
 		for _, m := range openings {
-			s.report(MisplacedDefinition, m.label, f.pos)
+			s.report(MisplacedDefinition, m.label, f.Pos)
 		}
 		for _, m := range refs {
 			note := defined[key(m.label)]
 			switch {
 			case m.inDefinition:
-				if note != nil || looksLikeNote(m, *f.text, len(defined) > 0) {
-					s.report(ReferenceInNote, m.label, f.pos)
+				if note != nil || looksLikeNote(m, *f.Text, len(defined) > 0) {
+					s.report(ReferenceInNote, m.label, f.Pos)
 				}
 			case note == nil:
-				if looksLikeNote(m, *f.text, len(defined) > 0) {
-					undefined = append(undefined, undefinedMark{m.label, f.pos, f.item && definesInItem(m, *f.text)})
+				if looksLikeNote(m, *f.Text, len(defined) > 0) {
+					undefined = append(undefined, undefinedMark{m.label, f.Pos, f.Item && definesInItem(m, *f.Text)})
 				}
-			case f.role == plainField:
-				s.report(UnsupportedReference, m.label, f.pos)
+			case f.Role == doctext.Plain:
+				s.report(UnsupportedReference, m.label, f.Pos)
 			default:
 				if note.References == 0 {
 					s.notes = append(s.notes, note)
@@ -309,7 +307,7 @@ func (s *Set) key(label string) string {
 // the same note when their labels have the same key, as `[^North]` and
 // `[^north]` do. Use it to find the labels that two documents share.
 func LabelKey(label string) string {
-	return norm.NFC.String(cases.Fold().String(norm.NFC.String(label)))
+	return doctext.LabelKey(label)
 }
 
 // definitionOf lee un elemento de una sección como definición de una nota.
@@ -360,9 +358,9 @@ func Source(content string) string {
 // changes, for a caller that does not use its HTML.
 func Relabel(doc *ast.AST, rename func(pos diagnostics.Position, label string) string, heading func(level int, text, anchor string) string) error {
 	defined := map[string]bool{}
-	walk(doc, func(f field) {
-		if f.role == definitionField {
-			if label, _, ok := footnote.Label(*f.text, 0); ok {
+	doctext.Walk(doc, func(f doctext.Field) {
+		if f.Role == doctext.Definition {
+			if label, _, ok := footnote.Label(*f.Text, 0); ok {
 				defined[LabelKey(label)] = true
 			}
 		}
@@ -371,17 +369,17 @@ func Relabel(doc *ast.AST, rename func(pos diagnostics.Position, label string) s
 		return nil
 	}
 	type edit struct {
-		field field
+		field doctext.Field
 		text  string
 	}
 	var edits []edit
 	var err error
-	walk(doc, func(f field) {
-		if f.role == plainField || err != nil {
+	doctext.Walk(doc, func(f doctext.Field) {
+		if f.Role == doctext.Plain || err != nil {
 			return
 		}
-		refs, marks := scan(*f.text, f.kind)
-		if f.role == definitionField {
+		refs, marks := scan(*f.Text, f.Kind)
+		if f.Role == doctext.Definition {
 			marks = marks[:min(1, len(marks))] // otro párrafo de la nota también puede empezar así
 		} else {
 			marks = nil // fuera de lugar: no define nada
@@ -395,19 +393,19 @@ func Relabel(doc *ast.AST, rename func(pos diagnostics.Position, label string) s
 		var b strings.Builder
 		last := 0
 		for _, m := range marks {
-			to := rename(f.pos, m.label)
+			to := rename(f.Pos, m.label)
 			if to == m.label {
 				continue
 			}
 			if label, end, ok := footnote.Label("[^"+to+"]", 0); !ok || label != to || end != len(to)+3 {
-				err = fmt.Errorf("footnotes: %q cannot replace the label %q (%s)", to, m.label, f.pos)
+				err = fmt.Errorf("footnotes: %q cannot replace the label %q (%s)", to, m.label, f.Pos)
 				return
 			}
-			b.WriteString((*f.text)[last:m.start] + "[^" + to + "]")
+			b.WriteString((*f.Text)[last:m.start] + "[^" + to + "]")
 			last = m.end
 		}
 		if last > 0 {
-			b.WriteString((*f.text)[last:])
+			b.WriteString((*f.Text)[last:])
 			edits = append(edits, edit{f, b.String()})
 		}
 	})
@@ -415,7 +413,7 @@ func Relabel(doc *ast.AST, rename func(pos diagnostics.Position, label string) s
 		return err
 	}
 	for _, e := range edits {
-		e.field.set(e.text, heading)
+		e.field.Set(e.text, heading)
 	}
 	return nil
 }
@@ -437,16 +435,16 @@ func (s *Set) Replace(doc *ast.AST, mark func(Reference) string, heading func(le
 		elements := make([]ast.Element, 0, len(block.Elements))
 		for _, el := range block.Elements {
 			if s.NoteOf(el) == nil {
-				elements = append(elements, clone(el))
+				elements = append(elements, doctext.Clone(el))
 			}
 		}
 		block.Elements = elements
 		out.ContentBlocks[i] = block
 	}
-	walk(&out, func(f field) {
-		if f.role == bodyField || f.role == copyField {
-			if text := s.ReplaceText(*f.text, f.kind, mark); text != *f.text {
-				f.set(text, heading)
+	doctext.Walk(&out, func(f doctext.Field) {
+		if f.Role == doctext.Body || f.Role == doctext.Copy {
+			if text := s.ReplaceText(*f.Text, f.Kind, mark); text != *f.Text {
+				f.Set(text, heading)
 			}
 		}
 	})
