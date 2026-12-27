@@ -47,8 +47,8 @@ func htmlStrikeText(line string) (struck, all string) {
 	return s.String(), html.UnescapeString(strikeTagPattern.ReplaceAllString(out, ""))
 }
 
-// assertNoStrikeMarks falla si text trae una marca interna. El .docx las
-// escribe como U+FFFD: XML no admite esos controles.
+// assertNoStrikeMarks falla si text trae un carácter de control. El .docx los
+// escribe como U+FFFD: XML no los admite.
 func assertNoStrikeMarks(t *testing.T, text string) {
 	t.Helper()
 	for _, mark := range []string{"\x01", "\x02", "\ufffd", "%01", "%02"} {
@@ -84,6 +84,7 @@ func TestDOCXStrikeMatchesHTML(t *testing.T) {
 		"[~~lang~~]{lang=fr} y ~~[lang]{lang=fr}~~",
 		"[~~mal~~]{lang=es_MX} y ~~[mal]{lang=es_MX}~~",
 		"==x ~~y== z~~",
+		"~~a ==b~~ c== d",
 		`\~\~escapado\~\~`,
 		`~~a \~ b~~`,
 		"[u](http://a.com/~~v~~) [t](http://a.com \"~~t~~\")",
@@ -290,13 +291,16 @@ func TestDOCXStrikeCodeSpanKeepsNextFormat(t *testing.T) {
 	}
 }
 
-// El walker empareja estos code spans distinto que core; ni así sale una
-// marca interna, y el vínculo conserva su destino.
+// Tachados alrededor de code spans y destinos que se cruzan: nunca sale un
+// carácter de control, y el vínculo conserva su destino.
 func TestDOCXStrikeNoMarkLeaks(t *testing.T) {
 	cases := []struct{ line, dest string }{
 		{"![a `](http://a.com/i.png) y **c` ~~d~~ `e**", ""},
 		{"[~~](~~`)`", ""},
-		{"*a ` b* **x [l`](http://c.com/~~d~~e) y**", "http://c.com/~~d~~e"},
+		{"Ver ![~~](http://a.com/~~`) y `x", ""},
+		// El code span se lleva el "](" y no hay vínculo, como en el HTML.
+		{"*a ` b* **x [l`](http://c.com/~~d~~e) y**", ""},
+		{"*a* **x [l](http://c.com/~~d~~e) y**", "http://c.com/~~d~~e"},
 	}
 	for _, tc := range cases {
 		parts := docxXMLParts(t, parseDocLang(t, "# S\n\n"+tc.line+"\n"), GeneratorOptions{})

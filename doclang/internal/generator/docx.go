@@ -2093,77 +2093,99 @@ func (g *DOCXGenerator) renderInlineMarkdown(p domain.Paragraph, content string)
 	return g.renderInlineSource(p, content, nil)
 }
 
-// renderInlineSource es renderInlineMarkdown con postRun sobre cada run. Es la
-// entrada para un texto fuente: marca sus tachados una sola vez (ver
-// docxMarkStrike) antes de partirlo.
+// renderInlineSource es renderInlineMarkdown con postRun sobre cada run.
 func (g *DOCXGenerator) renderInlineSource(p domain.Paragraph, content string, postRun func(r domain.Run) error) error {
-	return g.walkDocxInlinePatterns(p, docxMarkStrike(content), g.docxInlinePatterns(), postRun)
+	return g.writeInline(p, content, docxParseInline(content), 0, len(content), postRun)
 }
 
-// docxInlinePattern es un par regex+apply del parser de markdown inline del
-// DOCX generator. apply recibe el paragraph (no un run ya creado — issue
-// #63 code review finding #2: el patrón de idioma puede necesitar producir
-// MÁS de un run, uno por cada tramo de negrita/cursiva/código dentro del
-// span, así que cada apply crea sus propios runs), el texto interno (grupo
-// de captura 1), el segundo grupo de captura si el patrón lo tiene (hoy
-// solo el de idioma; el resto lo ignora), el texto completo matcheado (con
-// delimitadores — el patrón de idioma lo usa para degradar a texto literal
-// cuando el tag no valida, finding #5), y postRun: un hook opcional que
-// corre sobre cada run creado — el patrón de idioma lo usa para propagar
-// SetLanguage a cada run que produzca su recursión sobre el texto interno.
+// writeInline escribe content[from:to] como runs de p: lo que hay entre los
+// formatos de nodes sale como texto del cuerpo, y cada formato, por
+// writeInlineNode. postRun corre sobre cada run después de su estilo; así un
+// formato llega a las runs de los que lleva adentro.
 //
-// scan, cuando no es nil, reemplaza a regex para ubicar el match: recibe el
-// texto completo que recorre el walker y devuelve una función que da el
-// primer match que empieza en from o después, en índices absolutos con la
-// misma forma que regexp.FindStringSubmatchIndex (nil si no hay). Existe
-// para los patterns que un regex no puede describir: el de links necesita
-// leer el destino hasta el ")" que balancea los paréntesis abiertos adentro.
-// La función se llama con from creciente, y puede (debe) aprovecharlo para
-// no recorrer el texto más de una vez.
-//
-// emphasis marca la negrita y la cursiva: su regex se busca sobre el texto
-// con los destinos y títulos de imágenes y enlaces tapados (ver
-// docxMaskLinkDestinations), que el walker arma una vez por texto.
-type docxInlinePattern struct {
-	regex    *regexp.Regexp
-	scan     func(content string) func(from int) []int
-	emphasis bool
-	apply    func(p domain.Paragraph, text string, extra string, matchedText string, postRun func(r domain.Run) error) error
-}
-
-// matcher devuelve la búsqueda del pattern sobre content (ver scan); masked
-// es content con los destinos tapados, del mismo largo.
-func (pt *docxInlinePattern) matcher(content, masked string) func(from int) []int {
-	if pt.scan != nil {
-		return pt.scan(content)
-	}
-	hay := content
-	if pt.emphasis {
-		hay = masked
-	}
-	return func(from int) []int {
-		loc := pt.regex.FindStringSubmatchIndex(hay[from:])
-		for i := range loc {
-			if loc[i] >= 0 {
-				loc[i] += from
+// Por eso el estilo de un formato solo AGREGA lo suyo. El tamaño, el color y
+// la fuente del cuerpo los pone writeInlineText, antes: si un formato los
+// volviera a poner, le quitaría la fuente monoespaciada al código de adentro.
+func (g *DOCXGenerator) writeInline(p domain.Paragraph, content string, nodes []docxInlineNode, from, to int, postRun func(r domain.Run) error) error {
+	for i := range nodes {
+		n := &nodes[i]
+		if n.start > from {
+			if err := g.writeInlineText(p, docxUnescapeDelimiters(content[from:n.start]), postRun); err != nil {
+				return err
 			}
 		}
-		return loc
-	}
-}
-
-// docxSimpleRunApply factoriza el patrón de los patterns "de un solo run"
-// (hoy solo code; bold/italic recursan con docxEmphasisRunApply y link usa
-// docxApplyLink porque su estilo depende del destino): crear un run,
-// aplicarle style, y propagar postRun si esta llamada viene de una
-// recursión (finding #2).
-func docxSimpleRunApply(style func(r domain.Run) error) func(p domain.Paragraph, text string, extra string, matchedText string, postRun func(r domain.Run) error) error {
-	return func(p domain.Paragraph, text string, _ string, _ string, postRun func(r domain.Run) error) error {
-		r, err := p.AddRun()
-		if err != nil {
+		if err := g.writeInlineNode(p, content, n, postRun); err != nil {
 			return err
 		}
-		_ = r.SetText(docxStrikeMarkRestorer.Replace(text))
+		from = n.end
+	}
+	if from >= to {
+		return nil
+	}
+	return g.writeInlineText(p, docxUnescapeDelimiters(content[from:to]), postRun)
+}
+
+// writeInlineText escribe text en una run con el estilo del cuerpo.
+func (g *DOCXGenerator) writeInlineText(p domain.Paragraph, text string, postRun func(r domain.Run) error) error {
+	r, err := p.AddRun()
+	if err != nil {
+		return err
+	}
+	_ = r.SetText(text)
+	if err := r.SetSize(g.parseSize(g.style.FontSizeBase)); err != nil {
+		return err
+	}
+	_ = r.SetColor(g.parseColor(g.style.TextColor))
+	_ = r.SetFont(domain.Font{Name: g.style.FontFamily})
+	if postRun != nil {
+		return postRun(r)
+	}
+	return nil
+}
+
+// writeInlineNode escribe un formato y lo que lleva adentro.
+func (g *DOCXGenerator) writeInlineNode(p domain.Paragraph, content string, n *docxInlineNode, postRun func(r domain.Run) error) error {
+	inner := content[n.innerStart:n.innerEnd]
+	var style func(r domain.Run) error
+	switch n.kind {
+	case docxInlineCode:
+		return g.writeInlineCode(p, inner, postRun)
+	case docxInlineImage:
+		// Sin formato adentro el alt va tal cual, con sus barras.
+		alt := inner
+		if len(n.children) > 0 {
+			alt = docxInlineText(content, n.children, n.innerStart, n.innerEnd)
+		}
+		return g.writeInlineImage(p, alt, inner, n.arg, postRun)
+	case docxInlineBlockedImage:
+		if strings.TrimSpace(n.arg) != "" {
+			g.recordUnavailable(docxUnavailableImage, n.arg)
+		}
+		return nil
+	case docxInlineStrike:
+		style = func(r domain.Run) error { return r.SetStrike(true) }
+	case docxInlineBold:
+		style = func(r domain.Run) error { return r.SetBold(true) }
+	case docxInlineItalic:
+		style = func(r domain.Run) error { return r.SetItalic(true) }
+	case docxInlineSpan:
+		style = g.docxSpanStyle(n.arg)
+	case docxInlineLink:
+		style = g.docxLinkStyle(n.arg)
+	case docxInlineLang:
+		if docxInvalidLang(*n) {
+			// Un tag inválido deja el span literal, con sus corchetes, en vez
+			// de esconder el error del autor; el formato de adentro se
+			// conserva, como en el HTML. Sin formato sale tal cual, con sus
+			// barras.
+			if len(n.children) == 0 {
+				return g.writeInlineText(p, inner, postRun)
+			}
+			return g.writeInline(p, content, n.children, n.innerStart, n.innerEnd, postRun)
+		}
+		style = func(r domain.Run) error { return r.SetLanguage(&domain.Language{Val: n.arg}) }
+	}
+	return g.writeInline(p, content, n.children, n.innerStart, n.innerEnd, func(r domain.Run) error {
 		if err := style(r); err != nil {
 			return err
 		}
@@ -2171,254 +2193,32 @@ func docxSimpleRunApply(style func(r domain.Run) error) func(p domain.Paragraph,
 			return postRun(r)
 		}
 		return nil
-	}
+	})
 }
 
-// docxEmphasisRunApply es docxSimpleRunApply para los patterns que SÍ pueden
-// llevar un token de span adentro: `**[Ctrl]{.kbd}**` y `*[x]{.underline}*`.
-//
-// Sin esto la composición funcionaba en una sola dirección. `[**Ctrl**]{.kbd}`
-// —token afuera— quedó resuelto al hacer que el token recursara por
-// code/bold/italic; pero `**[Ctrl]{.kbd}**` —énfasis afuera— matchea primero el
-// patrón de negrita, cuyo apply escribía el interior con un SetText crudo, así
-// que el token salía LITERAL al .docx. La asimetría estaba anotada en el
-// comentario del pattern y no cubierta por ningún test.
-//
-// Recursa por docxEmphasisInnerPatterns(): TODO lo que puede vivir adentro de
-// un énfasis. Cada vez que dejé un pattern afuera de esa lista reprodujo la
-// misma fuga —el delimitador saliendo literal al .docx mientras el HTML del
-// mismo documento sí componía—, así que la lista se nombra completa en un solo
-// lugar en vez de enumerarse acá.
-//
-// La recursión termina por el mismo argumento de siempre: el interior es
-// estrictamente más corto que el match en cada nivel —la negrita se lleva los
-// cuatro asteriscos, el token los corchetes y las llaves.
-// docxEmphasisInnerPatterns es lo que puede aparecer adentro de un `**…**` o un
-// `*…*`: tachado, token de span, idioma, código, imagen y link. Es el set completo
-// menos los propios bold/italic, que ya matchearon afuera.
-//
-// La lista se fue armando a los tropezones, y cada omisión costó una ronda:
-// primero solo el token (`**[bonjour]{lang=fr}**` salía literal), después el
-// idioma (`**`codigo`**` y `**[texto](url)**` seguían derramando los
-// delimitadores). En los tres casos el HTML del mismo documento sí componía
-// —`<strong><code>codigo</code></strong>`—, así que el .docx contradecía a la
-// página. Por eso ahora es una lista con nombre y no un slice armado en el
-// lugar de uso: agregar un pattern inline nuevo obliga a mirar acá.
-//
-// Meter `code` acá NO afloja la regla de que un token adentro de código queda
-// literal: el apply del pattern de código escribe su contenido con un SetText,
-// sin recursión, así que `**`[c]{.success}`**` sigue mostrando el token tal
-// cual. Lo único que habilita es que un código o un link VÁLIDOS puedan estar
-// adentro de negrita o cursiva.
-//
-// La recursión termina por el argumento de siempre: el interior es
-// estrictamente más corto que el match en cada nivel.
-func (g *DOCXGenerator) docxEmphasisInnerPatterns() []docxInlinePattern {
-	return []docxInlinePattern{
-		g.docxStrikePattern(),
-		g.docxSpanTokenPattern(),
-		g.docxLangPattern(),
-		g.docxCodePattern(),
-		g.docxImagePattern(),
-		g.docxLinkPattern(),
-	}
+// docxInvalidLang dice si n es un [texto]{lang=xx} con un tag que el HTML
+// rechaza.
+func docxInvalidLang(n docxInlineNode) bool {
+	return n.kind == docxInlineLang && !a11y.IsValidLangTag(n.arg)
 }
 
-func (g *DOCXGenerator) docxEmphasisRunApply(style func(r domain.Run) error) func(p domain.Paragraph, text string, extra string, matchedText string, postRun func(r domain.Run) error) error {
-	return func(p domain.Paragraph, text string, _ string, _ string, postRun func(r domain.Run) error) error {
-		stamp := func(r domain.Run) error {
-			if err := style(r); err != nil {
-				return err
-			}
-			if postRun != nil {
-				return postRun(r)
-			}
-			return nil
-		}
-		return g.walkDocxInlinePatterns(p, text, g.docxEmphasisInnerPatterns(), stamp)
+// writeInlineCode escribe un code span: su contenido literal, en la fuente de
+// código.
+func (g *DOCXGenerator) writeInlineCode(p domain.Paragraph, text string, postRun func(r domain.Run) error) error {
+	r, err := p.AddRun()
+	if err != nil {
+		return err
 	}
-}
-
-// docxCodePattern, docxBoldPattern, docxItalicPattern, docxLinkPattern,
-// docxLangPattern construyen cada uno de los 5 patterns por separado (issue
-// #63 code review advisor follow-up on finding #2): docxInlinePatterns() y
-// docxLangInnerPatterns() antes compartían este set via un slice de índice
-// posicional ([:3]) — un invariante de ORDEN implícito y no verificado por
-// ningún test; reordenar o insertar un pattern en docxInlinePatterns()
-// habría hecho que la recursión de docxLangInnerPatterns() empezara a
-// matchear links o lang-dentro-de-lang en silencio. Nombrarlos hace que
-// docxLangInnerPatterns() elija por identidad, no por posición.
-
-func (g *DOCXGenerator) docxCodePattern() docxInlinePattern {
-	return docxInlinePattern{
-		// `code` - código inline, emparejado como en el HTML
-		// (markdownCodeSpans).
-		scan: docxScanCodeSpans,
-		apply: docxSimpleRunApply(func(r domain.Run) error {
-			if err := r.SetSize(g.parseSize(g.style.FontSizeCode)); err != nil {
-				return err
-			}
-			_ = r.SetColor(g.parseColor(g.style.CodeInlineColor))
-			_ = r.SetFont(domain.Font{Name: g.style.CodeFontFamily})
-			return nil
-		}),
+	_ = r.SetText(text)
+	if err := r.SetSize(g.parseSize(g.style.FontSizeCode)); err != nil {
+		return err
 	}
-}
-
-// docxMaskLinkDestinations es maskLinkDestinations con los code spans del
-// DOCX (markdownCodeSpans): lo que la negrita y la cursiva no pueden ver. En el HTML
-// el destino y el título son literales, como en CommonMark, y el walker se
-// queda con el match que empieza primero: sin esto, en `*x ![a](a*b.png) y*`
-// ganaba la cursiva `*x ![a](a*` y la imagen salía como Markdown partido.
-func docxMaskLinkDestinations(s string) string {
-	return maskLinkDestinations(s, markdownCodeSpans)
-}
-
-// docxScanCodeSpans es el scan del patrón de código: el primer code span de
-// content (markdownCodeSpans) que empieza en from o después, con el grupo 1
-// en su contenido.
-func docxScanCodeSpans(content string) func(from int) []int {
-	spans := markdownCodeSpans(content)
-	k := 0
-	return func(from int) []int {
-		if k > 0 && spans[k-1][0] >= from {
-			k = 0
-		}
-		for k < len(spans) && spans[k][0] < from {
-			k++
-		}
-		if k == len(spans) {
-			return nil
-		}
-		a, b := codeSpanContentBounds(content, spans[k][0], spans[k][1])
-		return []int{spans[k][0], spans[k][1], a, b}
+	_ = r.SetColor(g.parseColor(g.style.CodeInlineColor))
+	_ = r.SetFont(domain.Font{Name: g.style.CodeFontFamily})
+	if postRun != nil {
+		return postRun(r)
 	}
-}
-
-func (g *DOCXGenerator) docxBoldPattern() docxInlinePattern {
-	return docxInlinePattern{
-		// **bold** - negrita
-		// Misma regla que core (inlineOpenEdgeNoStar en
-		// core/renderer/sanitizer.go): abre solo si lo sigue algo que no es
-		// espacio, separador de Unicode ni "*"; al cerrar no se exige nada.
-		// Ver TestDOCXInline_MatchesCoreDelimiterTable.
-		regex:    regexp.MustCompile(`\*\*([^*\s\p{Zs}][^*]*)\*\*`),
-		emphasis: true,
-		// El estilo SOLO agrega: tamaño, color y fuente base ya los pone
-		// walkDocxInlinePatterns en el run de relleno, y volver a ponerlos acá
-		// le pisaría la Consolas a un `[x]{.kbd}` anidado. Es la misma trampa
-		// que del lado del token, en la dirección contraria —medido:
-		// `**[Ctrl]{.kbd}**` salía en negrita pero con la fuente del cuerpo.
-		apply: g.docxEmphasisRunApply(func(r domain.Run) error {
-			_ = r.SetBold(true)
-			return nil
-		}),
-	}
-}
-
-func (g *DOCXGenerator) docxItalicPattern() docxInlinePattern {
-	return docxInlinePattern{
-		// *italic* - cursiva
-		// Misma regla de apertura que la negrita, de arriba.
-		regex:    regexp.MustCompile(`\*([^*\s\p{Zs}][^*]*)\*`),
-		emphasis: true,
-		// El estilo SOLO agrega: tamaño, color y fuente base ya los pone
-		// walkDocxInlinePatterns en el run de relleno, y volver a ponerlos acá
-		// le pisaría la Consolas a un `[x]{.kbd}` anidado. Es la misma trampa
-		// que del lado del token, en la dirección contraria —medido:
-		// `**[Ctrl]{.kbd}**` salía en negrita pero con la fuente del cuerpo.
-		apply: g.docxEmphasisRunApply(func(r domain.Run) error {
-			_ = r.SetItalic(true)
-			return nil
-		}),
-	}
-}
-
-func (g *DOCXGenerator) docxLinkPattern() docxInlinePattern {
-	return docxInlinePattern{
-		// [text](url) - links. El destino se lee con el mismo escáner que
-		// el renderer HTML (renderer.FindInlineLinkIndex): termina en el ")"
-		// que balancea los paréntesis abiertos adentro. Con el regex local
-		// `\(([^)]+)\)` el destino se cortaba en el primer ")", así que
-		// [Wiki](https://es.wikipedia.org/wiki/Foo_(bar)) y
-		// [x](javascript:alert(1)) dejaban un ")" suelto en el .docx que el
-		// HTML del mismo documento no tiene. Un destino sin cierre
-		// balanceado no es un link y queda literal, igual que en HTML.
-		scan:  docxScanInlineLinks,
-		apply: g.docxApplyLink,
-	}
-}
-
-// docxScanInlineLinks busca los links de content con las imágenes inline
-// enmascaradas: es renderer.FindInlineLinkIndex (con el linkScanner local,
-// que lee lo mismo) sobre el texto con cada imagen reemplazada por relleno
-// del mismo largo, sin corchetes ni paréntesis. El HTML resuelve las imágenes
-// en una pasada ANTES que los links, así que una imagen es atómica para el
-// link: en [![alt](img.png)](url) la etiqueta es la imagen entera y el
-// destino es url. Sin esa pasada, el patrón de link tomaba "![alt" como
-// etiqueta e "img.png" como destino, y el destino de afuera quedaba como
-// texto en el .docx.
-//
-// Las imágenes se enmascaran una vez, desde el principio de content, como en
-// el HTML. Antes se enmascaraban en cada paso del walker desde la posición
-// actual, recorriendo todo lo que quedaba (cuadrático con muchos tramos en un
-// párrafo). Las imágenes se buscan con los code spans tapados
-// (markdownCodeSpans, el mismo emparejamiento que el HTML y que el patrón de
-// código del walker), como en maskLinkDestinations y en el HTML:
-// en "`![` abre una imagen; ver [la guía](u)" el "![" es código y no abre una
-// imagen que se trague el link. El walker viejo llegaba a lo mismo porque
-// volvía a enmascarar después de saltar el código. La única diferencia con
-// antes es cuando una negrita o una cursiva corta una imagen por la mitad,
-// como en "**x ![a**](b)": antes se volvían a buscar links en lo que quedaba
-// de esa imagen y ahora no.
-func docxScanInlineLinks(content string) func(from int) []int {
-	masked := content
-	if strings.Contains(content, "![") {
-		b := []byte(content)
-		mask := func(text string, keep func(start, end int) bool) {
-			next := docxScanInlineImages(text)
-			for pos := 0; pos < len(text); {
-				loc := next(pos)
-				if loc == nil {
-					break
-				}
-				if keep(loc[0], loc[1]) {
-					for i := loc[0]; i < loc[1]; i++ {
-						b[i] = 'x'
-					}
-				}
-				pos = loc[1]
-			}
-		}
-		var spans [][]int
-		if strings.Contains(content, "`") {
-			spans = markdownCodeSpans(content)
-		}
-		if len(spans) == 0 {
-			mask(content, func(int, int) bool { return true })
-		} else {
-			c := []byte(content)
-			for _, sp := range spans {
-				for i := sp[0]; i < sp[1]; i++ {
-					c[i] = 'x'
-				}
-			}
-			mask(string(c), func(int, int) bool { return true })
-			k := 0
-			mask(content, func(start, end int) bool {
-				for k < len(spans) && spans[k][1] <= start {
-					k++
-				}
-				return k < len(spans) && spans[k][0] < start && end <= spans[k][1]
-			})
-		}
-		masked = string(b)
-	}
-	links := newLinkScanner(masked, false)
-	return func(from int) []int {
-		loc, _ := links.find(from)
-		return loc
-	}
+	return nil
 }
 
 // docxScanInlineImages busca las imágenes ![alt](src) de content con destino
@@ -2447,7 +2247,7 @@ func docxScanInlineImages(content string) func(from int) []int {
 	}
 }
 
-// docxImagePattern inserta una imagen inline ![alt](src) de un párrafo, un
+// writeInlineImage inserta una imagen inline ![alt](src) de un párrafo, un
 // ítem de lista o una celda. Antes salía solo el alt como texto, aunque el
 // archivo existiera, mientras el HTML la mostraba. Una fuente local pasa por
 // el mismo confinamiento y la misma medida que una imagen de bloque
@@ -2455,52 +2255,48 @@ func docxScanInlineImages(content string) func(from int) []int {
 // texto. Una que falta o queda fuera de la raíz deja el marcador localizado
 // con su alt, como la de bloque. Una fuente remota sigue saliendo como su
 // alt (el DOCX no descarga nada), y un alt vacío no deja nada.
-func (g *DOCXGenerator) docxImagePattern() docxInlinePattern {
-	return docxInlinePattern{
-		scan: docxScanInlineImages,
-		apply: func(p domain.Paragraph, alt string, dest string, _ string, postRun func(r domain.Run) error) error {
-			// El HTML deja en el alt el texto sin el <del>.
-			alt = docxStrikeMarkRemover.Replace(alt)
-			text := alt
-			if src, local := docxLocalImageSource(dest); local {
-				if path, size, ok := g.prepareLocalImage(src, 0, false); ok {
-					size = capImageWidth(size, g.inlineImageMaxWidthIn)
-					img, err := p.AddImageWithSize(path, size)
-					if err == nil {
-						setDOCXImageDescription(img, firstNonBlank(alt, docxInlineImageTitle(dest)))
-						return nil
-					}
-					g.logger.Warn("DOCX: inline image %q could not be inserted: %v", src, err)
-				}
-				text = g.docxImageUnavailableText(g.docxInlineImageAlt(alt), src)
-			} else if remote := docxImageDestPath(dest); remote != "" {
-				// Una imagen remota no se descarga: queda su alt.
-				g.recordUnavailable(docxUnavailableImage, remote)
-			}
-			if text == "" {
+//
+// alt es el texto del alt sin formato, y source, el alt como lo escribió el
+// autor: de ahí sale el del marcador (docxInlineImageAlt).
+func (g *DOCXGenerator) writeInlineImage(p domain.Paragraph, alt, source, dest string, postRun func(r domain.Run) error) error {
+	text := alt
+	if src, local := docxLocalImageSource(dest); local {
+		if path, size, ok := g.prepareLocalImage(src, 0, false); ok {
+			size = capImageWidth(size, g.inlineImageMaxWidthIn)
+			img, err := p.AddImageWithSize(path, size)
+			if err == nil {
+				setDOCXImageDescription(img, firstNonBlank(alt, docxInlineImageTitle(dest)))
 				return nil
 			}
-			r, err := p.AddRun()
-			if err != nil {
-				return err
-			}
-			_ = r.SetText(text)
-			if err := r.SetSize(g.parseSize(g.style.FontSizeBase)); err != nil {
-				return err
-			}
-			if text != alt {
-				_ = r.SetColor(g.parseColor(g.style.TextLightColor))
-				_ = r.SetItalic(true)
-			} else {
-				_ = r.SetColor(g.parseColor(g.style.TextColor))
-			}
-			_ = r.SetFont(domain.Font{Name: g.style.FontFamily})
-			if postRun != nil {
-				return postRun(r)
-			}
-			return nil
-		},
+			g.logger.Warn("DOCX: inline image %q could not be inserted: %v", src, err)
+		}
+		text = g.docxImageUnavailableText(g.docxInlineImageAlt(source), src)
+	} else if remote := docxImageDestPath(dest); remote != "" {
+		// Una imagen remota no se descarga: queda su alt.
+		g.recordUnavailable(docxUnavailableImage, remote)
 	}
+	if text == "" {
+		return nil
+	}
+	r, err := p.AddRun()
+	if err != nil {
+		return err
+	}
+	_ = r.SetText(text)
+	if err := r.SetSize(g.parseSize(g.style.FontSizeBase)); err != nil {
+		return err
+	}
+	if text != alt {
+		_ = r.SetColor(g.parseColor(g.style.TextLightColor))
+		_ = r.SetItalic(true)
+	} else {
+		_ = r.SetColor(g.parseColor(g.style.TextColor))
+	}
+	_ = r.SetFont(domain.Font{Name: g.style.FontFamily})
+	if postRun != nil {
+		return postRun(r)
+	}
+	return nil
 }
 
 // capImageWidth reduce size, conservando la proporción, para que no pase de
@@ -2569,54 +2365,38 @@ func docxBlockImagePath(source string) string {
 	return source
 }
 
-// docxApplyLink escribe la etiqueta de un link con color y subrayado, y cada
-// run de la etiqueta como hipervínculo de Word a dest (ver
-// docx_hyperlinks.go). La etiqueta puede llevar imágenes
-// ([![alt](img)](url)), que salen como su alt con el mismo estilo que el
-// resto de la etiqueta.
+// docxLinkStyle es el estilo de la etiqueta de un link: color, subrayado y el
+// hipervínculo de Word a dest en cada run (ver docx_hyperlinks.go). La
+// etiqueta puede llevar formato y también imágenes ([![alt](img)](url)).
 //
-// Un destino que el renderer HTML descarta sale como texto plano: en HTML esa
+// Un destino bloqueado (docxLinkBlocked) sale como texto plano: en HTML esa
 // etiqueta tampoco es un link, y subrayarla en el .docx haría pasar por enlace
-// algo que el documento bloqueó. El criterio es el del HTML, que emite el
-// enlace solo si SanitizeURL (ValidateURLScheme) devuelve algo no vacío: así
-// cuentan como bloqueados tanto un esquema no permitido como un destino de
-// puro espacio ("[x]( )", "&#32;", "&nbsp;"), que ClassifyURL solo daría por
-// una URL relativa válida. Igual que en HTML, las referencias de carácter se
-// decodifican antes de validar, para que &#106;avascript: no pase.
-func (g *DOCXGenerator) docxApplyLink(p domain.Paragraph, text string, dest string, _ string, postRun func(r domain.Run) error) error {
-	blocked := renderer.ValidateURLScheme(renderer.DecodeLinkDestination(dest)) == ""
-	stamp := func(r domain.Run) error {
+// algo que el documento bloqueó.
+func (g *DOCXGenerator) docxLinkStyle(dest string) func(r domain.Run) error {
+	blocked := docxLinkBlocked(dest)
+	return func(r domain.Run) error {
 		if !blocked {
 			_ = r.SetColor(g.parseColor(g.style.LinkColor))
 			// Links con subrayado (usar UnderlineNone + 1 = single)
 			_ = r.SetUnderline(domain.UnderlineStyle(1))
 			g.linkRun(r, dest)
 		}
-		if postRun != nil {
-			return postRun(r)
-		}
 		return nil
 	}
-	return g.walkDocxInlinePatterns(p, text, []docxInlinePattern{g.docxStrikePattern(), g.docxImagePattern()}, stamp)
 }
 
-// docxSpanTokenTextPattern reconoce un token de span `[texto]{.clase}`.
-//
-// Es una COPIA de inlineSpanPattern (core/renderer/sanitizer.go), que no está
-// exportado. Exportarlo obligaría a un tag de core nuevo antes de poder
-// consumirlo acá, y la forma del delimitador no ha cambiado nunca; lo que sí
-// vive local es qué hace DOCX con cada clase, más abajo. Si core cambia el
-// delimitador, este patrón deja de matchear y los tokens vuelven a salir
-// literales — que es exactamente lo que este código arregla, así que el
-// síntoma sería visible.
-var docxSpanTokenTextPattern = regexp.MustCompile(`\[([^\[\]]+)\]\{\.([a-zA-Z0-9-]+)\}`)
+// docxLinkBlocked dice si el renderer HTML descarta el destino dest. El
+// criterio es el suyo, que emite el enlace solo si SanitizeURL
+// (ValidateURLScheme) devuelve algo no vacío: así cuentan como bloqueados
+// tanto un esquema no permitido como un destino de puro espacio ("[x]( )",
+// "&#32;", "&nbsp;"), que ClassifyURL solo daría por una URL relativa válida.
+// Igual que en HTML, las referencias de carácter se decodifican antes de
+// validar, para que &#106;avascript: no pase.
+func docxLinkBlocked(dest string) bool {
+	return renderer.ValidateURLScheme(renderer.DecodeLinkDestination(dest)) == ""
+}
 
-// docxSpanTokenPattern representa en DOCX los tokens de span del issue #243.
-//
-// Sin esto, el texto salía con el token LITERAL —"[Ctrl]{.kbd}"— porque el
-// pipeline inline de DOCX lee Markdown y no conocía esta forma. Y desde que el
-// normalizador reescribe `<kbd>` a su token, ese literal es lo que vería
-// cualquiera que escriba la tag.
+// docxSpanStyle es el estilo de un span con clase, [texto]{.clase} (#243).
 //
 // Hoy se representan dos: `underline` subraya y `kbd`/`code` pasan a fuente
 // monoespaciada. Las demás clases conservan el TEXTO y pierden el formato.
@@ -2624,301 +2404,18 @@ var docxSpanTokenTextPattern = regexp.MustCompile(`\[([^\[\]]+)\]\{\.([a-zA-Z0-9
 //
 // De esas que se pierden, las únicas que son un límite de la LIBRERÍA son
 // `sub`/`sup`: docxgo v2.12.0 no expone vertAlign. Los cinco colores y los tres
-// `highlight-*` son un hueco por hacer, no una imposibilidad —`domain.Run` tiene
-// `SetColor` (este archivo lo usa para el color base) y `SetHighlight`—, y van
-// con el `==mark==` que sale literal, en #283. Este comentario los daba por
-// imposibles y era falso.
-//
-// El contenido interno se procesa RECURSIVAMENTE por code/bold/italic, no con
-// un SetText único. La primera versión sí escribía un run pelado, y por eso
-// `[**Ctrl**]{.kbd}` llegaba al DOCX con los asteriscos a la vista —justo la
-// composición que el sitio documenta con `[**combine**]{.danger}`, y que en
-// HTML sale como `<kbd><strong>Ctrl</strong></kbd>`. Es el mismo arreglo que
-// docxApplyLangSpan ya tenía (finding #2 del review de #63) y el que PPTX hace
-// con applySpanTokens.
-//
-// El subset es docxLangInnerPatterns() y no el set completo, igual que hace
-// docxApplyLangSpan. La diferencia es INOBSERVABLE —el regex del token captura
-// `[^\[\]]+`, y link, idioma y el propio token exigen un "[", así que ninguno
-// puede matchear ahí adentro—, o sea que es una elección defensiva, no un
-// cambio de comportamiento: pasar el set completo deja la suite igual de verde.
-// El interior es además estrictamente más corto que el match —se lleva los
-// "[", "]", "{", "." y "}"— así que la recursión termina.
-//
-// El estilo del token se estampa como postRun, o sea DESPUÉS del estilo del
-// pattern interno, y solo AGREGA: si pusiera tamaño, color o fuente base le
-// pisaría la Consolas al patrón de code, que es la trampa que ya está
-// documentada del lado de PPTX. Ese mismo postRun propaga el estilo BASE del
-// contexto —la cursiva de una explicación de quiz, la negrita de una
-// pregunta—; sin propagarlo, el tramo del token se ve MENOS marcado que el
-// texto que lo rodea.
-//
-// La forma inversa `**[Ctrl]{.kbd}**` —énfasis afuera, token adentro— la
-// resuelve docxEmphasisRunApply, que hace el camino simétrico: negrita y
-// cursiva recursan por ESTE pattern. Adentro de un span de código no, a
-// propósito.
-func (g *DOCXGenerator) docxSpanTokenPattern() docxInlinePattern {
-	return docxInlinePattern{
-		regex: docxSpanTokenTextPattern,
-		apply: func(p domain.Paragraph, text string, class string, matchedText string, postRun func(r domain.Run) error) error {
-			stampClass := func(r domain.Run) error {
-				switch class {
-				case "underline":
-					_ = r.SetUnderline(domain.UnderlineStyle(1))
-				case "kbd", "code":
-					_ = r.SetFont(domain.Font{Name: g.style.CodeFontFamily})
-				}
-				if postRun != nil {
-					return postRun(r)
-				}
-				return nil
-			}
-			return g.walkDocxInlinePatterns(p, text, g.docxLangInnerPatterns(), stampClass)
-		},
-	}
-}
-
-func (g *DOCXGenerator) docxLangPattern() docxInlinePattern {
-	return docxInlinePattern{
-		// [text]{lang=xx} - idioma inline (issue #63). Regex compartido con
-		// core y pptx.go (renderer.InlineLangSpanPattern) en vez de una
-		// copia textual propia (hallazgo de regex triplicado del review).
-		regex: renderer.InlineLangSpanPattern,
-		apply: g.docxApplyLangSpan,
-	}
-}
-
-// docxInlinePatterns es el set completo usado en prosa de cuerpo: code,
-// bold, italic, imágenes, links, idioma (issue #63), span y tachado (code
-// primero para evitar procesar ** dentro de `). Imagen y link no dependen
-// del orden: el walker se queda con el match que empieza primero, un link
-// que contiene una imagen empieza en su "[" (antes que la imagen), y
-// docxScanInlineLinks enmascara las imágenes, así que nunca devuelve un link
-// que empiece adentro de una.
-func (g *DOCXGenerator) docxInlinePatterns() []docxInlinePattern {
-	return []docxInlinePattern{
-		g.docxCodePattern(),
-		g.docxBoldPattern(),
-		g.docxItalicPattern(),
-		g.docxImagePattern(),
-		g.docxLinkPattern(),
-		g.docxLangPattern(),
-		g.docxSpanTokenPattern(),
-		g.docxStrikePattern(),
-	}
-}
-
-// docxLangInnerPatterns es el subconjunto usado para procesar el texto
-// INTERNO de un [texto]{lang=xx} ya validado (finding #2): tachado y
-// code/bold/italic solamente, nunca links ni otro span de idioma anidado — el content-class
-// de InlineLangSpanPattern excluye "[", así que ninguno de los dos puede
-// aparecer ahí adentro para empezar (mismo razonamiento que
-// core/renderer/sanitizer.go's inlineSpanPattern doc comment sobre por qué
-// excluir "[" evita el straddle).
-func (g *DOCXGenerator) docxLangInnerPatterns() []docxInlinePattern {
-	return []docxInlinePattern{g.docxStrikePattern(), g.docxCodePattern(), g.docxBoldPattern(), g.docxItalicPattern()}
-}
-
-// docxApplyLangSpan es el apply del patrón de idioma. Un tag inválido
-// degrada a texto LITERAL (matchedText completo, con corchetes/llaves —
-// finding #5) en vez de quedarse silenciosamente solo con el texto interno,
-// que escondería el error de tipeo del autor en el documento final. Un tag
-// válido procesa el texto interno recursivamente por code/bold/italic
-// (finding #2) en vez de emitirlo verbatim con los asteriscos/backticks
-// literales, y estampa el idioma en cada run que esa recursión produzca.
-func (g *DOCXGenerator) docxApplyLangSpan(p domain.Paragraph, text string, lang string, matchedText string, postRun func(r domain.Run) error) error {
-	if !a11y.IsValidLangTag(lang) {
-		// El HTML aplica el tachado antes de rechazar el tag.
-		if docxStrikeMarkRemover.Replace(matchedText) != matchedText {
-			return g.walkDocxInlinePatterns(p, matchedText, []docxInlinePattern{g.docxStrikePattern()}, postRun)
-		}
-		r, err := p.AddRun()
-		if err != nil {
-			return err
-		}
-		_ = r.SetText(matchedText)
-		if err := r.SetSize(g.parseSize(g.style.FontSizeBase)); err != nil {
-			return err
-		}
-		_ = r.SetColor(g.parseColor(g.style.TextColor))
-		_ = r.SetFont(domain.Font{Name: g.style.FontFamily})
-		if postRun != nil {
-			return postRun(r)
+// `highlight-*` son un hueco por hacer, y van con el `==mark==` que sale
+// literal, en #283.
+func (g *DOCXGenerator) docxSpanStyle(class string) func(r domain.Run) error {
+	return func(r domain.Run) error {
+		switch class {
+		case "underline":
+			_ = r.SetUnderline(domain.UnderlineStyle(1))
+		case "kbd", "code":
+			_ = r.SetFont(domain.Font{Name: g.style.CodeFontFamily})
 		}
 		return nil
 	}
-	setLang := func(r domain.Run) error {
-		if err := r.SetLanguage(&domain.Language{Val: lang}); err != nil {
-			return err
-		}
-		if postRun != nil {
-			return postRun(r)
-		}
-		return nil
-	}
-	return g.walkDocxInlinePatterns(p, text, g.docxLangInnerPatterns(), setLang)
-}
-
-// walkDocxInlinePatterns es el parser de segmento-por-segmento compartido
-// por renderInlineMarkdown (todo el set de patterns, postRun nil) y
-// docxApplyLangSpan (subset restringido sobre el texto interno de un span
-// de idioma ya validado, postRun = estampar el idioma). postRun corre sobre
-// cada run que este walk crea directamente para el texto "de relleno" entre
-// matches; los runs que crea un pattern.apply anidado (p.ej. bold dentro de
-// un span de idioma) lo reciben porque cada apply lo recibe como argumento
-// y decide propagarlo, no porque este walk los toque directamente.
-func (g *DOCXGenerator) walkDocxInlinePatterns(p domain.Paragraph, content string, patterns []docxInlinePattern, postRun func(r domain.Run) error) error {
-	for _, seg := range docxInlineSegments(content, patterns) {
-		if seg.pattern >= 0 {
-			if err := patterns[seg.pattern].apply(p, seg.inner, seg.extra, content[seg.start:seg.end], postRun); err != nil {
-				return err
-			}
-			continue
-		}
-		r, err := p.AddRun()
-		if err != nil {
-			return err
-		}
-		_ = r.SetText(docxStrikeMarkRestorer.Replace(docxUnescapeDelimiters(content[seg.start:seg.end])))
-		if err := r.SetSize(g.parseSize(g.style.FontSizeBase)); err != nil {
-			return err
-		}
-		_ = r.SetColor(g.parseColor(g.style.TextColor))
-		_ = r.SetFont(domain.Font{Name: g.style.FontFamily})
-		if postRun != nil {
-			if err := postRun(r); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// docxMaskEscapes devuelve s, del mismo largo, con el carácter de cada escape
-// de delimitador (`\*`, `\=`, `\~`) cambiado por un byte de control que
-// ningún patrón reconoce: ahí se buscan la negrita y la cursiva, y el texto
-// de cada run sigue saliendo de s. Es la regla de core
-// (escapeInlineDelimiters en core/renderer/sanitizer.go): `\\` es una barra
-// escrita a mano y se deja con el carácter que la sigue, y `\_` no es un
-// escape porque `_` no es delimitador en este dialecto.
-func docxMaskEscapes(s string) string {
-	if !strings.Contains(s, `\`) {
-		return s
-	}
-	b := []byte(s)
-	for i := 0; i+1 < len(b); i++ {
-		if b[i] != '\\' {
-			continue
-		}
-		switch b[i+1] {
-		case '*', '=', '~':
-			b[i+1] = 0x1a
-			i++
-		case '\\':
-			i++
-		}
-	}
-	return string(b)
-}
-
-// docxUnescapeDelimiters quita la barra de cada escape de delimitador en el
-// texto de una run de relleno, con la misma lectura que docxMaskEscapes. Un
-// code span no pasa por acá: ahí la barra se ve, como en el HTML.
-func docxUnescapeDelimiters(s string) string {
-	if !strings.Contains(s, `\`) {
-		return s
-	}
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' && i+1 < len(s) {
-			switch s[i+1] {
-			case '*', '=', '~':
-				b.WriteByte(s[i+1])
-				i++
-				continue
-			case '\\':
-				b.WriteString(`\\`)
-				i++
-				continue
-			}
-		}
-		b.WriteByte(s[i])
-	}
-	return b.String()
-}
-
-// docxInlineSegment es un tramo de content: texto de relleno (pattern -1) o
-// el match de patterns[pattern], con su texto interno (grupo 1) y el segundo
-// grupo (extra), si el pattern lo tiene.
-type docxInlineSegment struct {
-	pattern    int
-	start, end int
-	inner      string
-	extra      string
-}
-
-// docxInlineSegments parte content en tramos: en cada posición gana el
-// pattern cuyo próximo match empieza primero (a igualdad, el que va antes en
-// patterns), lo de antes es relleno y se sigue después del match.
-//
-// El próximo match de cada pattern se guarda y solo se vuelve a buscar
-// cuando la posición lo pasa: antes cada paso volvía a buscar todos los
-// patterns sobre todo lo que quedaba, y un párrafo con muchos tramos (o un
-// pattern sin ningún match) era cuadrático. Es el mismo resultado, porque
-// ningún pattern mira lo que hay antes de donde empieza su match: el primer
-// match desde una posición anterior que empieza en esta o después es también
-// el primero desde esta, y si desde antes no había ninguno, tampoco ahora.
-func docxInlineSegments(content string, patterns []docxInlinePattern) []docxInlineSegment {
-	masked := docxMaskEscapes(docxMaskLinkDestinations(content))
-	type cursor struct {
-		next   func(from int) []int
-		loc    []int
-		search bool
-	}
-	cursors := make([]cursor, len(patterns))
-	marks := docxStrikeMarks(content)
-	var codeSpans [][]int
-	if len(marks) > 0 {
-		codeSpans = markdownCodeSpans(content)
-	}
-	for i := range patterns {
-		cursors[i].next = patterns[i].matcher(content, masked)
-		if len(marks) > 0 {
-			cursors[i].next = docxStrikeBound(marks, codeSpans, cursors[i].next)
-		}
-		cursors[i].search = true
-	}
-	var segs []docxInlineSegment
-	for pos := 0; pos < len(content); {
-		best, bestLoc := -1, []int(nil)
-		for i := range cursors {
-			c := &cursors[i]
-			if c.search || c.loc != nil && c.loc[0] < pos {
-				c.loc, c.search = c.next(pos), false
-			}
-			if c.loc != nil && (bestLoc == nil || c.loc[0] < bestLoc[0]) {
-				best, bestLoc = i, c.loc
-			}
-		}
-		if bestLoc == nil {
-			segs = append(segs, docxInlineSegment{pattern: -1, start: pos, end: len(content)})
-			break
-		}
-		if bestLoc[0] > pos {
-			segs = append(segs, docxInlineSegment{pattern: -1, start: pos, end: bestLoc[0]})
-		}
-		seg := docxInlineSegment{pattern: best, start: bestLoc[0], end: bestLoc[1]}
-		if len(bestLoc) >= 4 {
-			seg.inner = content[bestLoc[2]:bestLoc[3]]
-		}
-		if len(bestLoc) >= 6 {
-			// Es un destino, una clase o un tag: se usa tal cual.
-			seg.extra = docxStrikeMarkRestorer.Replace(content[bestLoc[4]:bestLoc[5]])
-		}
-		segs = append(segs, seg)
-		pos = bestLoc[1]
-	}
-	return segs
 }
 
 func (g *DOCXGenerator) renderCode(doc domain.Document, elem *ast.CodeElement) error {
@@ -4718,11 +4215,11 @@ func (g *DOCXGenerator) renderQuizPollLine(doc domain.Document, prefix, text str
 // Antes las tres cosas se escribían con un `SetText` directo, así que el
 // contenido salía crudo: una pregunta `¿Cuál usa **negrita** y [Ctrl]{.kbd}?`
 // llegaba al .docx con los asteriscos y las llaves a la vista. Es el único
-// lugar del generador DOCX que se saltaba `walkDocxInlinePatterns`; párrafos,
+// lugar del generador DOCX que se saltaba `renderInlineSource`; párrafos,
 // tablas y checklists ya pasaban por él.
 //
 // El estilo base va como postRun y no como un `SetText` previo porque
-// walkDocxInlinePatterns crea un run por tramo: uno por el texto de relleno y
+// writeInline crea un run por tramo: uno por el texto de relleno y
 // uno por cada match de un pattern. postRun corre sobre todos, así que
 // `**negrita**` dentro de la pregunta sale negrita-dentro-de-negrita en vez de
 // perder el énfasis base en ese tramo. Corre DESPUÉS del style del pattern, y

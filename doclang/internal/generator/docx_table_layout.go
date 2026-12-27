@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -303,44 +302,38 @@ func (m docxTextMeter) whole(rs []docxStyledRune) float64 {
 	return w
 }
 
-// docxInlineSyntax son los patrones del Markdown en línea, solo para saber
-// qué tramos reconoce el DOCX: no se usa su apply.
-var docxInlineSyntax = sync.OnceValue(func() []docxInlinePattern {
-	return (&DOCXGenerator{}).docxInlinePatterns()
-})
-
 // docxHeaderRunes es el texto que se ve de un encabezado, con su estilo: todo
 // en negrita menos el código (ver renderTable). Solo los tramos que el DOCX
 // reconoce como Markdown se leen sin marcas (docxCellRunes); lo demás sale
 // tal cual y así se mide: "__init__", "Costo [USD]" y "2**3" ocupan todos sus
 // caracteres.
 func docxHeaderRunes(header string) []docxStyledRune {
-	return docxMarkedHeaderRunes(docxMarkStrike(header))
-}
-
-// docxMarkedHeaderRunes es docxHeaderRunes sobre un texto con los tachados ya
-// marcados.
-func docxMarkedHeaderRunes(header string) []docxStyledRune {
 	var out []docxStyledRune
-	for _, seg := range docxInlineSegments(header, docxInlineSyntax()) {
-		text := header[seg.start:seg.end]
-		if seg.pattern < 0 {
-			for _, r := range docxUnescapeDelimiters(text) {
-				out = append(out, docxStyledRune{r, docxTextBold})
-			}
-			continue
-		}
-		if docxInlineSyntax()[seg.pattern].emphasis {
-			out = append(out, docxMarkedHeaderRunes(seg.inner)...)
-			continue
-		}
-		for _, sr := range docxCellRunes(text) {
-			if sr.kind == docxTextPlain {
-				sr.kind = docxTextBold
-			}
-			out = append(out, sr)
+	plain := func(from, to int) {
+		for _, r := range docxUnescapeDelimiters(header[from:to]) {
+			out = append(out, docxStyledRune{r, docxTextBold})
 		}
 	}
+	var walk func(nodes []docxInlineNode, from, to int)
+	walk = func(nodes []docxInlineNode, from, to int) {
+		for _, n := range nodes {
+			plain(from, n.start)
+			from = n.end
+			emphasis := n.kind == docxInlineBold || n.kind == docxInlineItalic || n.kind == docxInlineStrike
+			if emphasis || len(n.children) > 0 && n.kind != docxInlineImage {
+				walk(n.children, n.innerStart, n.innerEnd)
+				continue
+			}
+			for _, sr := range docxCellRunes(header[n.start:n.end]) {
+				if sr.kind == docxTextPlain {
+					sr.kind = docxTextBold
+				}
+				out = append(out, sr)
+			}
+		}
+		plain(from, to)
+	}
+	walk(docxParseInline(header), 0, len(header))
 	return out
 }
 
