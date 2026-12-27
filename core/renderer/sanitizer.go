@@ -12,6 +12,7 @@ import (
 
 	"go.ziradocs.com/core/v2/a11y"
 	"go.ziradocs.com/core/v2/internal/codespan"
+	"go.ziradocs.com/core/v2/internal/inlinelink"
 )
 
 // EscapeHTML escapes special HTML characters to prevent XSS attacks
@@ -157,32 +158,6 @@ var (
 	inlineLeadingItalicInBoldPattern = regexp.MustCompile(`(^|[^*])\*\*\*(` + inlineOpenEdgeNoStar + `[^*\n]*)\*([^*]*)\*\*($|[^*])`)
 	inlineBoldPattern                = regexp.MustCompile(`\*\*(` + inlineOpenEdgeNoStar + `.*?)\*\*`)
 	inlineItalicPattern              = regexp.MustCompile(`\*(` + inlineOpenEdgeNoStar + `[^*\n]*)\*`)
-	// inlineLinkPattern e inlineImagePattern reconocen solo la APERTURA
-	// ("[texto](" / "![alt](") y no el destino: RE2 no puede exigir
-	// paréntesis balanceados, y el patrón completo anterior (`\(([^)]+)\)`)
-	// cortaba el destino en el primer ")". Eso dejaba un ")" suelto en el
-	// texto de `[x](javascript:alert(1))` y truncaba el href de
-	// https://es.wikipedia.org/wiki/Foo_(bar). El destino lo recorre
-	// ScanLinkDestination (inline_links.go) desde replaceInlineLinks.
-	//
-	// Los dos quedan como la definición de la apertura: linkFinder.nextOpen
-	// la busca sin regex (ejecutado desde cada candidato, el regex volvía a
-	// recorrer la etiqueta y "[[[…](b" era cuadrático), y las pruebas
-	// comparan su resultado con el de estos patrones.
-	inlineLinkPattern = regexp.MustCompile(`\[([^\]]+)\]\(`)
-	// inlineImagePattern reconoce ![alt](src) — mismo par corchete+paréntesis
-	// que el enlace, con el "!" como único distintivo. Corre ANTES del
-	// enlace (ver el comentario grande en su pasada, más abajo) precisamente
-	// para que un enlace-a-imagen [![alt](img)](url) resuelva bien: una vez
-	// que esta pasada reemplaza "![alt](img)" por "<img ...>" (que no
-	// contiene "]"), lo que queda es "[<img ...>](url)", que SÍ matchea
-	// inlineLinkPattern con linkText="<img ...>". Si el orden fuera al
-	// revés, inlineLinkPattern vería primero "[![alt](img)](url)" completo
-	// y su grupo linkText ([^\]]+) cortaría en el "]" de "[alt]", matcheando
-	// solo "[alt](img)" como si fuera EL link — el "!["/"](url)" sobrantes
-	// quedan como texto literal, y el resultado observable es exactamente
-	// "!<a href=\"img\">alt</a>(url)" (issue del audit 2026-09-11, F8).
-	inlineImagePattern = regexp.MustCompile(`!\[([^\]]*)\]\(`)
 	// inlineSpanPattern reconoce spans con clase estilo pandoc
 	// [contenido]{.token}: corchete + LLAVE, un delimitador que NO colisiona
 	// con el enlace [texto](url) (corchete + PARÉNTESIS) ni con
@@ -729,7 +704,7 @@ func processInlineFormats(text string, record func(InlineLink)) string {
 	text = restoreLinkDestinations(text, destinations)
 
 	// Procesar imágenes ![alt](src) -> <img src="src" alt="alt"> — ANTES del
-	// enlace (ver el comentario de inlineImagePattern, arriba) para que
+	// enlace (ver el comentario de inlineImagePattern en internal/inlinelink) para que
 	// ![alt](img) dentro de un enlace [![alt](img)](url) resuelva bien, y
 	// para que una imagen en una celda de tabla o un caption ya no
 	// degrade a corchetes/paréntesis literales (F8 del audit 2026-09-11).
@@ -901,7 +876,7 @@ func inlineTitleAttr(title string, codeSpans []string, emitted *inlineEmitted) s
 		return ""
 	}
 	raw := unescapeLinkDestination(inlineAltText(emitted.sources(title), codeSpans))
-	return ` title="` + EscapeHTMLAttribute(DecodeLinkDestination(unescapeBackslashes(raw))) + `"`
+	return ` title="` + EscapeHTMLAttribute(DecodeLinkDestination(inlinelink.Unescape(raw))) + `"`
 }
 
 func inlineDestinationText(dest string, codeSpans []string) string {
@@ -946,9 +921,9 @@ func hideLinkDestinations(text string) (string, []string) {
 	}
 	var ranges [][2]int
 	collect := func(s string, image bool, mask []byte) {
-		f := newLinkFinder(s, image, true)
+		f := inlinelink.New(s, image, true)
 		for from := 0; from < len(s); {
-			loc, _ := f.find(from)
+			loc, _ := f.Find(from)
 			if loc == nil {
 				return
 			}

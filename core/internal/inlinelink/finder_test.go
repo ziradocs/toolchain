@@ -1,7 +1,7 @@
 // Copyright 2026 Misael Monterroca
 // SPDX-License-Identifier: Apache-2.0
 
-package renderer
+package inlinelink
 
 import (
 	"math/rand"
@@ -11,8 +11,12 @@ import (
 	"testing"
 )
 
-// inlineAttrsPrefixOracle es el regex que attrsScanner reemplaza.
-var inlineAttrsPrefixOracle = regexp.MustCompile(`^` + inlineAttrsBody)
+// inlineAttrsPrefixOracle es el regex que attrsScanner reemplaza (el
+// inlineAttrsBody de renderer).
+var inlineAttrsPrefixOracle = regexp.MustCompile(`^\{(?:\s*[A-Za-z][\w-]*=(?:&quot;[^&}]*&quot;|[^\s}]+))+\s*\}`)
+
+// escapeHTML es renderer.EscapeHTML, que este paquete no puede importar.
+var escapeHTML = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#39;").Replace
 
 // linkSyntaxAlphabet es el alfabeto de las cadenas aleatorias: toda la
 // sintaxis que leen la apertura, el destino, el título y los atributos, con
@@ -80,7 +84,7 @@ func TestLinkFinderMatchesOracle(t *testing.T) {
 		raw := randomLinkSyntax(r, 1+r.Intn(40))
 		for _, image := range []bool{false, true} {
 			compareFinders(t, raw, image, false)
-			compareFinders(t, EscapeHTML(raw), image, true)
+			compareFinders(t, escapeHTML(raw), image, true)
 		}
 	}
 }
@@ -99,7 +103,7 @@ func TestLinkFinderMatchesOracleCases(t *testing.T) {
 	for _, c := range cases {
 		for _, image := range []bool{false, true} {
 			compareFinders(t, c, image, false)
-			compareFinders(t, EscapeHTML(c), image, true)
+			compareFinders(t, escapeHTML(c), image, true)
 		}
 	}
 }
@@ -143,7 +147,7 @@ func FuzzLinkFinderMatchesOracle(f *testing.F) {
 		}
 		for _, image := range []bool{false, true} {
 			compareFinders(t, s, image, false)
-			compareFinders(t, EscapeHTML(s), image, true)
+			compareFinders(t, escapeHTML(s), image, true)
 		}
 	})
 }
@@ -176,7 +180,7 @@ var linearInputs = map[string]func(n int) string{
 // linkFinderSteps recorre s como replaceInlineLinks (imágenes y enlaces,
 // atributos incluidos) y devuelve los bytes que recorrieron los escaneos.
 func linkFinderSteps(s string) int {
-	text := EscapeHTML(s)
+	text := escapeHTML(s)
 	steps := 0
 	for _, image := range []bool{true, false} {
 		f := newLinkFinder(text, image, true)
@@ -207,20 +211,8 @@ func TestLinkFinderStepsAreLinear(t *testing.T) {
 		if s4 > 5*s1 {
 			t.Errorf("%s: %d pasos con n=%d y %d con 4n (más que lineal)", name, s1, n, s4)
 		}
-		if per := float64(s4) / float64(len(EscapeHTML(large))); per > 24 {
+		if per := float64(s4) / float64(len(escapeHTML(large))); per > 24 {
 			t.Errorf("%s: %.1f pasos por byte", name, per)
 		}
-	}
-}
-
-func BenchmarkLinkFinderPathological(b *testing.B) {
-	for _, name := range []string{"[a](b", "[a](b (c + )", "[a](b&c", "[[[ ](b", "![a](b){a=", "válidos"} {
-		line := linearInputs[name](20000)
-		b.Run(name, func(b *testing.B) {
-			b.SetBytes(int64(len(line)))
-			for i := 0; i < b.N; i++ {
-				ProcessInlineMarkdownSecure(line)
-			}
-		})
 	}
 }
