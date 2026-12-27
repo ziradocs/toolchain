@@ -2163,7 +2163,7 @@ func docxSimpleRunApply(style func(r domain.Run) error) func(p domain.Paragraph,
 		if err != nil {
 			return err
 		}
-		_ = r.SetText(text)
+		_ = r.SetText(docxStrikeMarkRestorer.Replace(text))
 		if err := style(r); err != nil {
 			return err
 		}
@@ -2779,7 +2779,7 @@ func (g *DOCXGenerator) walkDocxInlinePatterns(p domain.Paragraph, content strin
 		if err != nil {
 			return err
 		}
-		_ = r.SetText(docxUnescapeDelimiters(content[seg.start:seg.end]))
+		_ = r.SetText(docxStrikeMarkRestorer.Replace(docxUnescapeDelimiters(content[seg.start:seg.end])))
 		if err := r.SetSize(g.parseSize(g.style.FontSizeBase)); err != nil {
 			return err
 		}
@@ -2876,10 +2876,15 @@ func docxInlineSegments(content string, patterns []docxInlinePattern) []docxInli
 		search bool
 	}
 	cursors := make([]cursor, len(patterns))
+	marks := docxStrikeMarks(content)
+	var codeSpans [][]int
+	if len(marks) > 0 {
+		codeSpans = markdownCodeSpans(content)
+	}
 	for i := range patterns {
 		cursors[i].next = patterns[i].matcher(content, masked)
-		if strings.Contains(content, docxStrikeOpen) || strings.Contains(content, docxStrikeClose) {
-			cursors[i].next = docxStrikeBound(content, cursors[i].next)
+		if len(marks) > 0 {
+			cursors[i].next = docxStrikeBound(marks, codeSpans, cursors[i].next)
 		}
 		cursors[i].search = true
 	}
@@ -2907,7 +2912,8 @@ func docxInlineSegments(content string, patterns []docxInlinePattern) []docxInli
 			seg.inner = content[bestLoc[2]:bestLoc[3]]
 		}
 		if len(bestLoc) >= 6 {
-			seg.extra = content[bestLoc[4]:bestLoc[5]]
+			// Es un destino, una clase o un tag: se usa tal cual.
+			seg.extra = docxStrikeMarkRestorer.Replace(content[bestLoc[4]:bestLoc[5]])
 		}
 		segs = append(segs, seg)
 		pos = bestLoc[1]

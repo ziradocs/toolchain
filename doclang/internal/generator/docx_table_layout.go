@@ -334,7 +334,7 @@ func docxMarkedHeaderRunes(header string) []docxStyledRune {
 			out = append(out, docxMarkedHeaderRunes(seg.inner)...)
 			continue
 		}
-		for _, sr := range docxCellRunes(docxStrikeMarkRemover.Replace(text)) {
+		for _, sr := range docxCellRunes(text) {
 			if sr.kind == docxTextPlain {
 				sr.kind = docxTextBold
 			}

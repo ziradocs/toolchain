@@ -5,6 +5,7 @@ package generator
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/mmonterroca/docxgo/v2/domain"
@@ -34,6 +35,11 @@ var (
 	docxHighlightSourcePattern = regexp.MustCompile(`==([^\s\p{Zs}].*?)==`)
 	docxStrikeMarkPattern      = regexp.MustCompile(docxStrikeOpen + `(.*?)` + docxStrikeClose)
 	docxStrikeMarkRemover      = strings.NewReplacer(docxStrikeOpen, "", docxStrikeClose, "")
+	// docxStrikeMarkRestorer devuelve los `~~` en lo que se escribe tal
+	// cual. El walker no siempre empareja los code spans como core, y ahí
+	// una marca puede caer en un código, en un destino o en la etiqueta de
+	// un vínculo sin su pareja.
+	docxStrikeMarkRestorer = strings.NewReplacer(docxStrikeOpen, "~~", docxStrikeClose, "~~")
 )
 
 // docxMarkStrike devuelve content, del mismo largo, con los `~~` que el HTML
@@ -56,8 +62,14 @@ func docxMarkStrike(content string) string {
 	}
 	highlights := docxHighlightSourcePattern.FindAllIndex(masked, -1)
 	b := []byte(content)
+	first := 0
 	for _, loc := range docxStrikeSourcePattern.FindAllIndex(masked, -1) {
-		if docxStrikeCrosses(loc[0]+2, loc[1]-2, highlights) {
+		// Ni los tachados ni los resaltados se enciman, así que los que
+		// terminan antes de este tachado tampoco tocan los que siguen.
+		for first < len(highlights) && highlights[first][1] <= loc[0] {
+			first++
+		}
+		if docxStrikeCrosses(loc[0]+2, loc[1]-2, highlights[first:]) {
 			continue
 		}
 		copy(b[loc[0]:], docxStrikeOpen)
@@ -67,10 +79,13 @@ func docxMarkStrike(content string) string {
 }
 
 // docxStrikeCrosses dice si el tramo [from, to) se lleva solo uno de los dos
-// delimitadores de algún resaltado.
+// delimitadores de algún resaltado. highlights va en orden.
 func docxStrikeCrosses(from, to int, highlights [][]int) bool {
 	inside := func(a int) bool { return from <= a && a+2 <= to }
 	for _, h := range highlights {
+		if h[0] >= to {
+			break
+		}
 		if inside(h[0]) != inside(h[1]-2) {
 			return true
 		}
@@ -84,33 +99,46 @@ func docxDropStrike(content string) string {
 	return docxStrikeMarkRemover.Replace(docxMarkStrike(content))
 }
 
-// docxStrikeBalanced dice si s tiene las dos marcas de cada tachado que toca.
-func docxStrikeBalanced(s string) bool {
-	open := 0
-	for i := 0; i+1 < len(s); i++ {
-		switch s[i : i+2] {
-		case docxStrikeOpen:
-			open++
-			i++
-		case docxStrikeClose:
-			if open == 0 {
-				return false
-			}
-			open--
+// docxStrikeMarks son las posiciones de las marcas de content, en orden:
+// apertura y cierre alternados, porque los tachados no se anidan.
+func docxStrikeMarks(content string) []int {
+	var marks []int
+	for i := 0; i+1 < len(content); i++ {
+		if m := content[i : i+2]; m == docxStrikeOpen || m == docxStrikeClose {
+			marks = append(marks, i)
 			i++
 		}
 	}
-	return open == 0
+	return marks
+}
+
+// docxStrikeBalanced dice si [from, to) tiene las dos marcas de cada tachado
+// que toca.
+func docxStrikeBalanced(marks []int, from, to int) bool {
+	i, _ := slices.BinarySearch(marks, from)
+	j, _ := slices.BinarySearch(marks, to)
+	return i == j || i%2 == 0 && j%2 == 0
 }
 
 // docxStrikeBound descarta los matches de next que cruzan un borde de un
 // tachado y sigue buscando después de cada uno, como core deja literal el
-// match entero (replaceFormat).
-func docxStrikeBound(content string, next func(from int) []int) func(from int) []int {
+// match entero (replaceFormat). Uno que empieza dentro de un code span no
+// existe para core, que ya lo escondió: ahí se sigue desde el fin del código,
+// para no saltarse la apertura que venga después. from, y con él el inicio de
+// cada match, solo crece.
+func docxStrikeBound(marks []int, codeSpans [][]int, next func(from int) []int) func(from int) []int {
+	k := 0
 	return func(from int) []int {
 		loc := next(from)
-		for loc != nil && !docxStrikeBalanced(content[loc[0]:loc[1]]) {
-			loc = next(loc[1])
+		for loc != nil && !docxStrikeBalanced(marks, loc[0], loc[1]) {
+			resume := loc[1]
+			for k < len(codeSpans) && codeSpans[k][1] <= loc[0] {
+				k++
+			}
+			if k < len(codeSpans) && codeSpans[k][0] <= loc[0] {
+				resume = min(resume, codeSpans[k][1])
+			}
+			loc = next(resume)
 		}
 		return loc
 	}

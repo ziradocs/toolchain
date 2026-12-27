@@ -6,9 +6,11 @@ package generator
 import (
 	"html"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
+	docx "github.com/mmonterroca/docxgo/v2"
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/renderer"
 )
@@ -43,6 +45,18 @@ func htmlStrikeText(line string) (struck, all string) {
 		s.WriteString(html.UnescapeString(strikeTagPattern.ReplaceAllString(m[1], "")))
 	}
 	return s.String(), html.UnescapeString(strikeTagPattern.ReplaceAllString(out, ""))
+}
+
+// assertNoStrikeMarks falla si text trae una marca interna. El .docx las
+// escribe como U+FFFD: XML no admite esos controles.
+func assertNoStrikeMarks(t *testing.T, text string) {
+	t.Helper()
+	for _, mark := range []string{"\x01", "\x02", "\ufffd", "%01", "%02"} {
+		if strings.Contains(text, mark) {
+			t.Errorf("quedó una marca interna en %q", text)
+			return
+		}
+	}
 }
 
 func strikeDOCX(t *testing.T, source string) string {
@@ -82,6 +96,9 @@ func TestDOCXStrikeMatchesHTML(t *testing.T) {
 		"~~~~",
 		"~~ñandú 😀 é~~",
 		"~~<b> & \"c\"~~",
+		"~~x **a~~ y**b** z",
+		"~~x *a~~ y*b* z",
+		"[a](http://a.com/~~x) y~~",
 	}
 	for _, line := range cases {
 		t.Run(line, func(t *testing.T) {
@@ -96,9 +113,7 @@ func TestDOCXStrikeMatchesHTML(t *testing.T) {
 			if got, want := strings.Count(all, "~"), strings.Count(wantAll, "~"); got != want {
 				t.Errorf("virgulillas = %d en %q, HTML %d en %q", got, all, want, wantAll)
 			}
-			if strings.ContainsAny(all, "\x01\x02") {
-				t.Errorf("quedó una marca interna en %q", all)
-			}
+			assertNoStrikeMarks(t, all)
 		})
 	}
 }
@@ -180,6 +195,16 @@ func TestDOCXStrikeTableWidths(t *testing.T) {
 	if got := docxCellWords("~~RF-12~~"); got != "RF-12" {
 		t.Errorf("docxCellWords = %q", got)
 	}
+	if got := docxHeaderText("~~__init__~~"); got != "__init__" {
+		t.Errorf("docxHeaderText = %q", got)
+	}
+	var cell strings.Builder
+	for _, sr := range docxCellRunes("~~ab~~") {
+		cell.WriteRune(sr.r)
+	}
+	if cell.String() != "ab" {
+		t.Errorf("docxCellRunes = %q", cell.String())
+	}
 	if !docxIsShortToken("~~RF-12~~") {
 		t.Errorf("un ID tachado sigue siendo un ID corto")
 	}
@@ -235,5 +260,118 @@ func TestDOCXStrikeInvalidLang(t *testing.T) {
 	struck, all := docxStrikeText(strikeDOCX(t, "# S\n\n[~~a~~]{lang=x}\n"))
 	if struck != "a" || !strings.Contains(all, "[a]{lang=x}") {
 		t.Errorf("tachado = %q, texto %q", struck, all)
+	}
+}
+
+// Un match que empieza en un code span tachado y cruza su cierre no se lleva
+// el formato que empieza después.
+func TestDOCXStrikeCodeSpanKeepsNextFormat(t *testing.T) {
+	cases := map[string]struct{ text, mark string }{
+		"~~Usa `**kwargs`~~ y **lee esto**":        {"lee esto", "<w:b "},
+		"~~`*.log`~~ y *importante*":               {"importante", "<w:i "},
+		"~~`[`~~ ver [guia](http://a.com)":         {"guia", "<w:u "},
+		"~~`![`~~ ver ![logo](http://a.com/i.png)": {"logo", ""},
+		"~~`**`~~ a ~~`**`~~ y **lee**":            {"lee", "<w:b "},
+	}
+	for line, want := range cases {
+		t.Run(line, func(t *testing.T) {
+			xml := strikeDOCX(t, "# S\n\n"+line+"\n")
+			found := false
+			for _, run := range strikeRunPattern.FindAllString(xml, -1) {
+				if strings.Contains(run, ">"+want.text+"</w:t>") {
+					found = strings.Contains(run, want.mark) && !strings.Contains(run, "<w:strike")
+				}
+			}
+			if !found {
+				_, all := docxStrikeText(xml)
+				t.Errorf("sin la run %q con %q en %q", want.text, want.mark, all)
+			}
+		})
+	}
+}
+
+// El walker empareja estos code spans distinto que core; ni así sale una
+// marca interna, y el vínculo conserva su destino.
+func TestDOCXStrikeNoMarkLeaks(t *testing.T) {
+	cases := []struct{ line, dest string }{
+		{"![a `](http://a.com/i.png) y **c` ~~d~~ `e**", ""},
+		{"[~~](~~`)`", ""},
+		{"*a ` b* **x [l`](http://c.com/~~d~~e) y**", "http://c.com/~~d~~e"},
+	}
+	for _, tc := range cases {
+		parts := docxXMLParts(t, parseDocLang(t, "# S\n\n"+tc.line+"\n"), GeneratorOptions{})
+		_, all := docxStrikeText(parts["word/document.xml"])
+		assertNoStrikeMarks(t, all)
+		rels := html.UnescapeString(parts["word/_rels/document.xml.rels"])
+		assertNoStrikeMarks(t, rels)
+		if tc.dest != "" && !strings.Contains(strings.ReplaceAll(rels, "%7E", "~"), tc.dest) {
+			t.Errorf("%q: sin el destino %q en %s", tc.line, tc.dest, rels)
+		}
+	}
+}
+
+// Los espacios de Unicode cuentan igual que en core, tanto para abrir un
+// tachado como para que un resaltado exista y lo cruce.
+func TestDOCXStrikeSpacesMatchHTML(t *testing.T) {
+	for _, space := range []string{" ", "\t", "\u00a0", "\u1680", "\u2002", "\u2009", "\u200b", "\u202f", "\u205f", "\u3000", "\u0085", "\v"} {
+		for _, line := range []string{"x ~~" + space + "a~~ y", "x ==" + space + "a ~~b== c~~ y"} {
+			want, _ := htmlStrikeText(line)
+			p, err := docx.NewDocument().AddParagraph()
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := NewDOCXGenerator(newTestLogger(), "")
+			g.style = GetStyleForTheme("professional", newTestLogger())
+			if err := g.renderInlineMarkdown(p, line); err != nil {
+				t.Fatal(err)
+			}
+			var got strings.Builder
+			for _, r := range p.Runs() {
+				if r.Strike() {
+					got.WriteString(r.Text())
+				}
+			}
+			if got.String() != want {
+				t.Errorf("%q: tachado = %q, HTML %q", line, got.String(), want)
+			}
+		}
+	}
+}
+
+// Las columnas de una tabla con celdas tachadas miden lo mismo que sin ~~.
+func TestDOCXStrikeColumnWidthsMatchPlain(t *testing.T) {
+	long := "Administración responsabilidades extraordinariamente"
+	tables := map[string][][]string{
+		"peso": {{"~~una descripción bastante larga~~", "b"}},
+		"id":   {{"~~NFR-SEG-123~~", long, long, long, long, long}},
+	}
+	for name, rows := range tables {
+		headers := make([]string, len(rows[0]))
+		for i := range headers {
+			headers[i] = "H"
+		}
+		plain := [][]string{slices.Clone(rows[0])}
+		for i := range plain[0] {
+			plain[0][i] = strings.ReplaceAll(plain[0][i], "~~", "")
+		}
+		got := docxTableColumnWidths(&ast.TableElement{Headers: headers, Rows: rows}, len(headers), 9026, 21)
+		want := docxTableColumnWidths(&ast.TableElement{Headers: headers, Rows: plain}, len(headers), 9026, 21)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: anchos %v, sin ~~ %v", name, got, want)
+		}
+	}
+}
+
+// Un match que empieza en texto normal y cruza un tachado se salta entero,
+// como en core: lo que empieza dentro de él no abre formato.
+func TestDOCXStrikeRejectedMatchSkipsWhole(t *testing.T) {
+	for line, mark := range map[string]string{"~~x *a~~ y*b* z": "<w:i ", "~~x **a~~ y**b** z": "<w:b "} {
+		xml := strikeDOCX(t, "# S\n\n"+line+"\n")
+		for _, run := range strikeRunPattern.FindAllString(xml, -1) {
+			// El encabezado "S" lleva negrita propia.
+			if strings.Contains(run, mark) && !strings.Contains(run, ">S</w:t>") {
+				t.Errorf("%q: formato que el HTML no tiene en %s", line, run)
+			}
+		}
 	}
 }
