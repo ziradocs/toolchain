@@ -333,7 +333,7 @@ func FindDocumentLinks(text string) []InlineLink {
 		return nil
 	}
 	var out []InlineLink
-	for _, line := range documentLines(strings.Split(text, "\n")) {
+	for _, line := range inline.Units(strings.Split(text, "\n")) {
 		documentInline(line, func(l InlineLink) { out = append(out, l) })
 	}
 	return out

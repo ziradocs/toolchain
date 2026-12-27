@@ -206,7 +206,12 @@ func (d *Document) inlineLinks(text string, kind Kind) string {
 		}
 	}
 	destinations := map[int]int{}
-	for _, tok := range Scan(text, kind) {
+	scanned := newScan(text, kind)
+	for _, m := range scanned.math {
+		// En una fórmula `a[1]` no es una liga.
+		cover(m[0], m[1])
+	}
+	for _, tok := range scanned.tokens {
 		if tok.Kind == Destination {
 			destinations[tok.Start] = tok.End
 		} else {

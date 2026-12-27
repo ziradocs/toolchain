@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"go.ziradocs.com/core/v2/a11y"
+	"go.ziradocs.com/core/v2/inline"
 	"go.ziradocs.com/core/v2/internal/codespan"
 	"go.ziradocs.com/core/v2/internal/inlinelink"
 )
@@ -422,7 +423,7 @@ func ProcessInlineMarkdownSecureMultiline(text string) string {
 func multilineHTML(text string, document bool) string {
 	lines := strings.Split(text, "\n")
 	if document {
-		lines = documentLines(lines)
+		lines = inline.Units(lines)
 	}
 
 	var result strings.Builder

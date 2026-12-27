@@ -79,7 +79,7 @@ func proseHTML(lines []string, document bool) string {
 	}
 	inFence := fence.Prose(lines)
 	if inFence == nil {
-		return inlineLines(documentLines(lines), documentInlineHTML)
+		return inlineLines(inline.Units(lines), documentInlineHTML)
 	}
 	// Dentro de una cerca el texto se queda como está escrito.
 	var units []string
@@ -91,7 +91,7 @@ func proseHTML(lines []string, document bool) string {
 		}
 		part := lines[i:j]
 		if !inFence[i] {
-			part = documentLines(part)
+			part = inline.Units(part)
 		}
 		for _, unit := range part {
 			units, literal = append(units, unit), append(literal, inFence[i])
@@ -115,20 +115,6 @@ func lineHTML(text string, document bool) string {
 	return ProcessInlineMarkdownSecureLine(text)
 }
 
-// documentLines junta las líneas que une un salto forzado, para que un formato
-// pueda empezar en una y terminar en la otra.
-func documentLines(lines []string) []string {
-	var out []string
-	for i := 0; i < len(lines); {
-		unit := []string{strings.TrimLeft(lines[i], " \t")}
-		for i++; i < len(lines) && inline.HardBreak(lines[i-1]) && strings.TrimSpace(lines[i]) != ""; i++ {
-			unit = append(unit, strings.TrimSpace(lines[i]))
-		}
-		out = append(out, strings.Join(unit, "\n"))
-	}
-	return out
-}
-
 func documentInlineHTML(text string) string { return documentInline(text, nil) }
 
 // piece es lo que documentInline ya dibujó: código, un salto, una imagen o una
@@ -143,6 +129,9 @@ type piece struct {
 	// plain es el texto sin formato, para un alt.
 	plain string
 }
+
+// formulaBreak es el centinela de un salto dentro de una fórmula.
+const formulaBreak = "<zdm/>"
 
 var (
 	pieceMark = regexp.MustCompile(`<zd[a-z](\d+)\]?/>`)
@@ -189,6 +178,10 @@ func documentInline(text string, record func(InlineLink)) string {
 			code := commonMarkCodeSpanContent(EscapeHTML(tok.Text))
 			b.WriteString(d.hide('c', piece{html: "<code>" + code + "</code>", plain: code}))
 		case inline.Break:
+			if source[0] == '\n' {
+				b.WriteString(formulaBreak)
+				continue
+			}
 			b.WriteString(d.hide('b', piece{html: "<br>", plain: " "}))
 		case inline.Escape, inline.Entity:
 			b.WriteString(literalChars(tok.Text))
@@ -216,7 +209,13 @@ func documentInline(text string, record func(InlineLink)) string {
 			return EscapeHTML(d.destinations[markIndex(destinationMark, m)])
 		})
 	}
-	out = d.expand(inlineFormats(out))
+	// Un formato no pasa de una línea a otra de una fórmula: ahí un asterisco es
+	// un superíndice.
+	parts := strings.Split(out, formulaBreak)
+	for i := range parts {
+		parts[i] = inlineFormats(parts[i])
+	}
+	out = d.expand(strings.Join(parts, "<br>"))
 	return charMark.ReplaceAllStringFunc(out, func(m string) string {
 		return EscapeHTML(string(rune(markIndex(charMark, m))))
 	})

@@ -22,16 +22,19 @@ const (
 	Code TokenKind = iota
 	// Comment is an HTML comment. It is not drawn.
 	Comment
-	// Break is a line break: a backslash at the end of a line, or `<br>`. Text
-	// is a space, for the places that hold only one line.
+	// Break is a line break: a backslash at the end of a line, `<br>`, or the end
+	// of a line inside a `\[…\]` formula, where the token is that newline. Text is
+	// a space, for the places that hold only one line.
 	Break
 	// Autolink is a link written as its own address: `<https://…>`,
 	// `<name@…>`, `https://…` or `www.…`. Text is what is shown and URL where
 	// it goes. Inside the text of a link it is only its Text.
 	Autolink
 	// Escape is a backslash and an ASCII punctuation character. Text is the
-	// character. In a formula, `$$…$$` or `\(…\)` in one line, the backslashes
-	// belong to LaTeX and only `\*`, `\=` and `\~` are escapes.
+	// character. In a formula, `$$…$$` or `\(…\)` in one line or `\[…\]`, the
+	// backslashes belong to LaTeX and only `\*`, `\=` and `\~` are escapes. `\[…\]`
+	// is a formula when what it holds looks like one; `\[Note\]` is a text in
+	// brackets.
 	Escape
 	// Entity is a character reference, such as `&nbsp;` or `&#8212;`. Text is
 	// what it stands for.
@@ -58,10 +61,15 @@ type Token struct {
 // The lines of a fenced code block written inside the text have no tokens, and
 // neither does an HTML tag, which a document shows as it is written.
 func Scan(text string, kind Kind) []Token {
-	if !strings.ContainsAny(text, "\\`<&]") && !strings.Contains(text, "://") && !strings.Contains(text, "www.") {
-		return nil
-	}
+	return newScan(text, kind).tokens
+}
+
+// newScan es Scan con lo demás que se leyó de text.
+func newScan(text string, kind Kind) *scanner {
 	s := &scanner{text: text, kind: kind, unitEnd: -1, lineEnd: -1}
+	if !strings.ContainsAny(text, "\\`<&]") && !strings.Contains(text, "://") && !strings.Contains(text, "www.") {
+		return s
+	}
 	if kind != Line && strings.Contains(text, "\n") && (strings.Contains(text, "```") || strings.Contains(text, "~~~")) {
 		s.lines = strings.Split(text, "\n")
 		s.fences = fence.NewIndex()
@@ -71,7 +79,7 @@ func Scan(text string, kind Kind) []Token {
 		}
 	}
 	s.scan()
-	return s.tokens
+	return s
 }
 
 type scanner struct {
@@ -96,8 +104,9 @@ type scanner struct {
 	// unclosed: no hay más "-->" en el texto.
 	unclosed bool
 
-	// mathEnd es el final de la fórmula donde va el recorrido, y noMath la línea
+	// math son las fórmulas, mathEnd el final de la última y noMath la línea
 	// donde ya no cierra ninguna de cada tipo.
+	math    [][2]int
 	mathEnd int
 	noMath  [2]int
 
@@ -131,7 +140,7 @@ func (s *scanner) scan() {
 				}
 				s.add(Break, i, end, " ", "")
 				i = end
-			case i+1 < len(t) && s.inMath(i) && !strings.ContainsRune("*=~", rune(t[i+1])):
+			case i+1 < len(t) && (s.inMath(i) || s.opensDisplay(i)) && !strings.ContainsRune("*=~", rune(t[i+1])):
 				i += 2
 			case i+1 < len(t) && inlinelink.IsPunct(t[i+1]):
 				s.add(Escape, i, i+2, t[i+1:i+2], "")
@@ -142,6 +151,16 @@ func (s *scanner) scan() {
 		case '$':
 			s.inMath(i)
 			i++
+		case '\n':
+			if i < s.mathEnd {
+				// La fórmula sigue abajo: es la misma unidad.
+				end := skipSpace(t, i+1)
+				s.lineEnd = i
+				s.add(Break, i, end, " ", "")
+				i = end
+			} else {
+				i++
+			}
 		case '`':
 			i = s.code(i)
 		case '<':
@@ -213,7 +232,7 @@ func (s *scanner) enter(i int) int {
 	}
 	s.open = 0
 	s.unitEnd = s.lineEnd
-	item := s.kind == Prose && ListItem.MatchString(t[i:s.lineEnd])
+	item := s.kind == Prose && listItem.MatchString(t[i:s.lineEnd])
 	for start := i; s.unitEnd < len(t); {
 		next := lineEnd(t, s.unitEnd+1)
 		if s.kind != Line && !HardBreak(t[start:s.unitEnd]) && !(item && continuesItem(t[s.unitEnd+1:next])) {
@@ -231,6 +250,45 @@ func lineEnd(t string, i int) int {
 	return len(t)
 }
 
+// Units joins the lines of a paragraph, already without its fenced code, that
+// are one unit of Markdown: those that a forced line break or a `\[…\]` formula
+// joins. A format can start in one of them and end in another. Scan each unit
+// with Line; its line breaks are Break tokens.
+func Units(lines []string) []string {
+	inFormula := formulaLines(lines)
+	var out []string
+	for i := 0; i < len(lines); {
+		unit := []string{strings.TrimLeft(lines[i], " \t")}
+		for i++; i < len(lines) && (inFormula[i-1] || HardBreak(lines[i-1])) && strings.TrimSpace(lines[i]) != ""; i++ {
+			unit = append(unit, strings.TrimSpace(lines[i]))
+		}
+		out = append(out, strings.Join(unit, "\n"))
+	}
+	return out
+}
+
+// formulaLines dice qué líneas terminan dentro de una fórmula que sigue en la de
+// abajo.
+func formulaLines(lines []string) map[int]bool {
+	if len(lines) < 2 {
+		return nil
+	}
+	text := strings.Join(lines, "\n")
+	if !strings.Contains(text, `\[`) {
+		return nil
+	}
+	in := map[int]bool{}
+	line, at := 0, 0
+	for _, tok := range Scan(text, Lines) {
+		if tok.Kind == Break && text[tok.Start] == '\n' {
+			line += strings.Count(text[at:tok.Start], "\n")
+			at = tok.Start
+			in[line] = true
+		}
+	}
+	return in
+}
+
 // HardBreak says whether line ends in the backslash of a forced line break.
 func HardBreak(line string) bool {
 	n := len(line) - len(strings.TrimRight(line, `\`))
@@ -240,15 +298,13 @@ func HardBreak(line string) bool {
 // spanToken es el bloque que hace de `[x]{…}` un texto con clase o idioma.
 var spanToken = regexp.MustCompile(`^\{(?:\.|lang=)[a-zA-Z0-9-]+\}`)
 
-// ListItem matches the marker of a list item in Prose.
-var ListItem = regexp.MustCompile(`^[ \t]*(?:[-*+]|[0-9]{1,9}[.)]) +`)
+// listItem es el marcador de un elemento de lista.
+var listItem = regexp.MustCompile(`^[ \t]*(?:[-*+]|[0-9]{1,9}[.)]) +`)
 
 func continuesItem(line string) bool {
-	return strings.TrimSpace(line) != "" && !ListItem.MatchString(line)
+	return strings.TrimSpace(line) != "" && !listItem.MatchString(line)
 }
 
-// destination lee el destino que sigue al "(" de una liga y devuelve el índice
-// que sigue a su ")".
 // inMath dice si i está en una fórmula de una línea, `$$…$$` o `\(…\)`, o la
 // abre. El HTML las muestra como fórmula (MathJax), así que ahí la diagonal es
 // de LaTeX, menos la de `\*`, `\=` y `\~`, que siempre fueron escapes.
@@ -262,7 +318,7 @@ func (s *scanner) inMath(i int) bool {
 			continue
 		}
 		if end := strings.Index(line[2:], delimiters[1]); end >= 0 {
-			s.mathEnd = i + 2 + end + 2
+			s.addMath(i, i+2+end+2)
 			return true
 		}
 		s.noMath[k] = s.lineEnd
@@ -270,6 +326,70 @@ func (s *scanner) inMath(i int) bool {
 	return false
 }
 
+func (s *scanner) addMath(start, end int) {
+	s.math, s.mathEnd = append(s.math, [2]int{start, end}), end
+}
+
+// opensDisplay dice si en i abre una fórmula `\[…\]`, que puede ocupar varias
+// líneas de un párrafo. También es como se escapan los dos corchetes de un
+// texto, `\[Nota\]`, así que lo que llevan adentro tiene que ser de una fórmula
+// (isFormula).
+func (s *scanner) opensDisplay(i int) bool {
+	t := s.text
+	if t[i+1] != '[' {
+		return false
+	}
+	for k := i + 2; k+1 < len(t); {
+		switch t[k] {
+		case '\\':
+			switch t[k+1] {
+			case '[':
+				return false
+			case ']':
+				if !isFormula(t[i+2 : k]) {
+					return false
+				}
+				s.addMath(i, k+2)
+				s.unitEnd = max(s.unitEnd, lineEnd(t, s.mathEnd))
+				return true
+			case '\n':
+				k++
+			default:
+				k += 2
+			}
+		case '\n':
+			// Con Line el texto es un solo renglón, aunque traiga saltos.
+			next := t[k+1 : lineEnd(t, k+1)]
+			if strings.TrimSpace(next) == "" || s.kind != Line && (listItem.MatchString(next) || fenceLine.MatchString(next)) {
+				return false
+			}
+			k++
+		default:
+			k++
+		}
+	}
+	return false
+}
+
+var (
+	latexCommand = regexp.MustCompile(`\\[A-Za-z]`)
+	latexPower   = regexp.MustCompile(`[A-Za-z0-9)}]\^[A-Za-z0-9({\\+-]`)
+	fenceLine    = regexp.MustCompile("^[ \t]*(?:```|~~~)")
+)
+
+// isFormula dice si s, lo que va entre `\[` y `\]`, es una fórmula: trae un
+// comando de LaTeX o una potencia, o está separado de los dos corchetes, como
+// se escribe una fórmula y no un texto, y trae una igualdad o una suma.
+func isFormula(s string) bool {
+	if latexCommand.MatchString(s) || latexPower.MatchString(s) {
+		return true
+	}
+	inner := strings.TrimSpace(s)
+	return inner != "" && s[0] <= ' ' && s[len(s)-1] <= ' ' && strings.ContainsAny(inner, "=+")
+}
+
+// destination lee el destino que sigue al "(" de una liga y devuelve el índice
+// que sigue a su ")".
 func (s *scanner) destination(i int) (int, bool) {
 	if s.links == nil {
 		s.links, s.linksAt = inlinelink.New(s.text[i:s.lineEnd], false, false), i

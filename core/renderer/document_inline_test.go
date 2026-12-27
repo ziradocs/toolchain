@@ -92,6 +92,14 @@ func TestDocumentInline(t *testing.T) {
 		{"nota escapada", "a\\[^1] b[^1]\n\n[^1]: N.", `a[^1] b<sup>`},
 		{"nota en un comentario", "a <!-- [^1] --> b\n\n[^1]: N.", `<p>a b</p>`},
 		{"diagonal en una fórmula", `Es $$50\%\,x$$ \% \(a\;b\)`, `<p>Es $$50\%\,x$$ % \(a\;b\)</p>`},
+		{"fórmula con corchetes", `Sea \[ x = \frac{a}{b} \\[2pt] \, y \] \%`, `<p>Sea \[ x = \frac{a}{b} \\[2pt] \, y \] %</p>`},
+		{"fórmula en varias líneas", "a\n\\[\nx = \\frac{a}{b}\n\\]\nb", `<p>a \[ x = \frac{a}{b} \] b</p>`},
+		{"fórmula en una celda", "| a |\n|---|\n| \\[ x = \\alpha \\] |",
+			`<table><thead><tr><th scope="col">a</th></tr></thead><tbody><tr><td>\[ x = \alpha \]</td></tr></tbody></table>`},
+		{"fórmula en una cita", "> \\[ x = 1 \\]\n\n> a\n> \\[\n>   x^* = \\alpha \\\\\n>   y^* = \\beta\n> \\]\n> b",
+			`<blockquote><p>\[ x = 1 \]</p></blockquote><blockquote><p>a<br>\[<br>x^* = \alpha \\<br>y^* = \beta<br>\]<br>b</p></blockquote>`},
+		{"corchetes escapados que no son fórmula", `\[Nota\] \[x\] \[clave=1\] \[a](u) \[b\](u)`, `<p>[Nota] [x] [clave=1] [a](u) [b](u)</p>`},
+		{"liga por referencia en una fórmula", "\\[ a[1] = \\frac{1}{2} \\] [1]\n\n[1]: u", `<p>\[ a[1] = \frac{1}{2} \] <a href="u">1</a></p>`},
 		{"diagonal en código", "`\\#`", `<p><code>\#</code></p>`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -265,7 +273,7 @@ func TestPresentationInlineIsUnchanged(t *testing.T) {
 func TestDocumentInlineIsWellFormed(t *testing.T) {
 	pieces := []string{"*", "**", "_", "~~", "==", "`", "``", "[", "]", "(", ")", "![", "](u)", "](javascript:x)", "](<a b> \"t\")", "][r]", "[r]", "[]", "{.x}", "{lang=es}",
 		"<br>", "<!--", "-->", "<a href=x>", "<script>", "https://a.mx/x", "www.a.mx", "<https://a.mx>", "<a@a.mx>", "<javascript:x>", "&lt;", "&#60;", "&#xE000;", "&copy;", "\\", "\\\n",
-		" ", " ", "a", "b", "\"", "'", "<zda0]/>", "<zdc0/>", "<zdl0]/>", "&#42;", "{{v}}", "[^1]"}
+		"\\[ ", " = \\alpha", " \\]", "\n", " ", " ", "a", "b", "\"", "'", "<zda0]/>", "<zdc0/>", "<zdl0]/>", "&#42;", "{{v}}", "[^1]"}
 	allowed := regexp.MustCompile(`^(?:/?(?:p|em|strong|del|code|mark|a|kbd|span|li|ul|section|ol|sup)|br|img)$`)
 	tag := regexp.MustCompile(`<(/?[a-z0-9]*)((?:\s+[a-z-]+="[^"<>]*")*)>`)
 	pos := diagnostics.NewPosition(1, 1)
