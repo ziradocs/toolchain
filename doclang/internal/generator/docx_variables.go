@@ -121,14 +121,13 @@ const (
 )
 
 // docxProseVariables sustituye `{{nombre}}` en text fuera de lo que el HTML
-// trata como código con la partición layout. Un campo de una línea (un
-// título, un encabezado) es fieldVariables.
+// trata como código con la partición layout; en una sola línea, sus code spans.
 func docxProseVariables(text string, variables map[string]interface{}, layout docxProseLayout) string {
 	if len(variables) == 0 || !strings.Contains(text, "{{") {
 		return text
 	}
 	if !strings.Contains(text, "\n") {
-		return fieldVariables(text, variables)
+		return substituteRange(text, 0, len(text), offsetSpans(text, 0), variables)
 	}
 	_, ranges := docxLiteralRanges(text, layout)
 	return substituteRange(text, 0, len(text), ranges, variables)
@@ -261,10 +260,33 @@ func docxFenceLines(lines []string) []bool {
 	return marks
 }
 
+// docxValueBackslashes son las diagonales que terminan una línea de un valor.
+var docxValueBackslashes = regexp.MustCompile(`\\+[\r\n]`)
+
+// docxLiteralBackslash deja a la vista la diagonal que termina una línea del
+// valor s: junto a su salto de línea sería un salto forzado, y en el HTML un
+// valor no lo forma.
+func docxLiteralBackslash(s string) string {
+	return docxValueBackslashes.ReplaceAllStringFunc(s, func(m string) string {
+		if len(m)%2 == 0 {
+			return `\` + m
+		}
+		return m
+	})
+}
+
 // substituteRange es text[lo:hi] con `{{nombre}}` sustituido fuera de ranges
 // (rangos de text, ordenados). Un `{{nombre}}` no tiene backticks ni saltos
 // de línea, así que nunca cruza el borde de un code span ni de una línea.
 func substituteRange(text string, lo, hi int, ranges [][2]int, variables map[string]interface{}) string {
+	substitute := func(text string) string {
+		return docxPlaceholder.ReplaceAllStringFunc(text, func(match string) string {
+			if value, ok := variables[match[2:len(match)-2]]; ok {
+				return docxLiteralBackslash(fmt.Sprintf("%v", value))
+			}
+			return match
+		})
+	}
 	var b strings.Builder
 	last := lo
 	for _, r := range ranges {
@@ -272,11 +294,11 @@ func substituteRange(text string, lo, hi int, ranges [][2]int, variables map[str
 		if to <= from {
 			continue
 		}
-		b.WriteString(docxSubstitute(text[last:from], variables))
+		b.WriteString(substitute(text[last:from]))
 		b.WriteString(text[from:to])
 		last = to
 	}
-	b.WriteString(docxSubstitute(text[last:hi], variables))
+	b.WriteString(substitute(text[last:hi]))
 	return b.String()
 }
 
@@ -309,7 +331,7 @@ func (g *DOCXGenerator) bodyPartsWithVariables(content string) []bodyPart {
 		vars = make(map[string]interface{}, len(g.variables))
 		for k, v := range g.variables {
 			if s, ok := v.(string); ok {
-				v = strings.NewReplacer("\r\n", newline, "\r", newline, "\n", newline).Replace(s)
+				v = strings.NewReplacer("\r\n", newline, "\r", newline, "\n", newline).Replace(docxLiteralBackslash(s))
 			}
 			vars[k] = v
 		}
