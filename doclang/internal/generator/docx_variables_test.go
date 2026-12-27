@@ -388,10 +388,9 @@ func TestDocxHTMLVariablesMatchesCore(t *testing.T) {
 	}
 }
 
-// Un valor con backticks en un encabezado no forma code spans: rebuildHeading
-// los marca mientras corre el Markdown inline y después los devuelve, como
-// core. El encabezado y su entrada del TOC dicen a`b`c, sin ninguna marca de
-// uso privado en document.xml.
+// Un valor con backticks en un encabezado no forma code spans (docxTickMark).
+// El encabezado y su entrada del TOC dicen a`b`c, sin ninguna marca de uso
+// privado en document.xml.
 func TestDOCXVariablesHeadingBacktickValue(t *testing.T) {
 	src := "---\ntitle: T\nvariables:\n  s: \"a`b`c\"\n  a: ZZ\n---\n\n# Uno\n\n## Sub {{s}} fin\n\n## Head ![a {{a}}](falta.png)\n"
 	xml, _ := generateDocxFromSource(t, src, GeneratorOptions{TOC: true})

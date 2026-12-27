@@ -63,8 +63,6 @@ func (s inlineSpan) String() string {
 	return out
 }
 
-// appendInlineSpan agrega s, junto con el tramo anterior si llevan el mismo
-// formato: cuántas runs usa el DOCX no se compara.
 // trimInlineSpans quita el espacio de las orillas, que en un párrafo no se ve.
 func trimInlineSpans(spans []inlineSpan) []inlineSpan {
 	for len(spans) > 0 {
@@ -84,6 +82,8 @@ func trimInlineSpans(spans []inlineSpan) []inlineSpan {
 	return spans
 }
 
+// appendInlineSpan agrega s, junto con el tramo anterior si llevan el mismo
+// formato: cuántas runs usa el DOCX no se compara.
 func appendInlineSpan(spans []inlineSpan, s inlineSpan) []inlineSpan {
 	if s.text == "" {
 		return spans
@@ -337,6 +337,7 @@ var docxInlineHTMLCases = []string{
 	// Imágenes.
 	"**![a](https://x.com/i.png)** ![*a* `b` **c**](https://x.com/i.png)",
 	"![a **b](https://x.com/i.png) c**",
+	"![x](&#106;avascript:a) *y* [z](javascript&colon;a) ![w *v*](javascript&colon;a)",
 	"![[x](https://x.com)](https://y.com) ![x ~~y](https://x.com/i~~.png) z",
 	"Ver ![~~](http://a.com/~~`) y `x",
 	"![a `](http://a.com/i.png) y **c` ~~d~~ `e**",
@@ -386,7 +387,7 @@ func TestDOCXInlineKeepsLinks(t *testing.T) {
 
 // Una imagen bloqueada queda registrada como no disponible, con o sin alt.
 func TestDOCXInlineBlockedImageIsRecorded(t *testing.T) {
-	for _, line := range []string{"![a](javascript:x)", "![](javascript:x)", "![a **b**](javascript:x)"} {
+	for _, line := range []string{"![a](javascript:x)", "![](javascript:x)", "![a **b**](javascript:x)", "![a](&#106;avascript:x)", "![a](javascript&colon;x)"} {
 		g := newInlineTestGenerator(t)
 		renderInlineSpans(t, g, line)
 		if got := g.unavailable.items; len(got) != 1 {
