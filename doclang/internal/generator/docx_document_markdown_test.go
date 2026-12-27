@@ -220,7 +220,7 @@ func TestDOCXTaskInList(t *testing.T) {
 // El resaltado se lee en un tema de texto claro: el amarillo no cambia.
 func TestDOCXHighlightContrast(t *testing.T) {
 	g := newInlineTestGenerator(t)
-	for ink, want := range map[string]string{"#1F2937": "#1F2937", "#F5F5F5": "#000000"} {
+	for ink, want := range map[string]string{"1F2937": "1F2937", "F5F5F5": "000000"} {
 		g.style.TextColor = ink
 		p, err := g.doc.AddParagraph()
 		if err != nil {
@@ -231,6 +231,30 @@ func TestDOCXHighlightContrast(t *testing.T) {
 		}
 		if got := p.Runs()[0].Color(); got != g.parseColor(want) {
 			t.Errorf("texto %s: resaltado en %v, want %s", ink, got, want)
+		}
+	}
+	// En un encabezado de tabla queda el color del texto, no el de la fila.
+	g.style.TextColor, g.style.TableHeaderBg, g.style.TableHeaderColor = "1F2937", "1E3A5F", "FFFFFF"
+	table := ast.NewTableElement(diagnostics.NewPosition(1, 1))
+	table.Headers, table.Rows = []string{"uno ==dos=="}, [][]string{{"tres"}}
+	if err := g.renderTable(g.doc, table); err != nil {
+		t.Fatal(err)
+	}
+	row, err := g.doc.Tables()[0].Row(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cell, err := row.Cell(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range cell.Paragraphs()[0].Runs() {
+		want := "FFFFFF"
+		if r.Text() == "dos" {
+			want = "1F2937"
+		}
+		if got := r.Color(); got != g.parseColor(want) {
+			t.Errorf("encabezado %q en %v, want %s", r.Text(), got, want)
 		}
 	}
 }
