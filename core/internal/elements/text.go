@@ -269,6 +269,9 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		}
 		if ctx.FootnoteDefinitions && !ctx.footnoteBody && footnote.Opens(content.String()) {
 			consumed += p.footnoteParagraphs(ctx, startIndex+consumed, &content)
+			if d, ok := ctx.blockUnderFootnote(startIndex + consumed); ok {
+				diags = append(diags, d)
+			}
 		}
 	}
 
@@ -381,6 +384,19 @@ func (p *TextParser) footnoteParagraphs(ctx *ParseContext, from int, content *st
 		content.WriteString(text.Content)
 		consumed = i - from + result.ConsumedLines
 	}
+}
+
+// blockUnderFootnote avisa si lo que sigue a una nota, desde la línea from, es
+// un bloque con la sangría de sus párrafos.
+func (ctx *ParseContext) blockUnderFootnote(from int) (diagnostics.Diagnostic, bool) {
+	for from < len(ctx.Lines) && strings.TrimSpace(ctx.Lines[from]) == "" {
+		from++
+	}
+	if from >= len(ctx.Lines) || IndentColumns(ctx.Lines[from]) < footnote.Indent {
+		return diagnostics.Diagnostic{}, false
+	}
+	return diagnostics.NewWarning("this block is indented under a footnote, but a footnote holds only paragraphs: the block stays in the body",
+		ctx.Position(from), "parser").WithRuleID("FOOTNOTE007"), true
 }
 
 // opensFootnoteParagraph dice si una línea ya recortada es texto corrido y

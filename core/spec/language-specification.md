@@ -1744,6 +1744,52 @@ line is text.
 v2.76.0 consecutive definitions were joined into one paragraph, together with
 the text above them, and `fmt` wrote them on one line.
 
+### Footnote references (documents)
+
+`[^label]` refers to a definition with the same label. Only a complete pair is
+a footnote: a reference without a definition, or a definition without a
+reference, stays as text. So does a pattern such as `[^abc]` or `[^0-9]+`.
+
+- *Label.* Compared without regard to case (`[^North]` refers to `[^north]:`).
+  When two definitions share a label the first one is used and the other stays
+  as text.
+- *Number.* Notes are numbered from 1 in the order of their first reference,
+  whatever their labels and wherever they are defined. Another reference to the
+  same note repeats its number.
+- *Where.* In paragraphs, headings of any level, lists, tables, quotes, columns,
+  and the title and text of a `:::` block. In code, in an equation, in the alt
+  text or caption of an image, in the destination of a link and in the author or
+  source of a quote, `[^label]` is text.
+- *Headings.* The mark is not part of the table of contents or of the page
+  title. The id of the heading does not change: the label still counts in it, as
+  in any heading.
+- *Inside a footnote.* A reference in the text of a definition is text: a note
+  does not hold another one.
+- *Links and spans.* `[^1](url)` is a link and `[^1]{.danger}` a styled span. A
+  reference in the text of a link is written as a number that is not a link in
+  HTML, since a link cannot hold another.
+- *Variables.* References are read before `{{variables}}` are replaced: a
+  `[^1]` in the value of a variable is text.
+
+The linter warns about what stays as text. None of these stop a build:
+
+| Rule | Meaning |
+|---|---|
+| `FOOTNOTE001` | A reference without a definition. A mark that looks like a pattern is not reported |
+| `FOOTNOTE002` | A definition without a reference |
+| `FOOTNOTE003` | A definition whose label is already taken |
+| `FOOTNOTE004` | A reference inside a definition |
+| `FOOTNOTE005` | A reference in a plain text field, such as an alt text, a caption or the author of a quote |
+| `FOOTNOTE006` | A definition inside another block |
+| `FOOTNOTE007` | A list, table, code block or other block indented under a definition (flex) |
+
+The AST keeps references and definitions as text, `contentHTML` included. The
+pairs come from the Go package `core/footnotes`, so every output gives a note the
+same number. The document HTML draws them when `DocumentHTMLOptions.Footnotes`
+is on, which it is not by default: each reference is a numbered link, and the
+notes go at the end of the document in a `doc-endnotes` section, each with a link
+back to every reference.
+
 ### Comments
 
 There is no line-comment syntax. A line that starts with `//` is text in flex.
@@ -2396,6 +2442,8 @@ schema 2.20.0. See
      nested grid, a property line or a heading is an error
    - An anchor a document draws twice, or a label with no characters for an anchor, is a
      warning (`ANCHOR001` to `ANCHOR004`, see "Anchors of a document")
+   - In a document, a footnote reference or definition that stays as text is a
+     warning (`FOOTNOTE001` to `FOOTNOTE007`, see "Footnote references")
 
 3. **Directive Validation:**
    - Required parameters must be present

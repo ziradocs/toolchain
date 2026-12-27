@@ -218,6 +218,8 @@ func DefaultRules() []Rule {
 		&SlideLayoutValidationRule{},
 		// Ids repetidos de encabezados y etiquetas (issue #554)
 		&AnchorCollisionRule{},
+		// Notas al pie sin pareja (sólo documentos)
+		&FootnoteRule{},
 	}
 }
 
