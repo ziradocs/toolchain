@@ -57,6 +57,10 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		}
 	}
 
+	if definitions := linkDefinitions(ctx, startIndex); definitions != nil {
+		return definitions
+	}
+
 	pos := ctx.Position(startIndex)
 	line := strings.TrimSpace(ctx.Lines[startIndex])
 	consumed := 0

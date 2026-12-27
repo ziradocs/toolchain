@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/inline"
 	"go.ziradocs.com/core/v2/internal/anchors"
 	"go.ziradocs.com/core/v2/renderer"
 )
@@ -70,7 +71,7 @@ func planDocumentAnchors(doc *ast.AST) documentAnchorPlan {
 		if !ok {
 			return
 		}
-		ph := planHeading{el: el, id: h.id, base: anchors.DocumentBase(renderer.DeriveAnchor(h.text))}
+		ph := planHeading{el: el, id: h.id, base: anchors.DocumentBase(renderer.DeriveAnchor(inline.StripComments(h.text, inline.Line)))}
 		switch e := el.(type) {
 		case *ast.TextElement:
 			ph.declared = e.HeadingAnchorDeclared
