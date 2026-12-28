@@ -71,6 +71,9 @@ func NewNormalizer(config Config, log util.Logger) *Normalizer {
 		if r, ok := rule.(interface{ SetMathSource(bool) }); ok {
 			r.SetMathSource(config.MathSource)
 		}
+		if r, ok := rule.(interface{ SetDialect(base.Dialect) }); ok {
+			r.SetDialect(config.Dialect)
+		}
 	}
 
 	// Ordenar reglas por prioridad

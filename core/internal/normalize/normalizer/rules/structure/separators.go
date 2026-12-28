@@ -6,13 +6,18 @@ package structure
 import (
 	"strings"
 
+	"go.ziradocs.com/core/v2/internal/elements"
 	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
 )
 
 // SeparatorsRule normaliza separadores Markdown y maneja estructura de slides
 type SeparatorsRule struct {
 	base.MathSource
+	dialect base.Dialect
 }
+
+// SetDialect dice si se normaliza una presentación o un documento.
+func (r *SeparatorsRule) SetDialect(d base.Dialect) { r.dialect = d }
 
 func (r *SeparatorsRule) Apply(content string) (string, error) {
 	// Solo hacer normalización básica de separadores Markdown estándar. Un
@@ -31,6 +36,10 @@ func (r *SeparatorsRule) Apply(content string) (string, error) {
 			if r.isMarkdownSeparator(trimmedLine) {
 				// Convertir a separador slidelang estándar
 				lines[i] = "---"
+				if r.dialect == base.DialectDocuments && strings.Trim(trimmedLine, "-") != "" {
+					// "***", "___" y "- - -" no subrayan un título.
+					lines[i] = elements.RuleSeparator
+				}
 				modified = true
 			}
 		}

@@ -234,7 +234,7 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 			// CommonMark. Suelta, la de tres guiones o más es una regla: se
 			// descarta, como "---" y "***".
 			if ctx.sectionBody() && IndentColumns(line) < 4 {
-				if level := setextLevel(trimmed); level > 0 && i > startIndex && !footnote.Opens(lines[0].text) {
+				if level := setextLevel(trimmed); level > 0 && i > startIndex && !ctx.RuleLines[i] && !footnote.Opens(lines[0].text) {
 					return &ParseResult{
 						Element:       ast.NewTextElement(pos, headingText(lines)),
 						ConsumedLines: consumed + 1,
@@ -356,6 +356,12 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 func (ctx *ParseContext) sectionBody() bool {
 	return ctx.Mode == "flex" && ctx.DocumentHeadings && ctx.FootnoteDefinitions && !ctx.footnoteBody
 }
+
+// RuleSeparator es el "---" que el normalizador escribe en un documento por una
+// raya ("***", "___", "- - -"). Lo que lleva detrás dice que el autor no escribió
+// guiones: el parser de documentos lo quita antes de leer el cuerpo y guarda la
+// línea en ParseContext.RuleLines.
+const RuleSeparator = "---\f"
 
 // setextLevel es el nivel del título que subraya una línea recortada: 1 si es
 // de sólo "=", 2 si es de sólo "-", 0 si no subraya.
