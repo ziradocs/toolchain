@@ -354,8 +354,10 @@ func (g *DOCXGenerator) renderChromeRow(target docxChromeTarget, r chromeRow) er
 
 	// Una línea arriba de la tabla va en un párrafo propio: la tabla sale
 	// del ancho del texto por el margen de sus celdas y el párrafo no.
-	if r.rule.top {
-		if err := g.addRuleParagraph(target, chromeRule{top: true, px: r.rule.px, style: r.rule.style, color: r.rule.color}, r.styleID()); err != nil {
+	// Con --house-style un pie sin línea también lo lleva, para el aire con el
+	// cuerpo (ver spaceChromeFromBody).
+	if r.rule.top || r.footer && g.house != nil {
+		if err := g.addRuleParagraph(target, chromeRule{top: r.rule.top, px: r.rule.px, style: r.rule.style, color: r.rule.color}, r.styleID()); err != nil {
 			return err
 		}
 	}
@@ -429,7 +431,7 @@ func (g *DOCXGenerator) renderChromeRow(target docxChromeTarget, r chromeRow) er
 		return err
 	}
 	height := docxLogoSpaceAfter
-	if r.footer {
+	if r.footer || g.house != nil {
 		height = docxRuleLine
 		g.setRunsFont([]domain.Paragraph{end}, r.styleID())
 	}
@@ -501,6 +503,33 @@ func (g *DOCXGenerator) ruleChromeParagraphs(target docxChromeTarget, rule chrom
 	return nil
 }
 
+// spaceChromeFromBody deja houseBodyGapPt entre el encabezado y el cuerpo, y
+// entre el cuerpo y el pie. Word lo cuenta en el alto de cada uno, así que solo
+// se nota si no cabe en el margen de la hoja.
+func spaceChromeFromBody(section domain.Section, chrome docxChrome) error {
+	if chrome.Header != nil && chrome.Header.Enabled {
+		header, err := section.Header(domain.HeaderDefault)
+		if err != nil {
+			return err
+		}
+		if p := header.Paragraphs(); len(p) > 0 {
+			if err := p[len(p)-1].SetSpacingAfter(houseBodyGapPt * 20); err != nil {
+				return err
+			}
+		}
+	}
+	if chrome.Footer != nil && chrome.Footer.Enabled {
+		footer, err := section.Footer(domain.FooterDefault)
+		if err != nil {
+			return err
+		}
+		if p := footer.Paragraphs(); len(p) > 0 {
+			return p[0].SetSpacingBefore(houseBodyGapPt * 20)
+		}
+	}
+	return nil
+}
+
 // addRuleParagraph agrega un párrafo que solo lleva rule.
 func (g *DOCXGenerator) addRuleParagraph(target docxParagraphAdder, rule chromeRule, styleID string) error {
 	p, err := target.AddParagraph()
@@ -518,6 +547,9 @@ func (g *DOCXGenerator) addRuleParagraph(target docxParagraphAdder, rule chromeR
 // lleva aire, para que un encabezado o un pie que lo empuja no la deje pegada
 // a él.
 func (g *DOCXGenerator) setChromeRule(p domain.Paragraph, rule chromeRule, styleID string) error {
+	if !rule.drawn() {
+		return nil
+	}
 	footer := styleID == domain.StyleIDFooter
 	var borders domain.ParagraphBorders
 	space := docxBorderSpace{}

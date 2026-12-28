@@ -364,6 +364,10 @@ func newHouseChrome(style *HouseStyle) *houseChrome {
 // usar, además del que dice por qué.
 const houseLogoWarning = "--house-style: the header logo %q is not available and was left out"
 
+// houseBodyGapPt es el aire mínimo, en puntos, entre el encabezado o el pie y
+// el cuerpo con --house-style. Si el margen de la hoja ya deja más, queda ese.
+const houseBodyGapPt = 13
+
 // isLogo dice si logo es el de la organización.
 func (h *houseChrome) isLogo(logo *ast.LogoConfig) bool {
 	return h != nil && h.logo != nil && h.logo == logo

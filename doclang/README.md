@@ -772,6 +772,8 @@ It is combined with what the document declares, section by section:
   own line below.
 - The header and the footer are as wide as the text of the body, and in DOCX their three zones
   always share one row.
+- There are at least 13pt between them and the body: a page margin without that room grows, one
+  that has it stays.
 - `{{title}}` in the organization's texts is the title of the output: `--title`, else the front
   matter's, else the first heading or the file name. It is not expanded again if it contains
   `{{...}}`. The document's other variables work too, and one the document doesn't define is

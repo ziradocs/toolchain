@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -712,5 +713,79 @@ func TestPDFMarginBoxes_RuleAndNotice(t *testing.T) {
 	// La segunda variante no hereda la línea de la primera.
 	if got := css(full, plain); !strings.Contains(got, "@bottom-left-corner { content: none; }") {
 		t.Errorf("the second page inherits the line: %s", got)
+	}
+}
+
+// TestDOCX_HouseStyle_BodyGap: el último párrafo del encabezado y el primero
+// del pie llevan el aire con el cuerpo, con línea y sin ella. Sin la opción
+// queda el de siempre.
+func TestDOCX_HouseStyle_BodyGap(t *testing.T) {
+	paragraph := regexp.MustCompile(`(?s)<w:p[ >].*?</w:p>`)
+	ends := func(parts map[string]string) (header, footer string) {
+		h := paragraph.FindAllString(sectionHeaders(t, parts, "header")[0], -1)
+		f := paragraph.FindAllString(sectionHeaders(t, parts, "footer")[0], -1)
+		return h[len(h)-1], f[0]
+	}
+	for name, house := range map[string]string{
+		"con línea":     houseFull,
+		"sin línea":     `{"header":{"logo":{"source":"logo.png"},"text":{"right":"D"}},"footer":{"text":{"left":"L"},"notice":"Aviso","page_numbers":{"enabled":true}}}`,
+		"una columna":   `{"header":{"logo":{"source":"logo.png"}},"footer":{"notice":"Aviso"}}`,
+		"solo número":   `{"header":{"text":{"left":"I"}},"footer":{"page_numbers":{"enabled":true}}}`,
+		"solo la línea": `{"header":{"border":{"enabled":true}},"footer":{"border":{"enabled":true}}}`,
+	} {
+		parts, _ := houseDOCX(t, parseInline(t, coverSource), house, GeneratorOptions{})
+		if h, f := ends(parts); !strings.Contains(h, `w:after="260"`) || !strings.Contains(f, `w:before="260"`) {
+			t.Errorf("%s: header ends with %s, footer starts with %s", name, h, f)
+		}
+	}
+	hf := logoConfig("logo.png")
+	hf.Header.Border = &ast.BorderConfig{Enabled: true}
+	hf.Footer = &ast.FooterConfig{Enabled: true, Text: &ast.HeaderFooterText{Left: "L"}, PageNumbers: &ast.PageNumbersConfig{Enabled: true}}
+	parts, _ := houseDOCX(t, parseInline(t, coverSource), "", GeneratorOptions{HeaderFooter: hf})
+	if h, f := ends(parts); !strings.Contains(h, `w:after="120"`) || strings.Contains(f, "w:before") {
+		t.Errorf("without the option: header ends with %s, footer starts with %s", h, f)
+	}
+}
+
+// TestPDFMarginBoxes_BodyGap: el margen crece solo lo que falta de aire con el
+// cuerpo; uno que ya lo deja no cambia.
+func TestPDFMarginBoxes_BodyGap(t *testing.T) {
+	const gap = houseBodyGapPt / 72.0
+	marginOf := func(css, edge string) float64 {
+		v, err := strconv.ParseFloat(regexp.MustCompile(`margin-` + edge + `: ([0-9.]+)in`).FindStringSubmatch(css)[1], 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	line := chromeRule{px: 1, style: "solid", color: "CCCCCC"}
+	header := pdfZones{logo: &pdfHeaderLogo{src: "a", w: 1, h: 25 / 25.4}, text: [3]string{2: "D"}, rule: line}
+	header.rule.bottom = true
+	footer := pdfZones{text: [3]string{"L"}, notice: strings.Repeat("palabra ", 40), rule: line}
+	footer.rule.top = true
+	for _, margin := range []string{"10mm", "60mm"} {
+		page := resolvePDFOptions(&ast.PageConfig{Margins: &ast.PageMargins{Top: margin, Bottom: margin}}, "", nil, newTestLogger())
+		css := func(gap float64) string {
+			h, f := header, footer
+			h.bodyGap, f.bodyGap = gap, gap
+			return pdfMarginBoxesCSS([]pdfPageChrome{{header: h, footer: f}}, page, "", newTestLogger())
+		}
+		before, after := css(0), css(gap)
+		if margin == "60mm" {
+			if before != after {
+				t.Errorf("a margin with room changed:\n%s\n%s", before, after)
+			}
+			continue
+		}
+		// Sin aire pedido, la línea queda a pdfRulePadIn del cuerpo.
+		for _, edge := range []string{"top", "bottom"} {
+			if got := marginOf(after, edge) - marginOf(before, edge); math.Abs(got-(gap-pdfRulePadIn)) > 0.001 {
+				t.Errorf("margin-%s grew %.4fin, want %.4fin", edge, got, gap-pdfRulePadIn)
+			}
+		}
+		// La línea del encabezado, a gap del cuerpo; la del pie, igual.
+		if !strings.Contains(after, " "+cssInches(gap)+" 0; background: none; }") || !strings.Contains(after, "margin: "+cssInches(gap)+" ") {
+			t.Errorf("the lines are not at %s from the body: %s", cssInches(gap), after)
+		}
 	}
 }

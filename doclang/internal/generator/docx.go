@@ -696,6 +696,13 @@ type docxParagraphAdder interface {
 // siempre. Van en una fila (renderChromeRow) si hay logo, si el pie lleva
 // textos y número, y con --house-style.
 func (g *DOCXGenerator) renderHeaderFooter(section domain.Section, chrome docxChrome, variables map[string]interface{}) error {
+	if err := g.renderHeaderFooterContent(section, chrome, variables); err != nil || g.house == nil {
+		return err
+	}
+	return spaceChromeFromBody(section, chrome)
+}
+
+func (g *DOCXGenerator) renderHeaderFooterContent(section domain.Section, chrome docxChrome, variables map[string]interface{}) error {
 	if chrome.Header != nil && chrome.Header.Enabled {
 		header, err := section.Header(domain.HeaderDefault)
 		if err != nil {

@@ -249,6 +249,9 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 		for i := range pages {
 			for _, z := range []*pdfZones{&pages[i].header, &pages[i].footer} {
 				z.insetL, z.insetR = insetL, insetR
+				if house != nil {
+					z.bodyGap = houseBodyGapPt / 72.0
+				}
 			}
 		}
 		renderOpts.CustomCSS = pdfMarginBoxesCSS(pages, pdfOpts, chromeColor, p.logger)

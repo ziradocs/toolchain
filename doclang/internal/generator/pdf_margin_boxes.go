@@ -180,6 +180,9 @@ type pdfZones struct {
 	// insetL e insetR meten todo desde los márgenes de la hoja, en pulgadas:
 	// el relleno del cuerpo al imprimir, para quedar a ras de su texto.
 	insetL, insetR float64
+	// bodyGap es el aire mínimo, en pulgadas, entre esto y el cuerpo (ver
+	// houseBodyGapPt). 0 deja lo que haya.
+	bodyGap float64
 }
 
 // pdfHeaderZones arma las zonas del encabezado. header == nil es el
@@ -414,8 +417,30 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 	case height > 0:
 		margin = max(margin, height+2*pdfMarginPadIn)
 	}
+	// El contenido va en medio de margin. Lo que le falte de aire con el
+	// cuerpo se agrega de ese lado, sin moverlo de su lugar en la hoja.
 	contentTop := (margin - height) / 2
+	contentBottom := contentTop
 	zonesTop, zonesBottom := 0.0, 0.0
+	if height > 0 || z.rule.drawn() {
+		free, onBodySide := contentBottom, z.rule.bottom
+		if edge == "bottom" {
+			free, onBodySide = contentTop, z.rule.top
+		}
+		if onBodySide {
+			free -= pdfRuleGapIn + ruleW
+		}
+		if extra := z.bodyGap - free; z.bodyGap > 0 && extra > 0 {
+			margin += extra
+			if edge == "bottom" {
+				contentTop += extra
+				zonesTop = extra
+			} else {
+				contentBottom += extra
+				zonesBottom = extra
+			}
+		}
+	}
 	if notice != "" {
 		zonesTop, zonesBottom = contentTop, margin-contentTop-zonesH
 	}
@@ -454,7 +479,7 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 		logoX, logoY := 0.0, 0.0
 		valign := "middle"
 		if logo != nil {
-			logoY = (margin - logo.h) / 2
+			logoY = (margin - zonesTop - zonesBottom - logo.h) / 2
 			switch i {
 			case zoneCenter:
 				logoX = (from[i]+to[i]-logo.w)/2 - boxFrom
@@ -462,7 +487,7 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 					// El logo arriba y el texto debajo, los dos centrados en
 					// el alto del margen.
 					block := logo.h + headerGapIn/2 + float64(lines[i])*pdfChromeLineIn
-					logoY = max((margin-block)/2, 0)
+					logoY = max((margin-zonesTop-zonesBottom-block)/2, 0)
 					top, valign = logoY+logo.h+headerGapIn/2, "top"
 				}
 			case zoneRight:
@@ -518,7 +543,7 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 		above, lineTop = contentTop-pdfRuleGapIn-ruleW, z.rule.css()
 	}
 	if z.rule.bottom {
-		below, lineBottom = contentTop-pdfRuleGapIn-ruleW, z.rule.css()
+		below, lineBottom = contentBottom-pdfRuleGapIn-ruleW, z.rule.css()
 	}
 	text, top := `""`, 0.0
 	if notice != "" {
