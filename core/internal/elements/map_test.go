@@ -584,7 +584,7 @@ func TestParseValue(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := parseValue(tt.input)
+			result, _ := parseValue(tt.input)
 			if result != tt.expected {
 				t.Errorf("parseValue(%v) = %v, expected %v", tt.input, result, tt.expected)
 			}
@@ -873,5 +873,21 @@ func TestMapParser_Parse_FencedInvalidJSON(t *testing.T) {
 	}
 	if !found {
 		t.Error("expected a MAP002 diagnostic for invalid JSON")
+	}
+}
+
+// En JSON, un "value" de 0 es un valor; uno ausente o null no lo es.
+func TestMapParser_JSONMarkerValueOfZero(t *testing.T) {
+	ctx := &ParseContext{Mode: "flex", Logger: &mockLogger{}, Lines: []string{"```map",
+		`{"markers": [{"lat": 1, "lng": 2, "value": 0}, {"lat": 1, "lng": 2}, {"lat": 1, "lng": 2, "value": null}, {"lat": 1, "lng": 2, "value": 7}]}`, "```"}}
+	result := (&MapParser{}).Parse(ctx, 0)
+	if result == nil || result.Error != nil {
+		t.Fatalf("does not parse: %+v", result)
+	}
+	markers := result.Element.(*ast.MapElement).Markers
+	for i, want := range []bool{true, false, false, true} {
+		if markers[i].HasValue() != want {
+			t.Errorf("marker %d has a value: %v, want %v", i, markers[i].HasValue(), want)
+		}
 	}
 }

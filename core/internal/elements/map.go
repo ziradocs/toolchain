@@ -89,7 +89,8 @@ type mapJSONMarker struct {
 	Details string   `json:"details"`
 	Color   string   `json:"color"`
 	Size    string   `json:"size"`
-	Value   float64  `json:"value"`
+	// Puntero por lo mismo: un valor 0 no es un marcador sin valor.
+	Value *float64 `json:"value"`
 }
 
 func (m mapJSONMarker) toMarker() (ast.MapMarker, error) {
@@ -98,7 +99,9 @@ func (m mapJSONMarker) toMarker() (ast.MapMarker, error) {
 		Details: m.Details,
 		Color:   m.Color,
 		Size:    m.Size,
-		Value:   m.Value,
+	}
+	if m.Value != nil {
+		marker.Value, marker.ValueSet = *m.Value, true
 	}
 	switch {
 	case len(m.Position) >= 2:
@@ -465,8 +468,7 @@ parseLoop:
 					if currentMarker == nil {
 						beforeMarker(i, key)
 					} else {
-						val := parseValue(value)
-						currentMarker.Value = val
+						currentMarker.Value, currentMarker.ValueSet = parseValue(value)
 						markerProps.read(key, i, i)
 					}
 				case "color":
@@ -564,15 +566,14 @@ func parseLatLng(value string) float64 {
 	return val
 }
 
-// parseValue parsea valores numéricos
-func parseValue(value string) float64 {
-	// Parsear valores usando strconv.ParseFloat
+// parseValue parsea valores numéricos.
+// Lo que no es un número no es un valor: ok lo distingue de un 0 escrito.
+func parseValue(value string) (val float64, ok bool) {
 	val, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
 	if err != nil {
-		// Log warning - usamos fmt.Printf temporal
-		return 0.0
+		return 0, false
 	}
-	return val
+	return val, true
 }
 
 // parseInlineMarker parsea un marcador en formato inline
@@ -617,7 +618,7 @@ func parseInlineMarker(line string) (*ast.MapMarker, error) {
 	// Value (campo 5) - opcional
 	if len(fields) > 5 {
 		if val, err := strconv.ParseFloat(strings.TrimSpace(fields[5]), 64); err == nil {
-			marker.Value = val
+			marker.Value, marker.ValueSet = val, true
 		}
 	}
 
