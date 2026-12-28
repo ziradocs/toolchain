@@ -239,18 +239,23 @@ func themeTypographyVars(themeName string, opts GeneratorOptions) map[string]str
 	return document.GetTheme(themeName).Variables
 }
 
+// themePrintBodyPt es la letra de body al imprimir, en puntos. Un valor que no
+// se entiende deja al cuerpo con el de la raíz.
+func themePrintBodyPt(vars map[string]string) float64 {
+	if v, ok := themeCSSValue(vars, "--doclang-print-font-size"); ok {
+		if pt, ok := cssFontSizePt(v, cssRootFontPt); ok {
+			return pt
+		}
+		return cssRootFontPt
+	}
+	body, _ := cssFontSizePt(cssDefaultPrintFontSize, cssRootFontPt)
+	return body
+}
+
 // applyThemeTypography completa s con la tipografía, los márgenes y los
 // colores del índice del tema (ver arriba).
 func applyThemeTypography(s *DOCXStyle, vars map[string]string, logger util.Logger) {
-	// Cuerpo. Un valor que no se entiende deja al cuerpo con el de la raíz.
-	body, _ := cssFontSizePt(cssDefaultPrintFontSize, cssRootFontPt)
-	if v, ok := themeCSSValue(vars, "--doclang-print-font-size"); ok {
-		if pt, ok := cssFontSizePt(v, cssRootFontPt); ok {
-			body = pt
-		} else {
-			body = cssRootFontPt
-		}
-	}
+	body := themePrintBodyPt(vars)
 	s.BodySizePt = body
 	s.FontSize = strconv.Itoa(docxHalfPoints(body))
 	s.FontSizeBase = s.FontSize
@@ -416,21 +421,28 @@ func themeDOCXMargins(vars map[string]string, bodyPt float64, paper domain.PageS
 			logger.Warn("DOCX: %s deja la hoja sin área de contenido al redondear a twips", themePageMarginVariable)
 		}
 	}
-	pad, _ := parseMarginShorthand(cssDefaultPrintPadding)
-	if v, ok := themeCSSValue(vars, "--doclang-print-padding"); ok {
-		p, err := parsePaddingShorthand(v, bodyPt, paperW-m[1]-m[3])
-		if err != nil {
-			// El CSS descarta el relleno: queda en 0.
-			p = [4]float64{}
-		}
-		pad = p
-	}
+	pad := themePrintPadding(vars, bodyPt, paperW-m[1]-m[3])
 	// Con el relleno, la caja de texto conserva al menos una pulgada.
 	if m[1]+pad[1]+m[3]+pad[3] <= paperW-1 {
 		m[1] += pad[1]
 		m[3] += pad[3]
 	}
 	return docxMarginTwips(m)
+}
+
+// themePrintPadding es el relleno de body al imprimir, en pulgadas (arriba,
+// derecha, abajo, izquierda), con la letra de body en bodyPt puntos y widthIn
+// entre los márgenes de la hoja.
+func themePrintPadding(vars map[string]string, bodyPt, widthIn float64) [4]float64 {
+	if v, ok := themeCSSValue(vars, "--doclang-print-padding"); ok {
+		pad, err := parsePaddingShorthand(v, bodyPt, widthIn)
+		if err != nil {
+			return [4]float64{} // el CSS descarta el relleno
+		}
+		return pad
+	}
+	pad, _ := parseMarginShorthand(cssDefaultPrintPadding)
+	return pad
 }
 
 func docxMarginTwips(m [4]float64) [4]int {

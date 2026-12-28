@@ -327,8 +327,11 @@ func TestDOCX_HouseStyle_Sections(t *testing.T) {
 	}
 	doc := parseInline(t, coverSource)
 	last := len(doc.ContentBlocks) - 1
-	doc.ContentBlocks[last].HeaderFooterOverride = &ast.ContentBlockHeaderFooterOverride{Footer: &ast.FooterConfig{Enabled: true, Text: &ast.HeaderFooterText{Left: "Propio"}}}
-	parts, _ := houseDOCX(t, doc, houseFull, GeneratorOptions{HeaderFooter: hf})
+	doc.ContentBlocks[last].HeaderFooterOverride = &ast.ContentBlockHeaderFooterOverride{
+		Header: &ast.HeaderConfig{Enabled: true, Logo: &ast.LogoConfig{Source: "logo.jpg", Alt: "del documento"}, Text: &ast.HeaderFooterText{Center: "De la sección"}},
+		Footer: &ast.FooterConfig{Enabled: true, Text: &ast.HeaderFooterText{Left: "Propio"}},
+	}
+	parts, _ := houseDOCX(t, doc, houseFull, GeneratorOptions{HeaderFooter: hf, TOC: true, PageBreaks: true})
 	headers, footers := sectionHeaders(t, parts, "header"), sectionHeaders(t, parts, "footer")
 	if len(headers) != 3 {
 		t.Fatalf("%d sections, want 3", len(headers))
@@ -349,6 +352,9 @@ func TestDOCX_HouseStyle_Sections(t *testing.T) {
 	}
 	if got := chromeText(headers[1]); got != "Global "+doc.FrontMatter.Title {
 		t.Errorf("the document's text: %q", got)
+	}
+	if got := chromeText(headers[2]); got != "De la sección" {
+		t.Errorf("the section's text: %q", got)
 	}
 	// Con la izquierda ocupada el aviso va debajo de la fila.
 	if cells, rest := chromeRowCells(t, footers[2]); strings.Join(cells, "|") != "Propio|Página [PAGE] de [NUMPAGES]" || rest != "Aviso de la casa" {
@@ -377,6 +383,33 @@ func TestDOCX_HouseStyle_Notice(t *testing.T) {
 		}
 		if strings.Contains(footer, "<w:pBdr>") {
 			t.Errorf("%s: a border nobody asked for", tt.name)
+		}
+	}
+	// Un texto izquierdo largo no quita el aviso, que va debajo.
+	long := strings.TrimSpace(strings.Repeat("Texto largo ", 12))
+	parts, _ := houseDOCX(t, parseInline(t, coverSource), `{"footer":{"notice":"Aviso","page_numbers":{"enabled":true}}}`, GeneratorOptions{
+		HeaderFooter: &ast.HeaderFooterConfig{Footer: &ast.FooterConfig{Enabled: true, Text: &ast.HeaderFooterText{Left: long}}},
+	})
+	if cells, rest := chromeRowCells(t, sectionHeaders(t, parts, "footer")[0]); cells[0] != long || len(cells) != 2 || rest != "Aviso" {
+		t.Errorf("long left text: %q, below %q", cells, rest)
+	}
+	// Un aviso largo junto al número se queda con lo que el número no usa, y
+	// la fila mide lo que el texto del cuerpo en cada papel.
+	for size, width := range map[string]int{"A4": 11906, "Letter": 12240} {
+		parts, _ = houseDOCX(t, parseInline(t, coverSource), `{"footer":{"notice":"`+long+`","page_numbers":{"enabled":true}}}`, GeneratorOptions{Page: &ast.PageConfig{Size: size}})
+		var cols []int
+		for _, m := range regexp.MustCompile(`<w:gridCol w:w="(\d+)"`).FindAllStringSubmatch(sectionHeaders(t, parts, "footer")[0], -1) {
+			n, _ := strconv.Atoi(m[1])
+			cols = append(cols, n)
+		}
+		margin := regexp.MustCompile(`<w:pgMar [^>]*>`).FindString(parts["word/document.xml"])
+		side := func(name string) int {
+			n, _ := strconv.Atoi(regexp.MustCompile(name + `="(\d+)"`).FindStringSubmatch(margin)[1])
+			return n
+		}
+		want := width - side("w:left") - side("w:right")
+		if len(cols) != 2 || cols[0] < 3*cols[1] || cols[0]+cols[1] < want-20 || cols[0]+cols[1] > want+20 {
+			t.Errorf("%s: columns %v, want %d in total and most of it for the notice", size, cols, want)
 		}
 	}
 	// Un aviso que no cabe se recorta y se dice.
@@ -463,8 +496,10 @@ func TestDOCX_HouseStyle_SVGLogo(t *testing.T) {
 	}
 	root, _ := headerLogoFixture(t)
 	parts, warns := houseDOCX(t, parseInline(t, "Un párrafo.\n"), `{"header":{"logo":{"source":"logo.svg"}}}`, GeneratorOptions{AssetRoot: root, ChromiumPath: os.Getenv("ZIRADOCS_TEST_CHROMIUM_PATH")})
-	if len(warns) > 0 {
-		t.Skipf("no Chromium: %q", warns)
+	if all := strings.Join(warns, "\n"); strings.Contains(all, "hromium") {
+		t.Skipf("no Chromium: %s", all)
+	} else if all != "" {
+		t.Errorf("warnings %s", all)
 	}
 	if h := sectionHeaders(t, parts, "header")[0]; !strings.Contains(h, "<w:drawing>") {
 		t.Error("the SVG logo is not in the header")
@@ -628,8 +663,13 @@ func TestPDF_HouseStyle(t *testing.T) {
 			}
 		}
 	}
+	long := strings.TrimSpace(strings.Repeat("Texto largo ", 20))
+	pages, _ := pdfPagesText(t, parseInline(t, "Un párrafo.\n"), GeneratorOptions{HouseStyle: parseHouse(t, `{"footer":{"text":{"left":"`+long+`"},"notice":"Aviso","page_numbers":{"enabled":true}}}`)})
+	if got := strings.Join(strings.Fields(pages[0]), " "); strings.Count(got, "Texto largo") != 20 || !strings.Contains(got, "Aviso") {
+		t.Errorf("long left text: %q", got)
+	}
 	// Con la izquierda ocupada el aviso va en su renglón.
-	pages, _ := pdfPagesText(t, parseInline(t, "Un párrafo.\n"), GeneratorOptions{HouseStyle: parseHouse(t, `{"footer":{"text":{"left":"Izquierda"},"notice":"Aviso","page_numbers":{"enabled":true}}}`)})
+	pages, _ = pdfPagesText(t, parseInline(t, "Un párrafo.\n"), GeneratorOptions{HouseStyle: parseHouse(t, `{"footer":{"text":{"left":"Izquierda"},"notice":"Aviso","page_numbers":{"enabled":true}}}`)})
 	if !regexp.MustCompile(`Izquierda +1 ?/ ?1\n+ *Aviso`).MatchString(pages[0]) {
 		t.Errorf("notice below: %q", pages[0])
 	}
@@ -660,6 +700,14 @@ func TestPDFMarginBoxes_RuleAndNotice(t *testing.T) {
 	}
 	if strings.Contains(got, "</style>") {
 		t.Error("the notice closes the <style>")
+	}
+	// Con relleno en el cuerpo, todo se mete lo mismo.
+	inset := full
+	inset.insetL, inset.insetR = 0.5, 0.5
+	width := page.PaperWidth - page.MarginLeft - page.MarginRight
+	if got := css(inset); !strings.Contains(got, "margin: 0 0 0 0.5000in; background: none;") || !strings.Contains(got, "width: "+cssInches(width-1)) ||
+		!strings.Contains(got, cssInches(-pdfPrintedWidthIn(page)+0.5)) {
+		t.Errorf("footer CSS with inset: %s", got)
 	}
 	// La segunda variante no hereda la línea de la primera.
 	if got := css(full, plain); !strings.Contains(got, "@bottom-left-corner { content: none; }") {

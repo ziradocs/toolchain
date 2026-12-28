@@ -27,6 +27,8 @@ type blockChrome struct {
 	// notice es el aviso de la organización cuando va en su propio renglón,
 	// debajo del pie (ver houseChrome.footer).
 	notice string
+	// noticeAtLeft dice que el texto izquierdo del pie es ese aviso.
+	noticeAtLeft bool
 }
 
 // blockChromes resuelve el encabezado y el pie de cada sección de doc, en
@@ -471,6 +473,16 @@ func splitZones(total float64, texts [3]string, logoZone int, logoW float64) (a,
 		return evenA, evenB
 	}
 	return a, b
+}
+
+// splitNotice es splitZones para un pie con el aviso de la organización a la
+// izquierda. El aviso suele ser largo y a la derecha solo va el número: sin
+// nada al centro, la derecha toma lo que mide y el aviso, el resto.
+func splitNotice(total float64, texts [3]string) (a, b float64) {
+	if right := textEm(texts[zoneRight])*zoneFontPx/96 + zonePadIn; texts[zoneCenter] == "" && texts[zoneRight] != "" && right < total/2 {
+		return total - right, total - right
+	}
+	return splitZones(total, texts, -1, 0)
 }
 
 // defaultSplit es el reparto parejo: en tercios si hay algo al centro, y por

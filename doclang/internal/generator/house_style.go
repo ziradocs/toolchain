@@ -396,7 +396,7 @@ func (h *houseChrome) over(c blockChrome, s chromeSettings) blockChrome {
 		c.Header = h.header(c.Header, s.legacyHeader)
 	}
 	if h.hasFooter {
-		c.Footer, c.notice = h.footer(c.Footer, s)
+		c.Footer, c.notice, c.noticeAtLeft = h.footer(c.Footer, s)
 	}
 	return c
 }
@@ -429,10 +429,10 @@ func (h *houseChrome) header(own *ast.HeaderConfig, legacy bool) *ast.HeaderConf
 	return out
 }
 
-// footer combina el pie de una sección, como header, y da el aviso si va en
-// su propio renglón. El aviso va a la izquierda si ahí no queda ni texto ni
-// número.
-func (h *houseChrome) footer(own *ast.FooterConfig, s chromeSettings) (footer *ast.FooterConfig, notice string) {
+// footer combina el pie de una sección, como header. El aviso va a la
+// izquierda si ahí no queda ni texto ni número (atLeft); si no, lo da aparte,
+// para su propio renglón.
+func (h *houseChrome) footer(own *ast.FooterConfig, s chromeSettings) (footer *ast.FooterConfig, notice string, atLeft bool) {
 	hasNotice := !resolvesBlank(h.notice, s.variables)
 	out := &ast.FooterConfig{Enabled: true, Text: h.footerText, PageNumbers: h.pageNumbers, Border: h.footerBorder}
 	switch {
@@ -455,11 +455,11 @@ func (h *houseChrome) footer(own *ast.FooterConfig, s chromeSettings) (footer *a
 		out.Border = own.Border
 	}
 	if !hasNotice {
-		return out, ""
+		return out, "", false
 	}
 	numberAtLeft := pageNumberFormat(out.PageNumbers, s.variables) != "" && zoneIndex(out.PageNumbers.Position, zoneRight) == zoneLeft
 	if numberAtLeft || drawnTexts(out.Text, s.variables)[zoneLeft] != "" {
-		return out, h.notice
+		return out, h.notice, false
 	}
 	text := ast.HeaderFooterText{}
 	if out.Text != nil {
@@ -467,7 +467,7 @@ func (h *houseChrome) footer(own *ast.FooterConfig, s chromeSettings) (footer *a
 	}
 	text.Left = h.notice
 	out.Text = &text
-	return out, ""
+	return out, "", true
 }
 
 // pageNumberFormat es el formato de la numeración con sus {{variables}},

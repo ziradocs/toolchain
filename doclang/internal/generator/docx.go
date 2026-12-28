@@ -726,7 +726,7 @@ func (g *DOCXGenerator) renderHeaderFooter(section domain.Section, chrome docxCh
 			return fmt.Errorf("failed to get footer: %w", err)
 		}
 		row := chromeRow{
-			footer: true, texts: drawnTexts(chrome.Footer.Text, variables), rule: chrome.footerRule,
+			footer: true, texts: drawnTexts(chrome.Footer.Text, variables), rule: chrome.footerRule, noticeAtLeft: chrome.noticeAtLeft,
 			number: pageNumberFormat(chrome.Footer.PageNumbers, variables), notice: strings.TrimSpace(renderer.ProcessVariables(chrome.notice, variables)),
 		}
 		if row.number != "" {

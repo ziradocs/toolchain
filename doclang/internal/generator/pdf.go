@@ -187,6 +187,16 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 	// cae al fallback legado gateado por ShowHeaders/ShowFooters.
 	contentWidth := pdfOpts.PaperWidth - pdfOpts.MarginLeft - pdfOpts.MarginRight
 	house := newHouseChrome(opts.HouseStyle)
+	// Con --house-style el encabezado y el pie van a ras del texto del cuerpo,
+	// como en el DOCX. Sin la opción siguen en los márgenes de la hoja.
+	insetL, insetR := 0.0, 0.0
+	if house != nil {
+		pad := themePrintPadding(opts.ThemeVariables, themePrintBodyPt(opts.ThemeVariables), contentWidth)
+		if contentWidth-pad[1]-pad[3] >= 1 {
+			insetR, insetL = pad[1], pad[3]
+			contentWidth -= insetL + insetR
+		}
+	}
 	chromeVariables := house.withTitle(variables, title)
 	settings := chromeSettings{variables: chromeVariables, legacyHeader: opts.ShowHeaders, legacyFooter: opts.ShowFooters, house: house, warn: p.logger.Warn}
 	plans, planOf := planChromes(doc, opts.HeaderFooter, settings, func(logo *ast.LogoConfig) *pdfHeaderLogo {
@@ -232,8 +242,13 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 			}
 			if showFooterOf(c) {
 				pages[i].footer = pdfFooterZones(c.Footer, chromeVariables)
-				pages[i].footer.rule = c.footerRule
+				pages[i].footer.rule, pages[i].footer.noticeAtLeft = c.footerRule, c.noticeAtLeft
 				pages[i].footer.notice = strings.TrimSpace(renderer.ProcessVariables(c.notice, chromeVariables))
+			}
+		}
+		for i := range pages {
+			for _, z := range []*pdfZones{&pages[i].header, &pages[i].footer} {
+				z.insetL, z.insetR = insetL, insetR
 			}
 		}
 		renderOpts.CustomCSS = pdfMarginBoxesCSS(pages, pdfOpts, chromeColor, p.logger)

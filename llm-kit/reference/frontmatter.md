@@ -357,7 +357,7 @@ hit a real limit of their own backend:
   for DOCX, downloaded for PDF only with `--allow-remote-images`. One that
   can't be used (missing, damaged, over 40 megapixels) is left out with a
   warning, with no marker on the page, and counts for
-  `--fail-on-unavailable`. A remote logo is not checked: Chromium downloads it
+  `--fail-on-unavailable` (the logo of `--house-style` doesn't). A remote logo is not checked: Chromium downloads it
   while printing, so one that answers 404 leaves its space empty, with no
   warning. Its proportions aren't known either, so it is fitted inside a 4:1
   box of `logo.height`.

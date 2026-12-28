@@ -225,9 +225,9 @@ type headerColumn struct {
 // headerColumns acomoda el logo y los textos en una fila, como el PDF: el
 // logo en la orilla de su zona y el texto a su lado; al centro, el logo
 // arriba del texto. Un lado vacío junto a un centro ocupado conserva su lugar.
-func headerColumns(texts [3]string, logoZone int, logoW, total float64) []headerColumn {
+// a y b son el reparto (ver splitZones).
+func headerColumns(a, b float64, texts [3]string, logoZone int, logoW, total float64) []headerColumn {
 	aligns := [3]domain.Alignment{domain.AlignmentLeft, domain.AlignmentCenter, domain.AlignmentRight}
-	a, b := splitZones(total, texts, logoZone, logoW)
 	var cols []headerColumn
 	for z, w := range [3]float64{a, b - a, total - b} {
 		if w <= 0 {
@@ -266,7 +266,9 @@ type chromeRow struct {
 	numberZone  int
 	numberStyle string
 	notice      string
-	rule        chromeRule
+	// noticeAtLeft: el texto izquierdo es el aviso (ver splitNotice).
+	noticeAtLeft bool
+	rule         chromeRule
 }
 
 // docxChromeTarget es lo común a domain.Header y domain.Footer.
@@ -316,7 +318,11 @@ func (g *DOCXGenerator) renderChromeRow(target docxChromeTarget, r chromeRow) er
 	if number != "" {
 		sample[r.numberZone] = strings.TrimSpace(sample[r.numberZone] + " " + number)
 	}
-	cols := headerColumns(sample, r.logoZone, logoW, g.contentWidthIn)
+	a, b := splitZones(g.contentWidthIn, sample, r.logoZone, logoW)
+	if r.noticeAtLeft {
+		a, b = splitNotice(g.contentWidthIn, sample)
+	}
+	cols := headerColumns(a, b, sample, r.logoZone, logoW, g.contentWidthIn)
 	for i, col := range cols {
 		if col.text == "" {
 			continue // solo el logo, o un lado vacío

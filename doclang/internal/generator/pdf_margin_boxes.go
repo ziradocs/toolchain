@@ -174,7 +174,12 @@ type pdfZones struct {
 	numberStyle string
 	// notice es el aviso que va debajo de las tres zonas, a todo lo ancho.
 	notice string
-	rule   chromeRule
+	// noticeAtLeft: el texto izquierdo es el aviso (ver splitNotice).
+	noticeAtLeft bool
+	rule         chromeRule
+	// insetL e insetR meten todo desde los márgenes de la hoja, en pulgadas:
+	// el relleno del cuerpo al imprimir, para quedar a ras de su texto.
+	insetL, insetR float64
 }
 
 // pdfHeaderZones arma las zonas del encabezado. header == nil es el
@@ -265,6 +270,9 @@ func (z pdfZones) layout(total float64) (number string, sample [3]string, from, 
 	}
 	// La zona i va de from[i] a to[i], desde la orilla izquierda del texto.
 	zoneA, zoneB := splitZones(total, sample, z.logoZone, logoW)
+	if z.noticeAtLeft {
+		zoneA, zoneB = splitNotice(total, sample)
+	}
 	from, to = [3]float64{0, zoneA, zoneB}, [3]float64{zoneA, zoneB, total}
 
 	// Aire a los lados del texto: el logo, y el medio espacio que separa una
@@ -356,7 +364,7 @@ func (z pdfZones) content(i int, number string, em float64) (css string, lines i
 // hereda de la primera, así que entonces la dicen todas.
 func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.PDFOptions, margin float64, color string, wide bool, logger util.Logger) {
 	margin = max(margin, 0)
-	total := max(page.PaperWidth-max(page.MarginLeft, 0)-max(page.MarginRight, 0), 0)
+	total := max(page.PaperWidth-max(page.MarginLeft, 0)-max(page.MarginRight, 0)-z.insetL-z.insetR, 0)
 
 	logoH := 0.0
 	if z.logo != nil {
@@ -461,25 +469,36 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 				logoX = boxTo - boxFrom - logo.w
 			}
 		}
+		boxMargin := "0"
+		if z.insetL > 0 || z.insetR > 0 {
+			// La del centro va en medio de la hoja: se corre lo que un lado
+			// tenga de más.
+			boxMargin = [3]string{
+				"0 0 0 " + cssInches(z.insetL),
+				fmt.Sprintf("0 %s 0 %s", cssInches(max(z.insetR-z.insetL, 0)), cssInches(max(z.insetL-z.insetR, 0))),
+				"0 " + cssInches(z.insetR) + " 0 0",
+			}[i]
+		}
 		textBox := func(width, left, right float64) string {
 			return pdfTextBox(content[i], width, side, valign, weight, style, color, top, right, zonesBottom, left)
 		}
 		switch {
 		case logo == nil:
-			b.WriteString(textBox(boxTo-boxFrom, left, right) + "margin: 0; background: none; }\n")
+			b.WriteString(textBox(boxTo-boxFrom, left, right) + "margin: " + boxMargin + "; background: none; }\n")
 		case logo.remote:
 			// Solo "contain" acota una imagen de proporción desconocida, y lo
 			// hace contra la caja entera, sin lugar para el texto: el relleno
 			// deja como área la reservada y el texto va en la caja de la
 			// esquina, corrida hasta esta zona.
-			fmt.Fprintf(b, `content: ""; width: %s; box-sizing: border-box; margin: 0; border: 0; padding: %s %s %s %s; background: url(%s) no-repeat %s center / contain content-box; }`+"\n",
-				cssInches(boxTo-boxFrom), cssInches(logoY), cssInches(boxTo-boxFrom-logoX-logo.w), cssInches(margin-logoY-logo.h), cssInches(logoX), cssString(logo.src), side)
+			fmt.Fprintf(b, `content: ""; width: %s; box-sizing: border-box; margin: %s; border: 0; padding: %s %s %s %s; background: url(%s) no-repeat %s center / contain content-box; }`+"\n",
+				cssInches(boxTo-boxFrom), boxMargin, cssInches(logoY), cssInches(boxTo-boxFrom-logoX-logo.w), cssInches(margin-logoY-logo.h), cssInches(logoX), cssString(logo.src), side)
 			if sample[i] != "" {
-				corner = textBox(to[i]-from[i], padL[i], padR[i]) + fmt.Sprintf("margin: 0 0 0 %s; background: none; ", cssInches(from[i]-total))
+				corner = textBox(to[i]-from[i], padL[i], padR[i]) + fmt.Sprintf("margin: 0 0 0 %s; background: none; ", cssInches(from[i]-total-z.insetR))
 			}
 		default:
 			b.WriteString(textBox(boxTo-boxFrom, left, right))
-			fmt.Fprintf(b, "margin: 0; background: url(%s) no-repeat %s %s / %s %s; }\n",
+			fmt.Fprintf(b, "margin: %s; background: url(%s) no-repeat %s %s / %s %s; }\n",
+				boxMargin,
 				cssString(logo.src), cssInches(logoX), cssInches(logoY), cssInches(logo.w), cssInches(logo.h))
 		}
 	}
@@ -508,10 +527,10 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 			top -= ruleW
 		}
 	}
-	printed := pdfPrintedWidthIn(page)
+	printed := pdfPrintedWidthIn(page) - z.insetL - z.insetR
 	fmt.Fprintf(b, "  @%s-left-corner { %sborder-top: %s; border-bottom: %s; margin: %s %s %s 0; background: none; }\n", edge,
 		pdfTextBox(text, printed, "left", "top", "400", "normal", color, top, 0, 0, 0),
-		lineTop, lineBottom, cssInches(above), cssInches(-printed), cssInches(below))
+		lineTop, lineBottom, cssInches(above), cssInches(-printed-z.insetL), cssInches(below))
 }
 
 // pdfPrintedWidthIn es el ancho del texto como lo imprime Chromium: la hoja
