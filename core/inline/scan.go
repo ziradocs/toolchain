@@ -217,7 +217,7 @@ func (s *scanner) enter(i int) int {
 	inUnit := i <= s.unitEnd
 	if !inUnit && s.fences != nil && (i == 0 || t[i-1] == '\n') {
 		at := sort.SearchInts(s.starts, i)
-		if f, ok := s.fences.At(s.lines, at); ok && !(f.Char == '`' && strings.Contains(f.Info, "`")) {
+		if f, ok := s.fences.At(s.lines, at); ok && (f.Char != '`' || !strings.Contains(f.Info, "`")) {
 			end, _, _ := s.fences.End(s.lines, at, f)
 			if end+1 < len(s.lines) {
 				return s.starts[end+1]
@@ -235,7 +235,7 @@ func (s *scanner) enter(i int) int {
 	item := s.kind == Prose && listItem.MatchString(t[i:s.lineEnd])
 	for start := i; s.unitEnd < len(t); {
 		next := lineEnd(t, s.unitEnd+1)
-		if s.kind != Line && !HardBreak(t[start:s.unitEnd]) && !(item && continuesItem(t[s.unitEnd+1:next])) {
+		if s.kind != Line && !HardBreak(t[start:s.unitEnd]) && (!item || !continuesItem(t[s.unitEnd+1:next])) {
 			break
 		}
 		start, s.unitEnd = s.unitEnd+1, next

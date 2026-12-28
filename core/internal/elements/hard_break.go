@@ -78,7 +78,7 @@ func joinLines(lines []proseLine, soft string) string {
 	from, char := 0, 0
 	for at := range joined {
 		brk, ok := breaks[at]
-		if ok && !(inCode != nil && inCode[char]) {
+		if ok && (inCode == nil || !inCode[char]) {
 			out.WriteString(joined[from:at])
 			if brk == breakBySpaces {
 				out.WriteString(`\`)

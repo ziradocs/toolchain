@@ -636,7 +636,7 @@ func (p *PointsParser) parseMarkdownList(ctx *ParseContext, startIndex int, elem
 				}
 			}
 			// Un comentario seguido de texto en su línea es texto del item.
-			startsOther := StartsOtherBlock(trimmed) && !(ctx.DocumentMarkdown && htmlcomment.Opens(trimmed))
+			startsOther := StartsOtherBlock(trimmed) && (!ctx.DocumentMarkdown || !htmlcomment.Opens(trimmed))
 			if last != nil && !startsOther && (paragraph || indent >= nest.lastContent()) {
 				run.add(&last.Content, ctx.proseLine(line))
 				paragraph = true
