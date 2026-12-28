@@ -750,8 +750,7 @@ without editing the document. `--format html` and `markdown` reject it.
 
 Every key is optional except `logo.source` inside a `logo`. The keys mean the same as in the
 `header:` and `footer:` front matter; `notice` exists only here. As there, `page_numbers` and
-`border` need `"enabled": true` to be drawn, and in the document a `header:` or `footer:` without
-`enabled: true` is a disabled one. An unknown or repeated key, a value of the wrong
+`border` need `"enabled": true` to be drawn. An unknown or repeated key, a value of the wrong
 type or that isn't understood, and a file that can't be read or is over 64 KB are errors, and
 nothing is written.
 
@@ -765,7 +764,9 @@ It is combined with what the document declares, section by section:
 | `border` | The document's if it declares the key; otherwise the organization's. |
 
 - With `enabled: false` in the document, texts and page number are left out, and the border is
-  drawn only if there is a logo or a notice for it.
+  drawn only if there is a logo or a notice for it. Only a written `enabled: false` does this:
+  with a house style, a `header:` or `footer:` of the document without the key, also in
+  `layout_defaults`, is an enabled one. Without a house style it is a disabled one, as always.
 - A house style without a `logo` keeps the document's. Without `header` or `footer`, that part of
   the document is as it was.
 - The `notice` is on the left of the footer; if a text or the page number is there, it goes on its

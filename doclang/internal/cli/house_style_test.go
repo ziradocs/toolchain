@@ -5,10 +5,14 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -152,5 +156,125 @@ func TestBuild_HouseStyleLogoPath(t *testing.T) {
 		if got != want {
 			t.Errorf("%s: logo in the file %v, want %v", source, got, want)
 		}
+	}
+}
+
+const houseCompany = `{"header":{"text":{"left":"CasaEnc"}},"footer":{"text":{"center":"CasaPie"},"notice":"CasaAviso","page_numbers":{"enabled":true,"format":"Hoja {{current}}"}}}`
+
+// houseSections son los front matter de TestBuild_HouseStyleEnabled, con lo que
+// lleva la portada y lo que llevan las demás hojas.
+var houseSections = []struct{ name, yaml, cover, body string }{
+	{"falta la llave", "header: {text: {left: DocEnc}}\nfooter: {border: {enabled: true}}\n",
+		"DocEnc CasaPie CasaAviso Hoja", "DocEnc CasaPie CasaAviso Hoja"},
+	{"falta y sin textos", "header: {height: 20mm}\nfooter: {text: {right: DocPie}}\n",
+		"CasaEnc DocPie CasaAviso Hoja", "CasaEnc DocPie CasaAviso Hoja"},
+	{"false escrito", "header: {enabled: false, text: {left: DocEnc}}\nfooter: {enabled: false, text: {right: DocPie}}\n",
+		"CasaAviso", "CasaAviso"},
+	{"portada apagada", "header: {text: {left: DocEnc}}\nfooter: {text: {right: DocPie}}\nlayout_defaults:\n  title: {header: {enabled: false}, footer: {enabled: false}}\n",
+		"CasaAviso", "DocEnc DocPie CasaAviso Hoja"},
+	{"portada con lo suyo", "footer: {enabled: false}\nlayout_defaults:\n  title: {header: {text: {left: DocEnc}}, footer: {text: {right: DocPie}}}\n",
+		"DocEnc DocPie CasaAviso Hoja", "CasaEnc CasaAviso"},
+}
+
+var houseMark = regexp.MustCompile(`DocEnc|CasaEnc|DocPie|CasaPie|CasaAviso|Hoja`)
+
+func checkHouseMarks(t *testing.T, name, text, want string) {
+	t.Helper()
+	got := map[string]bool{}
+	for _, m := range houseMark.FindAllString(text, -1) {
+		got[m] = true
+	}
+	for _, w := range strings.Fields(want) {
+		if !got[w] {
+			t.Errorf("%s: lacks %s", name, w)
+		}
+		delete(got, w)
+	}
+	for m := range got {
+		t.Errorf("%s: has %s", name, m)
+	}
+}
+
+// TestBuild_HouseStyleEnabled: solo un enabled: false escrito apaga los textos
+// y el número. Vale también con un filtro, que recibe enabled: false en los dos
+// casos, y sin la opción la llave que falta sigue apagando.
+func TestBuild_HouseStyleEnabled(t *testing.T) {
+	const body = "---\n# Portada\n\nUno.\n\n# Alcance\n\nDos.\n"
+	style := houseFile(t, houseCompany)
+	filters := [][]string{nil}
+	if runtime.GOOS != "windows" {
+		filter := filepath.Join(t.TempDir(), "igual.sh")
+		if err := os.WriteFile(filter, []byte("#!/bin/sh\ncat\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		filters = append(filters, []string{"--filter", filter})
+	}
+	build := func(source, format string, args ...string) string {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "doc.md"), []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := NewBuildCommand(nil, nil, nil, nil, nil)
+		cmd.SetArgs(append([]string{filepath.Join(dir, "doc.md"), "--format", format, "--output", dir, "--toc=false", "--log-level", "error"}, args...))
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		if err := cmd.Execute(); err != nil {
+			if format == "pdf" && strings.Contains(err.Error(), "hromium") {
+				t.Skipf("no Chromium: %v", err)
+			}
+			t.Fatal(err)
+		}
+		return filepath.Join(dir, "doc."+format)
+	}
+	reference := regexp.MustCompile(`<w:(?:header|footer)Reference [^>]*r:id="([^"]+)"`)
+	target := regexp.MustCompile(`<Relationship [^>]*>`)
+	docx := func(path string) (sections []string) {
+		parts := readDOCXParts(t, path)
+		files := map[string]string{}
+		for _, r := range target.FindAllString(parts["word/_rels/document.xml.rels"], -1) {
+			id, file := regexp.MustCompile(`Id="([^"]+)"`).FindStringSubmatch(r), regexp.MustCompile(`Target="([^"]+)"`).FindStringSubmatch(r)
+			files[id[1]] = parts["word/"+file[1]]
+		}
+		for _, s := range strings.SplitAfter(parts["word/document.xml"], "</w:sectPr>") {
+			text := ""
+			for _, m := range reference.FindAllStringSubmatch(s, -1) {
+				text += files[m[1]]
+			}
+			if text != "" {
+				sections = append(sections, text)
+			}
+		}
+		return sections
+	}
+
+	for _, tt := range houseSections {
+		for _, filter := range filters {
+			sections := docx(build("---\ntitle: Portada\nmode: auto\n"+tt.yaml+body, "docx", append([]string{"--house-style", style}, filter...)...))
+			if len(sections) == 0 {
+				t.Fatalf("%s: no headers", tt.name)
+			}
+			name := fmt.Sprintf("docx, %s %q", tt.name, filter)
+			checkHouseMarks(t, name+" cover", sections[0], tt.cover)
+			checkHouseMarks(t, name+" body", sections[len(sections)-1], tt.body)
+		}
+	}
+	if s := docx(build("---\ntitle: Portada\nmode: auto\n"+houseSections[0].yaml+body, "docx")); len(s) != 0 {
+		t.Errorf("without the option a header without enabled is drawn: %q", s)
+	}
+
+	if testing.Short() {
+		return
+	}
+	pdftotext, err := exec.LookPath("pdftotext")
+	if err != nil {
+		t.Skip("needs pdftotext")
+	}
+	for _, tt := range houseSections {
+		out, err := exec.Command(pdftotext, "-layout", build("---\ntitle: Portada\nmode: auto\n"+tt.yaml+body, "pdf", "--house-style", style), "-").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages := strings.Split(strings.TrimSuffix(string(out), "\f"), "\f")
+		checkHouseMarks(t, "pdf, "+tt.name+" cover", pages[0], tt.cover)
+		checkHouseMarks(t, "pdf, "+tt.name+" body", pages[len(pages)-1], tt.body)
 	}
 }

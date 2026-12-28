@@ -138,6 +138,9 @@ type Prepared struct {
 	// generador, para que la salida use el mismo idioma con el que se
 	// resolvieron los \ref.
 	DefaultLang string
+	// frontMatter es el YAML del front matter de la fuente (ver
+	// withHouseSections).
+	frontMatter string
 	// ParseDiagnostics y LintDiagnostics son los avisos que no frenaron el
 	// build (warnings/info), con la política de lint aplicada (EvaluatePolicy);
 	// con errores, Prepare devuelve DiagnosticsError.
@@ -241,6 +244,10 @@ func Prepare(log util.Logger, content []byte, opts PrepareOptions) (*Prepared, e
 	doc, err := transform.RunBuiltins(doc, []transform.Transform{XrefTransform(opts.DefaultLang)})
 	if err != nil {
 		return nil, fmt.Errorf("built-in transform stage failed: %w", err)
+	}
+	frontMatter := ""
+	if doc.FrontMatter != nil {
+		frontMatter = doc.FrontMatter.Raw
 	}
 	if len(opts.Filters) > 0 {
 		log.Info("TRANSFORM", "Aplicando %d filtro(s) externo(s)...", len(opts.Filters))
@@ -389,6 +396,7 @@ func Prepare(log util.Logger, content []byte, opts PrepareOptions) (*Prepared, e
 		Sources:          sources,
 		DocDir:           opts.DocDir,
 		DefaultLang:      opts.DefaultLang,
+		frontMatter:      frontMatter,
 		ParseDiagnostics: parserActive,
 		LintDiagnostics:  activeDiags,
 	}, nil
@@ -578,6 +586,9 @@ func Generate(log util.Logger, p *Prepared, inputFile string, opts GenerateOptio
 	// El título de --title entra recién acá, con el TOC y la numeración ya
 	// resueltos sobre la fuente tal cual (ver withTitle).
 	doc = withTitle(doc, title)
+	if opts.HouseStyle != nil {
+		doc = withHouseSections(doc, p.frontMatter)
+	}
 
 	var pageConfig *ast.PageConfig
 	var headerFooterConfig *ast.HeaderFooterConfig

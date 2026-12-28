@@ -366,7 +366,9 @@ hit a real limit of their own backend:
 - **`doclang build --house-style <file.json>` (PDF and DOCX).** Combines the
   header and footer of an organization with these ones, without editing the
   document: its logo and notice are on every page, and its texts, page numbers
-  and borders are used where the document declares none. The file format and
+  and borders are used where the document declares none. Only with this option,
+  a `header:` or `footer:` without the `enabled` key counts as enabled: write
+  `enabled: false` to turn off its texts and page number. The file format and
   the rules are in doclang's README, "House style".
 - **Markdown.** No page concept exists, so `header:`/`footer:`/
   `layout_defaults:` are round-tripped back into the front matter verbatim
