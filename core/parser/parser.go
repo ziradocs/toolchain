@@ -126,7 +126,7 @@ func (p *Parser) ParseDocument(content string, filePath string) (*ast.AST, []dia
 			}
 		}
 
-		processed, report := normalize.ProcessWithDetection(content, detectionResult, base.DialectDocuments, p.logger)
+		processed, report := normalizeDocument(content, bodyOffset, detectionResult, p.logger)
 		if report.WasModified {
 			normalizationModified = true
 			rulesApplied := len(report.GetTransformationsApplied())

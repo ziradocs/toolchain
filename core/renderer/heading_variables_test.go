@@ -85,8 +85,9 @@ func TestHeadingVariables_MatchParagraphText(t *testing.T) {
 			if len(subsections) != 1 {
 				t.Fatalf("extractSubsections devolvió %d subsecciones, quería 1", len(subsections))
 			}
-			if subsections[0].Title != body {
-				t.Errorf("título en el TOC\n got %q\nwant %q", subsections[0].Title, body)
+			// En el índice el encabezado ya va dentro de una liga.
+			if want := linkTagPattern.ReplaceAllString(body, ""); subsections[0].Title != want {
+				t.Errorf("título en el TOC\n got %q\nwant %q", subsections[0].Title, want)
 			}
 		})
 	}
@@ -158,7 +159,7 @@ func TestHeadingVariables_RawHTMLWithoutSourceKeepsAttributes(t *testing.T) {
 
 	block := ast.ContentBlock{Elements: []ast.Element{raw}}
 	subs := extractSubsections(block, 3, vars)
-	if len(subs) != 1 || subs[0].Title != `<a href="{{v}}">a</a> javascript:alert(1)` {
+	if len(subs) != 1 || subs[0].Title != `a javascript:alert(1)` {
 		t.Errorf("extractSubsections = %#v", subs)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -305,7 +306,7 @@ func formatStrictElement(el ast.Element) (string, error) {
 	case *ast.QuoteElement:
 		body, err = formatStrictQuote(e)
 	case *ast.ChecklistElement:
-		body, err = formatStrictChecklist(e)
+		body, err = formatStrictChecklist(e, false)
 	case *ast.QuizElement:
 		body, err = formatQuiz(e)
 	case *ast.PollElement:
@@ -472,7 +473,7 @@ func formatPointList(items []ast.PointItem, listType string, sub bool, start *in
 			runStart = true
 			delim = ""
 		}
-		fmt.Fprintf(&b, "%s %s", marker, item.Content)
+		fmt.Fprintf(&b, "%s %s", marker, itemSource(item.Content, len(marker)+1))
 		if len(item.SubPoints) > 0 {
 			b.WriteString("\n")
 			// SubListType is the capability's field; without it the parser
@@ -490,6 +491,12 @@ func formatPointList(items []ast.PointItem, listType string, sub bool, start *in
 		}
 	}
 	return b.String()
+}
+
+// itemSource escribe el texto de un item con lo que sigue a cada salto forzado
+// ("\\\n") en la columna content, donde empieza su texto.
+func itemSource(text string, content int) string {
+	return strings.ReplaceAll(text, "\\\n", "\\\n"+strings.Repeat(" ", content))
 }
 
 func formatStrictCode(e *ast.CodeElement) (string, error) {
@@ -948,8 +955,8 @@ func validateStrictQuoteContent(content string, hasMetadata bool) error {
 // El parser arma el árbol por sangría a cualquier profundidad (un item más
 // sangrado que el anterior es su sub-tarea), así que esa sangría vuelve a dar
 // el mismo árbol.
-func formatStrictChecklist(e *ast.ChecklistElement) (string, error) {
-	if err := validateStrictChecklistItems(e.Items); err != nil {
+func formatStrictChecklist(e *ast.ChecklistElement, document bool) (string, error) {
+	if err := validateStrictChecklistItems(e.Items, document); err != nil {
 		return "", err
 	}
 
@@ -971,16 +978,52 @@ func formatStrictChecklist(e *ast.ChecklistElement) (string, error) {
 //   - Content con salto de línea: parseStrictChecklist procesa línea por
 //     línea; una segunda línea de "contenido" se interpretaría como
 //     continuation del item o como un item nuevo, nunca como texto del
-//     mismo Content.
-func validateStrictChecklistItems(items []ast.ChecklistItem) error {
+//     mismo Content. En un documento sí lo es después de un salto forzado
+//     (checkItemBreaks).
+func validateStrictChecklistItems(items []ast.ChecklistItem, document bool) error {
 	for _, item := range items {
 		if item.Content == "" {
 			return newUnsupported("checklist", "an item with no content cannot be represented: the strict parser needs non-empty content to recognize an item, so it would vanish silently when read back")
 		}
-		if strings.Contains(item.Content, "\n") {
+		if document {
+			if err := checkItemBreaks("checklist", item.Content, func(line string) bool {
+				return elements.EndsStrictBody("  "+line, 0) || strictTaskRe.MatchString(line)
+			}); err != nil {
+				return err
+			}
+		} else if strings.Contains(item.Content, "\n") {
 			return newUnsupported("checklist", fmt.Sprintf("the content of the item %q contains a line break: the strict parser reads each line of an item separately, so the next line would be read as a continuation or a new item, not as part of the same content", item.Content))
 		}
-		if err := validateStrictChecklistItems(item.SubItems); err != nil {
+		if err := validateStrictChecklistItems(item.SubItems, document); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// strictTaskRe es una línea que abre otra tarea dentro de un CHECKLIST.
+var strictTaskRe = regexp.MustCompile(`^\[[xX\s]\]`)
+
+// checkItemBreaks rechaza el texto de un item de un documento si alguna de sus
+// líneas no se releería en strict como texto del item: la que no sigue a un
+// salto forzado, o la que opens dice que abre otra cosa.
+func checkItemBreaks(element, content string, opens func(line string) bool) error {
+	lines := strings.Split(content, "\n")
+	for i, line := range lines[1:] {
+		above := lines[i]
+		if (len(above)-len(strings.TrimRight(above, `\`)))%2 == 0 || !elements.ContinuesItem(line) || opens(line) {
+			return newUnsupported(element, fmt.Sprintf("the line %q of an item would not be read by the strict parser as text of the item: it cannot be represented without loss", line))
+		}
+	}
+	return nil
+}
+
+func checkPointBreaks(items []ast.PointItem) error {
+	for _, item := range items {
+		if err := checkItemBreaks("points", item.Content, (&elements.PointsParser{}).IsListItem); err != nil {
+			return err
+		}
+		if err := checkPointBreaks(item.SubPoints); err != nil {
 			return err
 		}
 	}
@@ -995,7 +1038,7 @@ func formatStrictChecklistItems(items []ast.ChecklistItem, indentLevel int) stri
 		if item.Checked {
 			mark = "x"
 		}
-		fmt.Fprintf(&b, "%s[%s] %s\n", prefix, mark, item.Content)
+		fmt.Fprintf(&b, "%s[%s] %s\n", prefix, mark, itemSource(item.Content, indentLevel+4))
 		if len(item.SubItems) > 0 {
 			b.WriteString(formatStrictChecklistItems(item.SubItems, indentLevel+2))
 		}

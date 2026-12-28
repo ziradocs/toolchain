@@ -63,6 +63,8 @@ func TestResolve(t *testing.T) {
 			[]string{"1 1 x1 Uno."}, []string{"4 1 duplicada"}},
 		{"sin pareja", "A[^1] b[^2].\n\n[^2]: Dos.\n\n[^3]: Tres.\n",
 			[]string{"1 2 x1 Dos."}, []string{"1 1 sin definición", "5 3 sin uso"}},
+		{"escapes y comentarios", "\\[^1] [^1\\] <!-- [^1] --> `\\`[^1].\n\n[^1]: Uno.\n",
+			[]string{"1 1 x1 Uno."}, nil},
 		{"patrones", "El patrón [^abc], [^0-9]+ y [^a-z].\n", nil, nil},
 		{"patrones junto a notas", "A[^x]. El patrón [^0-9]+ y [^a-z] y [^\\s].\n\n[^x]: X.\n", []string{"1 x x1 X."}, nil},
 		{"nota dentro de nota", "A[^1].\n\n[^1]: Ver [^2].\n[^2]: Dos.\n",

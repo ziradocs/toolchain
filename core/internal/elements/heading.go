@@ -8,6 +8,7 @@ import (
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
+	"go.ziradocs.com/core/v2/inline"
 	"go.ziradocs.com/core/v2/internal/anchors"
 	"go.ziradocs.com/core/v2/renderer"
 )
@@ -55,7 +56,9 @@ func BuildHeadingElement(text string, level int, pos diagnostics.Position, expli
 	// Se usa la variante "Line" (no la ProcessInlineMarkdownSecure genérica):
 	// un header es una sola línea y nunca debe interpretarse como lista
 	// ("- Foo" no debe volverse <ul><li>Foo</li></ul> dentro de un <h3>).
-	anchorSource := text
+	// Sin explicitID el encabezado es de un documento: SlideLang siempre lo da.
+	// Un comentario del título no llega al id.
+	anchorSource := inline.StripComments(text, inline.Line)
 	if explicitID != "" {
 		anchorSource = explicitID
 	}

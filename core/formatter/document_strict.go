@@ -113,7 +113,7 @@ func formatDocumentStrictWithoutIDs(doc *ast.AST) (string, error) {
 				continue
 			}
 
-			elText, err := formatStrictElement(footnoteSource(el))
+			elText, err := formatDocumentStrictElement(el)
 			if err != nil {
 				return "", err
 			}
@@ -132,6 +132,24 @@ func formatDocumentStrictWithoutIDs(doc *ast.AST) (string, error) {
 		out = strings.TrimSuffix(out, "\n")
 	}
 	return out, nil
+}
+
+// formatDocumentStrictElement es formatStrictElement para lo que un documento
+// escribe distinto: las notas y los saltos forzados dentro de un item.
+func formatDocumentStrictElement(el ast.Element) (string, error) {
+	switch e := el.(type) {
+	case *ast.ChecklistElement:
+		text, err := formatStrictChecklist(e, true)
+		if err != nil || text == "" {
+			return "", err
+		}
+		return indent(text, 2) + "\n", nil
+	case *ast.PointsElement:
+		if err := checkPointBreaks(e.Items); err != nil {
+			return "", err
+		}
+	}
+	return formatStrictElement(footnoteSource(el))
 }
 
 // checkSectionTitle valida el título de un SECTION, que NO usa la guarda

@@ -12,6 +12,7 @@ import (
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/internal/fence"
+	"go.ziradocs.com/core/v2/internal/htmlcomment"
 	"go.ziradocs.com/core/v2/util"
 )
 
@@ -98,6 +99,11 @@ type ParseContext struct {
 	// cualquier otra y queda en false.
 	FootnoteDefinitions bool
 
+	// DocumentMarkdown lo fijan los parsers de documentos: el cuerpo se lee como
+	// Markdown común donde una presentación conserva la lectura que ya tenía.
+	// Vale también dentro de un bloque o de una columna.
+	DocumentMarkdown bool
+
 	// footnoteBody lo fija TextParser al leer un párrafo de una nota después
 	// del primero: ese párrafo no abre otra nota aunque empiece con `[^x]:`.
 	footnoteBody bool
@@ -115,6 +121,10 @@ type ParseContext struct {
 	// flex: dónde cierra cada cerca de código (ver fence.Index). Nil: el
 	// primer parser que lo necesita arma uno para Lines.
 	FenceIndex *fence.Index
+
+	// CommentIndex lo comparten las secciones de un documento: dónde se cierra
+	// cada comentario HTML (ver commentAt). Nil: se arma uno para Lines.
+	CommentIndex *htmlcomment.Index
 
 	// SlideBoundaries lo fija strictBody en el cuerpo de un SLIDE de una
 	// presentación strict: ahí el separador de láminas también abre la lámina
@@ -180,12 +190,21 @@ type ParseResult struct {
 	// recibe el resultado agrega los dos, en ese orden (ver Elements).
 	Trailing ast.Element
 
+	// HeadingLevel, si no es 0, dice que Element es el texto de un título
+	// subrayado de un documento: 1 con ===, 2 con ---. ConsumedLines cuenta el
+	// subrayado. Sólo lo da el cuerpo de una sección flex.
+	HeadingLevel int
+
 	// Rest son los demás elementos que salen de estas líneas en un documento
 	// con definiciones de notas: las de un TEXT strict, cada una su propio
 	// elemento (ver ParseContext.FootnoteDefinitions), y las que van pegadas
 	// a una lista flex (ver notesInList). ConsumedLines cuenta las líneas de
 	// todos.
 	Rest []ast.Element
+
+	// tail son las líneas consumidas después del último item de una lista (ver
+	// notesInList).
+	tail int
 }
 
 // Elements da Element, Trailing si lo hay y Rest, en ese orden.
@@ -308,6 +327,28 @@ func (ctx *ParseContext) fenceBody(start, end int, closed bool) (body []string, 
 	return append([]string(nil), ctx.Lines[start+1:stop]...), consumed
 }
 
+// commentAt dice si en un documento ctx.Lines[i] abre un comentario HTML de
+// bloque, y en qué línea termina. Lo que hay adentro no se lee.
+func (ctx *ParseContext) commentAt(i int) (end int, ok bool) {
+	if !ctx.DocumentMarkdown || !htmlcomment.Opens(strings.TrimSpace(ctx.Lines[i])) {
+		return 0, false
+	}
+	if ctx.CommentIndex == nil {
+		ctx.CommentIndex = &htmlcomment.Index{}
+	}
+	return ctx.CommentIndex.Block(ctx.Lines, i)
+}
+
+// Comment es el comentario HTML de bloque que empieza en ctx.Lines[i], tal como
+// se escribió, y las líneas que ocupa, o nil si ahí no hay ninguno.
+func (ctx *ParseContext) Comment(i int) (*ast.TextElement, int) {
+	end, ok := ctx.commentAt(i)
+	if !ok {
+		return nil, 0
+	}
+	return ast.NewTextElement(ctx.Position(i), htmlcomment.Text(ctx.Lines[i:end+1])), end - i + 1
+}
+
 // lookaheadParser lo implementa un ElementParser que no decide con su línea
 // sola: una cerca de tildes abre un bloque solo si cierra más abajo.
 type lookaheadParser interface {
@@ -371,6 +412,10 @@ func (r *Registry) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	}
 
 	line := ctx.Lines[startIndex]
+
+	if comment, n := ctx.Comment(startIndex); comment != nil {
+		return &ParseResult{Element: comment, ConsumedLines: n}
+	}
 
 	// Intentar con cada parser registrado
 	for _, parser := range r.parsers {

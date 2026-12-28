@@ -4,12 +4,10 @@
 package renderer
 
 import (
-	"html"
 	"net/url"
-	"regexp"
 	"strings"
-	"unicode/utf8"
 
+	"go.ziradocs.com/core/v2/inline"
 	"go.ziradocs.com/core/v2/internal/inlinelink"
 )
 
@@ -230,10 +228,6 @@ func decodeLinkDestination(escaped string) string {
 	return DecodeLinkDestination(unescapeLinkDestination(escaped))
 }
 
-// charRefPattern reconoce una referencia de carácter completa, terminada en
-// ";" como exige CommonMark.
-var charRefPattern = regexp.MustCompile(`&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{0,31});`)
-
 // DecodeLinkDestination decodifica las referencias de carácter (&#106;,
 // &colon;, &amp;...) de un destino de enlace o imagen inline, como hace
 // CommonMark con los destinos. Importa para el filtro de esquemas: sin
@@ -244,23 +238,13 @@ var charRefPattern = regexp.MustCompile(`&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[
 // html.UnescapeString no sirve tal cual: fuera de un atributo también
 // decodifica entidades heredadas sin ";" y por prefijo, así que el query
 // string "?id=1&section=intro" salía como "?id=1§ion=intro" (y "&param=",
-// "&region=", "&copy=" igual). Por eso se aplica solo a lo que casa con
-// charRefPattern, y se descarta su resultado cuando no es la referencia
-// entera (p. ej. "&notit;", que por prefijo daría "¬it;").
+// "&region=", "&copy=" igual). Por eso lo hace inline.DecodeEntities, que lee
+// la referencia entera o nada.
 //
 // Es el paso que el renderer aplica antes de validar el esquema, expuesto
 // para que el linter valide exactamente la misma URL.
 func DecodeLinkDestination(raw string) string {
-	if !strings.Contains(raw, "&") {
-		return raw
-	}
-	return charRefPattern.ReplaceAllStringFunc(raw, func(ref string) string {
-		decoded := html.UnescapeString(ref)
-		if decoded == ref || utf8.RuneCountInString(decoded) > 2 {
-			return ref
-		}
-		return decoded
-	})
+	return inline.DecodeEntities(raw)
 }
 
 // URLProblem clasifica por qué ValidateURLScheme rechaza una URL.
@@ -287,12 +271,10 @@ func ClassifyURL(rawURL string) (problem URLProblem, scheme string) {
 		return URLInvalid, ""
 	}
 	scheme = strings.ToLower(parsedURL.Scheme)
-	switch scheme {
-	case "http", "https", "mailto", "tel", "ftp", "":
+	if inline.AllowedScheme(scheme) {
 		return URLAllowed, scheme
-	default:
-		return URLSchemeNotAllowed, scheme
 	}
+	return URLSchemeNotAllowed, scheme
 }
 
 // InlineLink es un enlace [texto](destino) o una imagen ![alt](destino)
@@ -330,6 +312,8 @@ type InlineLink struct {
 // lint que diga "este enlace no se va a emitir" no puede contradecir al HTML.
 // Un enlace que el renderer deja literal (sin destino balanceado, o con la
 // etiqueta cruzando un tag) no aparece.
+//
+// Es la lectura de una presentación; la de un documento es FindDocumentLinks.
 func FindInlineLinks(text string) []InlineLink {
 	var out []InlineLink
 	record := func(l InlineLink) { out = append(out, l) }
@@ -337,6 +321,20 @@ func FindInlineLinks(text string) []InlineLink {
 		if strings.Contains(line, "](") {
 			processInlineFormats(EscapeHTML(line), record)
 		}
+	}
+	return out
+}
+
+// FindDocumentLinks es FindInlineLinks para el Markdown de un documento, con
+// las reglas de documentInline. text ya pasó por inline.Document.Source. Las
+// ligas sueltas no salen: su esquema siempre está permitido.
+func FindDocumentLinks(text string) []InlineLink {
+	if !strings.Contains(text, "](") {
+		return nil
+	}
+	var out []InlineLink
+	for _, line := range inline.Units(strings.Split(text, "\n")) {
+		documentInline(line, func(l InlineLink) { out = append(out, l) })
 	}
 	return out
 }

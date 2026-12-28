@@ -323,6 +323,30 @@ that: a sublist takes the kind of its parent and numbering starts at 1.
 `slidelang fmt` and `doclang fmt` write each item with the marker and starting
 number the author used, so the output builds to the same AST.
 
+A checklist item indented less than the first one is its sibling, in documents
+and in presentations; up to v2.76.0 its text was lost. In a DocLang document the
+same holds for any list, as in CommonMark; in a presentation a less indented
+bullet or number ends the list and starts another one.
+
+In a DocLang document a task (`- [ ] text`, `- [x] text`) is an item of a bullet
+list, as in GFM: it may be mixed with plain bullets, nest at any depth and
+continue on the next line. The AST has no list that holds both, so a mixed list
+is written as consecutive elements that keep the order: each run of items that
+hold only tasks, at every depth, is a `checklist`, and each run of the others is
+a `points`. A task under a plain bullet or under a number, or a task with plain
+items under it, stays in the `points` list, with its box as text at the start of
+`content` (`[ ] text`); core HTML draws that box, and a consumer of the JSON AST
+sees the text. `- [x](url)` and `- [x][ref]` are items with a link, not tasks.
+`doclang fmt` writes the runs of a mixed list together, as the author did. A strict
+`POINTS` of a document reads its tasks the same way. In a
+presentation, a list that starts with a task holds only tasks and one that starts
+with a bullet holds no box, as before.
+
+One blank line between two items does not end a list, and two do. (CommonMark
+keeps one list however many there are.) `doclang fmt` relies on it: it leaves
+two blank lines between two consecutive lists that would otherwise read back as
+one.
+
 Inside a quote (`>` in flex, `QUOTE` in strict) and inside a `:::` block, a list
 item keeps, in `content`, the indentation it has beyond the first line of the
 body, so the nesting survives in the AST; prose lines are trimmed as before.
@@ -1631,7 +1655,9 @@ Unicode space such as NBSP counts) or the end of the line, so `2 * 3 * 4` and
 is bold. A backslash makes a delimiter character literal: `\*`, `\=` and `\~`
 show the character without the backslash, except inside a code span or a link
 destination. `\_` is not an escape (`_` is not a delimiter in this dialect),
-`\\` is kept as written, and `` \` `` is not an escape either.
+`\\` is kept as written, and `` \` `` is not an escape either. In a DocLang
+document every CommonMark escape applies: see
+[Inline Markdown in documents](#inline-markdown-in-documents).
 
 ### Links and images
 
@@ -1640,8 +1666,8 @@ special blocks, columns, metrics, quiz and poll text, headings) accept inline
 links and images. In SlideLang the slide's own header lines (title, heading,
 subtitle and kicker, in flex and strict) are one-line prose too: they accept
 the same inline formatting as a heading, never a list or a block. A DocLang
-section title is plain text: it is written escaped, without Markdown, in the
-HTML, the TOC and its anchor.
+section title is drawn like a heading; in the TOC, the `<title>` and the page
+header it is text without the marks. Its anchor still comes from the source.
 
 ```
 [link text](destination)
@@ -1689,6 +1715,74 @@ not a valid URL, is dropped: a link renders as its text alone, an inline image
 as its alt text, and a block image is not drawn. The linter reports each such
 destination as `LINK001` (warning). Destinations built from `{{variables}}` are
 resolved at render time and are not checked by the linter.
+
+### Inline Markdown in documents
+
+A DocLang document reads its prose as CommonMark with the GitHub extensions. The
+rules below apply when it is drawn: `content` keeps what the author wrote, and
+`contentHTML` describes the drawn text. An element that is not drawn, because it
+only holds a comment or link definitions, has `content` and no `contentHTML`: a
+consumer of the JSON AST must not fall back to `content` for it. In a SlideLang
+presentation all of this is text, as before. The Go package `core/inline` holds these rules, so every
+generator can share them.
+
+- *Comments.* `<!-- … -->` is not drawn, in the middle of a line or as a
+  paragraph of its own, and does not reach a heading id, the TOC or an alt text.
+  The space beside it goes too. A paragraph, list item, heading or quote that
+  only held a comment is not drawn; a table cell stays, empty. A comment in code
+  or in the destination of a link is kept, and `<!--` without `-->` is text.
+- *Line breaks.* A backslash at the end of a line, and `<br>`, `<br/>` or
+  `<br />` in any case, are a line break. In the TOC, the `<title>` and the page
+  header they are a space. No other HTML is accepted: `<br class="x">` is text.
+- *Autolinks.* `<https://…>` and `<name@example.com>` are links, and so are
+  `https://…`, `http://…` and `www.…` on their own. Final punctuation, a `)`
+  without its pair and a final entity are left out, as in GitHub. Inside code,
+  another link or an image they are text. A host without a dot is accepted
+  (`http://localhost:3000`), as GitHub does.
+- *Reference links.* `[text][label]`, `[label][]` and `[label]`, and the same
+  with an image, take their destination from `[label]: destination "title"`.
+  Labels are compared without regard to case or repeated spaces, and the first
+  definition wins. `[text][label]` with a label that is not defined is text, and
+  so is `[x]`.
+- *Escapes.* A backslash before any ASCII punctuation character makes it
+  literal. In a formula, `$$…$$` or `\(…\)` in one line or `\[…\]` in one or
+  several lines of a paragraph, the backslash belongs to LaTeX and only `\*`, `\=`
+  and `\~` are escapes. A defined label such as `a[1]` is not a link there.
+- *`\[…\]`.* It is a formula when it closes in the same paragraph, cell or list
+  item and what it holds looks like one: it has a LaTeX command (`\frac`,
+  `\alpha`) or a power (`x^2`), or it has `=` or `+` and is separated from both
+  brackets by a space or a line break (`\[ y = 2 \]`). Otherwise the backslashes
+  are escapes, as in CommonMark: `\[Note\]` shows `[Note]`, `\[key=value\]` shows
+  `[key=value]`, and `\[^1]` and `\[text](url)` are text.
+- *Character references.* `&nbsp;`, `&copy;`, `&#8212;` and the like are drawn
+  as their character, never as HTML or as a delimiter: `&lt;b&gt;` shows `<b>`
+  and `&#42;a&#42;` shows `*a*`. In code they are text.
+- *Formatting and links.* A format contains a whole link or stays inside its
+  text: `[Basic*](a) and [Pro*](b)` is two links with an asterisk. The text of a
+  link may hold one level of brackets.
+
+A definition that no link uses is hidden only if its destination is certainly an
+address: an `http`, `https`, `ftp` or `mailto` URL, `www.…`, a path that starts
+with `/`, `./` or `../`, or the lone `#` of a comment, `[//]: # (a comment)`.
+Anything else is drawn as the author wrote it: `[Note]: important`,
+`[Client]: N/A`, `[Date]: 01/02/2026`, `[Ticket]: #1234`. If a link uses the
+label, the definition is hidden whatever its destination is. For a definition
+that is not certainly an address, `[TODO]: something else` repeats the label and
+does not use it.
+
+A definition is written at the start of a paragraph of a section, one per line.
+Consecutive definitions are one `TextElement`, with a line break between them;
+its `contentHTML` holds the lines that are drawn, if any. `fmt` writes them back
+in place. In strict they are the whole
+body of a `TEXT`.
+
+Differences from CommonMark: an unused definition whose destination is not
+certainly an address is text, as said above. A definition in a list, a quote, a `:::` block or a
+column is text, and so is one whose title is on the next line. An
+`[[x](a)]{.class}` span does not hold a link with its own text, only an autolink.
+A bare address without `<…>` (`name@example.com`) is not a link.
+The titles of diagrams, charts and maps, the labels of a code group and the data
+of a map marker are not Markdown: they are drawn as written.
 
 ### Footnote definitions (documents)
 
@@ -1768,6 +1862,8 @@ reference, stays as text. So does a pattern such as `[^abc]` or `[^0-9]+`.
 - *Links and spans.* `[^1](url)` is a link and `[^1]{.danger}` a styled span. A
   reference in the text of a link is written as a number that is not a link in
   HTML, since a link cannot hold another.
+- *Escapes and comments.* `\[^1]` and a mark inside a comment are not
+  references.
 - *Variables.* References are read before `{{variables}}` are replaced: a
   `[^1]` in the value of a variable is text.
 
@@ -1792,9 +1888,117 @@ back to every reference.
 
 ### Comments
 
-There is no line-comment syntax. A line that starts with `//` is text in flex.
+In a document `<!-- … -->` is not drawn (see
+[Inline Markdown in documents](#inline-markdown-in-documents)). There is no
+line-comment syntax. A line that starts with `//` is text in flex.
 In strict it is not an element: a `SLIDE` body discards it with the
 `STRICT003` warning and a `SECTION` body reports it as an error.
+
+A DocLang document has HTML comments. One that starts its line and ends a line is
+a **block comment**, a `text` element of its own whose `content` is the comment
+as written, blank lines included, without the indentation of its first line.
+Nothing inside it is read: no heading, list, fence, footnote definition, `:::` or
+`---`. Text after the `-->` of a comment of several lines is part of the element.
+`doclang fmt` keeps comments.
+
+```markdown
+<!-- Reviewed by legal.
+
+## Pending section
+-->
+```
+
+- A block comment ends a paragraph, as in CommonMark.
+- Next to a list item, or separated from one by a single blank line and either
+  indented to its text or followed by another item, it does not end the list or
+  restart its numbers: the element goes after the list, as a footnote definition
+  does. With a blank line on each side and no indentation it separates two lists,
+  the usual Markdown idiom.
+- In a `:::` block it stays in the `content` of the block, and a `:::` inside it
+  does not close the block. In a strict `TEXT`, `POINTS` or `CHECKLIST`, or
+  between two elements of a `SECTION`, it is a `text` element of its own.
+- A comment with text before it, or after it on the same line (`<!-- a --> b`),
+  is part of its paragraph or list item. A `<!--` without a `-->` is text, and so
+  is one in a strict document that would only end in another `SECTION`.
+- In code, a comment is code. An `@include` line is expanded before comments are
+  read, also inside one.
+- A comment does not cross the limit of a file. A `<!--` without its `-->` in an
+  included file is text, as in that file alone, whatever the document that
+  includes it has below; the same holds for one in the root. In a block comment
+  that opens and closes in its own file, a `-->` of a file included inside it does
+  not end it. The expanded text writes them as `\<!--` and `--\>`, on the same
+  line.
+
+In a presentation `<!--` is text, as before.
+
+### Underlined headings (documents)
+
+In the body of a section of a flex DocLang document, a line of only `=` or only
+`-` under a paragraph makes it a heading, as in CommonMark: `=` is a `#` (it
+opens a section) and `-` is a `##`. `doclang fmt` writes the `#` form.
+
+```markdown
+Quarterly report
+================
+
+Results
+-------
+```
+
+- The whole paragraph is the heading, joined with spaces, also when it has several
+  lines. The underline may be of any length and has at most three columns of
+  indentation.
+- Up to v2.76.0 a `---` right under a paragraph was ignored as a separator. Now it
+  is a heading; leave a blank line above a separator. Under a list, a quote, a
+  table, an image, a heading or a footnote definition it is still ignored.
+- On its own, a line of three or more `-` is ignored, as `---` and `***` are. Up to
+  v2.76.0 four or more were text.
+- A text in a column or in a `:::` block, and a presentation, have no underlined
+  headings.
+
+### Quotes with several paragraphs (documents)
+
+The HTML of a document draws every paragraph of a quote in its own `<p>`, in flex
+(an empty `>` line) and in strict (a blank line). Lines that start with another
+`>` are a quote inside the quote, up to 16 levels, and the lines after them
+without a `>` continue its last paragraph, as in CommonMark. A list or a code
+fence inside the nested quote reads as in the outer one. The AST does not change:
+the whole quote is one `QuoteElement` whose `content` keeps the blank lines and
+the inner `>`, and its `contentHTML` is still the one-paragraph inline Markdown.
+Up to v2.76.0 the paragraphs were joined with nothing between them and the inner
+`>` was drawn. A presentation still draws a quote in one `<p>`.
+
+### Hard line breaks (documents)
+
+The lines of a paragraph, a list item, a task or a footnote are joined with a
+space. In a DocLang document a line that ends in two or more spaces, or in a
+backslash, breaks there, as in CommonMark:
+
+```markdown
+12 Main Street\
+Springfield
+```
+
+`content` carries the break as a backslash and a newline, whichever way it was
+written: `"12 Main Street\\\nSpringfield"` in JSON. `doclang fmt` writes the
+backslash. `<br>` stays in `content` as written.
+
+- The break needs another line of the same block below it. At the end of a
+  paragraph, or before a line that opens a list or another block, two spaces are
+  dropped and a backslash is text.
+- Inside a code span there is no break, and an escaped backslash (`\\`) is not one.
+- A quote already keeps its line breaks in `content`; a hard break adds the
+  backslash to its line, except inside a code block. A `:::` body does not need
+  one: each of its lines is already a line of its own.
+- In a strict `TEXT` or `CHECKLIST` the same rule applies to the lines of the
+  body. A strict `POINTS` item, and an item of a flex list with
+  `nested-list-types-v1` or `list-start-v1`, has one line; after a hard break it
+  goes on in the next one.
+- A line that ends in a backslash and spaces (`a\  `) does not break. CommonMark
+  breaks there and keeps the backslash.
+
+In a presentation these lines are joined with a space, and the backslash stays,
+as before.
 
 ### Directives
 
@@ -1946,6 +2150,20 @@ Special blocks provide structured content:
 | `right` | `::: right` | Right column |
 | `highlight` | `::: highlight` | Highlighted content |
 | `code-group` | `::: code-group` | Grouped code blocks |
+
+In a DocLang document a GitHub alert, a quote whose first line is only its type,
+is one of these blocks. `[!NOTE]` is `note`, `[!TIP]` is `tip`, `[!IMPORTANT]` is
+`info`, `[!WARNING]` is `warning` and `[!CAUTION]` is `danger`, in any case.
+`doclang fmt` writes the `:::` form:
+
+```markdown
+> [!WARNING]
+> Back up the database first.
+```
+
+Any other type, a type with text on its line or with no body, and an alert whose
+body has a `:::` or `---` line that would end the block, stay a quote. In a
+presentation all of them are quotes, as before.
 
 A block ends at its own `:::` line. A block that is never closed takes
 everything up to the next `---`, the next `SLIDE`/`SECTION` at column 0, or the

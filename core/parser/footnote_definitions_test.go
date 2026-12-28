@@ -182,7 +182,7 @@ func TestDocumentFootnoteDefinitionsNextToLists(t *testing.T) {
 		{"tareas y luego pasos", "- [ ] a[^1]\n[^1]: nota\n2. b\n", []string{
 			"tareas 1-1", "  [] a[^1]", "[^1]: nota", "lista", "  2. b"}},
 		{"una tarea más afuera que la primera", "  - [ ] a[^1]\n[^1]: nota\n- [x] b\n", []string{
-			"tareas 1-1", "  [] a[^1]", "[^1]: nota", "tareas 3-3", "  [] b"}},
+			"tareas 1-3", "  [] a[^1]", "  [] b", "[^1]: nota"}},
 		{"listas con tipo", typed + "1. a[^1]\n[^1]: nota\n   - b\n   [^2]: otra\n2. c\n", []string{
 			"lista", "  1. a[^1]", "    - b", "  2. c", "[^1]: nota", "[^2]: otra"}},
 		{"en una sublista de tareas", "- [ ] a\n  - [ ] b[^1]\n    [^1]: nota\n    [^2]: otra\n      sigue\n  - [ ] c\n- [ ] d\n", []string{

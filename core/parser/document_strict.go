@@ -67,6 +67,7 @@ func NewDocumentStrictParser(input string, log util.Logger) *DocumentStrictParse
 			lines:               strings.Split(input, "\n"),
 			logger:              log,
 			footnoteDefinitions: true,
+			documentMarkdown:    true,
 		},
 		input: input,
 	}

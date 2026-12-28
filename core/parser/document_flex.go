@@ -11,10 +11,9 @@ import (
 	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/internal/elements"
 	"go.ziradocs.com/core/v2/internal/fence"
+	"go.ziradocs.com/core/v2/internal/htmlcomment"
 	"go.ziradocs.com/core/v2/internal/lineend"
-	"go.ziradocs.com/core/v2/internal/normalize"
 	"go.ziradocs.com/core/v2/internal/normalize/normalizer"
-	"go.ziradocs.com/core/v2/internal/normalize/normalizer/base"
 	"go.ziradocs.com/core/v2/util"
 )
 
@@ -40,6 +39,12 @@ type DocumentFlexParser struct {
 	// fenceIndex lo comparten igual: dónde cierra cada cerca de código
 	// (internal/fence). Sin él cada elemento armaría el suyo.
 	fenceIndex *fence.Index
+	// commentIndex, igual: dónde se cierra cada comentario HTML.
+	commentIndex *htmlcomment.Index
+
+	// underlined es el título subrayado con === que abre la sección siguiente:
+	// ya se leyó, al terminar el cuerpo de la anterior.
+	underlined *ast.TextElement
 
 	// lineOffset son las líneas del archivo que preceden a lines[0]. Ver
 	// strictBody.lineOffset (strict.go) para la explicación completa (#245).
@@ -80,8 +85,10 @@ func (p *DocumentFlexParser) parseContext() *elements.ParseContext {
 		// párrafo).
 		DocumentHeadings:    true,
 		FootnoteDefinitions: true,
+		DocumentMarkdown:    true,
 		MathIndex:           p.mathIndex,
 		FenceIndex:          p.fenceIndex,
+		CommentIndex:        p.commentIndex,
 	}
 }
 
@@ -100,6 +107,7 @@ func NewDocumentFlexParser(input string, log util.Logger) *DocumentFlexParser {
 		registry:      elements.GetDefaultRegistry(),
 		mathIndex:     elements.NewMathIndex(),
 		fenceIndex:    fence.NewIndex(),
+		commentIndex:  &htmlcomment.Index{},
 		hasTitleBlock: false,
 		normalized:    false,
 	}
@@ -154,7 +162,7 @@ func NewDocumentFlexParserWithNormalization(input string, log util.Logger) *Docu
 	}
 
 	// Normalizar el contenido usando la API del factory
-	processedContent, report := normalize.ProcessWithDetection(input, detectionResult, base.DialectDocuments, log)
+	processedContent, report := normalizeDocument(input, bodyOffset, detectionResult, log)
 
 	wasModified := false
 	if report.WasModified {
@@ -197,7 +205,7 @@ func (p *DocumentFlexParser) Parse() (*ast.AST, []diagnostics.Diagnostic) {
 	body := p.lines
 
 	// Parse document sections (content blocks in AST terms)
-	for p.currentLine < len(p.lines) {
+	for p.currentLine < len(p.lines) || p.underlined != nil {
 		block := p.parseSection()
 		if block != nil {
 			astNode.ContentBlocks = append(astNode.ContentBlocks, *block)
@@ -262,8 +270,14 @@ func parseDocumentFrontMatter(input string, astNode *ast.AST) ([]string, []diagn
 }
 
 // parseSection parsea una sección del documento (equivalente a un "slide" en el AST)
-// SOLO `#` crea nuevas secciones. `##` y `###` son subsecciones dentro de la sección.
+// SOLO `#`, o un título subrayado con ===, crea nuevas secciones. `##` y `###`
+// son subsecciones dentro de la sección.
 func (p *DocumentFlexParser) parseSection() *ast.ContentBlock {
+	if title := p.underlined; title != nil {
+		p.underlined = nil
+		return p.parseTitledSection(title.Position, title.Content)
+	}
+
 	// Skip empty lines
 	for p.currentLine < len(p.lines) && strings.TrimSpace(p.lines[p.currentLine]) == "" {
 		p.currentLine++
@@ -292,15 +306,19 @@ func (p *DocumentFlexParser) parseSection() *ast.ContentBlock {
 		return nil
 	}
 
+	p.currentLine++
+	return p.parseTitledSection(pos, strings.TrimSpace(line[2:]))
+}
+
+// parseTitledSection arma la sección que abre un título de nivel 1, `# título`
+// o subrayado con ===, con el cuerpo que empieza en la línea actual.
+func (p *DocumentFlexParser) parseTitledSection(pos diagnostics.Position, blockTitle string) *ast.ContentBlock {
 	// Primer H1 se marca como title, los demás como content
 	blockType := "content"
 	if !p.hasTitleBlock {
 		blockType = "title"
 		p.hasTitleBlock = true
 	}
-
-	blockTitle := strings.TrimSpace(line[2:])
-	p.currentLine++
 
 	block := ast.NewContentBlock(pos, blockType)
 
@@ -408,6 +426,16 @@ func (p *DocumentFlexParser) parseSectionBody(block *ast.ContentBlock) {
 			p.addError(zeroConsumptionMessage(result.Element, trimmed))
 			p.addElementResultDiagnostics(ctx, result, startLine)
 			p.currentLine++
+			continue
+		}
+		if result.HeadingLevel > 0 {
+			title := result.Element.(*ast.TextElement)
+			p.currentLine += result.ConsumedLines
+			if result.HeadingLevel == 1 {
+				p.underlined = title
+				break
+			}
+			block.Elements = append(block.Elements, elements.BuildHeadingElement(title.Content, 2, title.Position, ""))
 			continue
 		}
 		if result.Element != nil {

@@ -7,7 +7,9 @@ import (
 	"regexp"
 	"strings"
 
+	"go.ziradocs.com/core/v2/inline"
 	"go.ziradocs.com/core/v2/internal/codespan"
+	"go.ziradocs.com/core/v2/internal/doctext"
 	"go.ziradocs.com/core/v2/internal/fence"
 	"go.ziradocs.com/core/v2/internal/footnote"
 	"go.ziradocs.com/core/v2/internal/inlinelink"
@@ -15,17 +17,17 @@ import (
 
 // Kind is how a field splits its text before reading the inline Markdown,
 // which decides where a code span or a link can start and end.
-type Kind int
+type Kind = doctext.Kind
 
 const (
 	// Lines reads each line on its own: paragraphs, list items, table cells
 	// and columns.
-	Lines Kind = iota
+	Lines = doctext.Lines
 	// Line reads the text as one line: headings and titles.
-	Line
+	Line = doctext.Line
 	// Prose is Lines, except that a list item goes on over its continuation
 	// lines: quotes and `:::` blocks.
-	Prose
+	Prose = doctext.Prose
 )
 
 // mark es una marca `[^x]` de un texto.
@@ -44,6 +46,7 @@ func scan(text string, kind Kind) (refs, openings []mark) {
 	if !strings.Contains(text, "[^") {
 		return nil, nil
 	}
+	text = literalText(text, kind)
 	if _, _, ok := footnote.Definition(text); ok {
 		defer func() {
 			for i := range refs {
@@ -76,6 +79,22 @@ func scan(text string, kind Kind) (refs, openings []mark) {
 }
 
 var listItem = regexp.MustCompile(`^[ \t]*(?:[-*+]|[0-9]{1,9}[.)]) +`)
+
+// literalText es text con lo que no puede ser parte de una marca tapado, sin
+// cambiar los índices: los comentarios y los corchetes con una diagonal de
+// escape.
+func literalText(text string, kind Kind) string {
+	if !strings.Contains(text, "<!--") && !strings.Contains(text, `\`) {
+		return text
+	}
+	masked := []byte(text)
+	for _, tok := range inline.Scan(text, inline.Kind(kind)) {
+		if tok.Kind == inline.Comment || tok.Kind == inline.Escape && strings.ContainsAny(tok.Text, "[]") {
+			cover(masked, tok.Start, tok.End, 'x')
+		}
+	}
+	return string(masked)
+}
 
 func continuesItem(line string) bool {
 	return strings.TrimSpace(line) != "" && !listItem.MatchString(line)

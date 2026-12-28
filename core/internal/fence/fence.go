@@ -543,3 +543,22 @@ func forContent(content string, preferTildes bool) (f string, ok bool) {
 	}
 	return b, true
 }
+
+// Prose es Lines para las cercas escritas dentro de un texto de prosa: una línea
+// de backticks con otros más adelante (```código``` en línea) no abre ninguna.
+// Devuelve nil si no hay cercas.
+func Prose(lines []string) []bool {
+	var skip []bool
+	for i, line := range lines {
+		if f, ok := Open(strings.TrimSpace(line)); ok {
+			if skip == nil {
+				skip = make([]bool, len(lines))
+			}
+			skip[i] = f.Char == '`' && strings.Contains(f.Info, "`")
+		}
+	}
+	if skip == nil || len(lines) == 1 {
+		return nil
+	}
+	return Lines(lines, skip)
+}

@@ -73,11 +73,11 @@ func TestNestedListsHTML(t *testing.T) {
 			"<ul><li>a<ul><li>b</li></ul><ol><li>c</li><li>d</li></ol></li></ul>",
 		},
 		{
-			// Una tarea debajo de un item común queda como texto del item,
-			// igual que en DOCX, PPTX y Markdown.
+			// Una tarea debajo de un item común sale con su casilla; en el
+			// JSON, y en DOCX y Markdown, es texto del item.
 			"task under a plain bullet",
 			flexDoc("- a\n  - [ ] b\n"),
-			"<ul><li>a<ul><li>[ ] b</li></ul></li></ul>",
+			`<ul><li>a<ul><li class="task"><input type="checkbox"  disabled> b</li></ul></li></ul>`,
 		},
 		{
 			"paren delimiter and a change of delimiter",

@@ -5,6 +5,7 @@ package renderer
 
 import (
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/inline"
 	"go.ziradocs.com/core/v2/internal/anchors"
 )
 
@@ -87,7 +88,7 @@ func sectionAnchorBases(doc *ast.AST, variables map[string]interface{}) []string
 	}
 	out := make([]string, len(doc.ContentBlocks))
 	anchors.WalkDocument(doc, func(i int, title string) {
-		out[i] = anchors.DocumentBase(DeriveAnchor(proseLineVariables(title, variables)))
+		out[i] = anchors.DocumentBase(DeriveAnchor(substituteLine(inline.StripComments(title, inline.Line), variables)))
 	}, nil)
 	return out
 }

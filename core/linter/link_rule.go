@@ -8,6 +8,7 @@ import (
 
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
+	"go.ziradocs.com/core/v2/inline"
 	"go.ziradocs.com/core/v2/renderer"
 )
 
@@ -31,7 +32,16 @@ import (
 // documento completo (*ast.AST) y no por bloque: el bloque no conoce el
 // frontmatter. Un placeholder sin variable definida queda literal, como en el
 // HTML.
-type LinkDestinationRule struct{}
+//
+// Un documento se lee como lo dibuja el HTML: sin sus comentarios y con sus
+// ligas por referencia ya resueltas (paquete inline).
+type LinkDestinationRule struct {
+	dialect Dialect
+}
+
+func (r *LinkDestinationRule) setDialect(d Dialect) {
+	r.dialect = d
+}
 
 func (r *LinkDestinationRule) Check(node ast.Node) []diagnostics.Diagnostic {
 	doc, ok := node.(*ast.AST)
@@ -39,18 +49,29 @@ func (r *LinkDestinationRule) Check(node ast.Node) []diagnostics.Diagnostic {
 		return nil
 	}
 	variables := doc.FrontMatter.BuildVariables()
+	find := renderer.FindInlineLinks
+	if r.dialect == DialectDocuments {
+		find = renderer.FindDocumentLinks
+		links := inline.Read(doc)
+		doc = links.Body(doc, nil)
+		for i := range doc.ContentBlocks {
+			block := &doc.ContentBlocks[i]
+			block.Title = links.Source(block.Title, inline.Line)
+			block.Heading = links.Source(block.Heading, inline.Line)
+		}
+	}
 	var diags []diagnostics.Diagnostic
 	for i := range doc.ContentBlocks {
-		diags = append(diags, checkLinkDestinations(&doc.ContentBlocks[i], variables)...)
+		diags = append(diags, checkLinkDestinations(&doc.ContentBlocks[i], variables, find)...)
 	}
 	return diags
 }
 
-func checkLinkDestinations(block *ast.ContentBlock, variables map[string]interface{}) []diagnostics.Diagnostic {
+func checkLinkDestinations(block *ast.ContentBlock, variables map[string]interface{}, find func(string) []renderer.InlineLink) []diagnostics.Diagnostic {
 	var diags []diagnostics.Diagnostic
-	inline := func(pos diagnostics.Position, texts ...string) {
+	check := func(pos diagnostics.Position, texts ...string) {
 		for _, text := range texts {
-			for _, link := range renderer.FindInlineLinks(renderer.ProcessVariables(text, variables)) {
+			for _, link := range find(renderer.ProcessVariables(text, variables)) {
 				if link.DroppedAttributes {
 					diags = append(diags, diagnostics.NewWarning(
 						fmt.Sprintf("Inline image %q has a {…} attribute block, which inline images do not support; it is ignored (put the image on its own line to use fit/focus/bleed)", link.Destination),
@@ -71,7 +92,7 @@ func checkLinkDestinations(block *ast.ContentBlock, variables map[string]interfa
 	pos := block.GetPosition()
 	// El kicker se pinta con el mismo Markdown inline que el título
 	// (renderer.BlockTitleHTML), así que también lleva enlaces.
-	inline(pos, block.Title, block.Heading, block.Subtitle, block.Kicker)
+	check(pos, block.Title, block.Heading, block.Subtitle, block.Kicker)
 
 	var visit func(ast.Element)
 	var visitPoints func([]ast.PointItem, diagnostics.Position)
@@ -79,14 +100,14 @@ func checkLinkDestinations(block *ast.ContentBlock, variables map[string]interfa
 	visitPoints = func(items []ast.PointItem, fallback diagnostics.Position) {
 		for _, it := range items {
 			p := positionOr(it.GetPosition(), fallback)
-			inline(p, it.Content)
+			check(p, it.Content)
 			visitPoints(it.SubPoints, p)
 		}
 	}
 	visitChecklist = func(items []ast.ChecklistItem, fallback diagnostics.Position) {
 		for _, it := range items {
 			p := positionOr(it.GetPosition(), fallback)
-			inline(p, it.Content)
+			check(p, it.Content)
 			visitChecklist(it.SubItems, p)
 		}
 	}
@@ -99,50 +120,50 @@ func checkLinkDestinations(block *ast.ContentBlock, variables map[string]interfa
 			// misma de la que el renderer lo vuelve a armar con las
 			// variables sustituidas.
 			if e.IsRawHTML && e.HeadingSource != "" {
-				inline(p, e.HeadingSource)
+				check(p, e.HeadingSource)
 			} else {
-				inline(p, e.Content)
+				check(p, e.Content)
 			}
 		case *ast.HeadingElement:
-			inline(p, e.Text)
+			check(p, e.Text)
 		case *ast.PointsElement:
 			visitPoints(e.Items, p)
 		case *ast.ChecklistElement:
 			visitChecklist(e.Items, p)
 		case *ast.QuoteElement:
-			inline(p, e.Content)
+			check(p, e.Content)
 		case *ast.TableElement:
-			inline(p, e.Headers...)
+			check(p, e.Headers...)
 			for _, row := range e.Rows {
-				inline(p, row...)
+				check(p, row...)
 			}
 			for _, row := range e.TableRows {
 				for _, cell := range row.Cells {
-					inline(p, cell.Content)
+					check(p, cell.Content)
 				}
 			}
 		case *ast.SpecialBlockElement:
-			inline(p, e.Title, e.Content)
+			check(p, e.Title, e.Content)
 			for _, nested := range e.Elements {
 				visit(nested)
 			}
 		case *ast.GridElement:
-			inline(p, e.Content)
+			check(p, e.Content)
 			for _, col := range e.Columns {
 				cp := positionOr(col.GetPosition(), p)
-				inline(cp, col.Content)
+				check(cp, col.Content)
 				for _, nested := range col.Elements {
 					visit(nested)
 				}
 			}
 		case *ast.MetricElement:
-			inline(p, e.Label, e.Value, e.Delta, e.Caption)
+			check(p, e.Label, e.Value, e.Delta, e.Caption)
 		case *ast.QuizElement:
-			inline(p, e.Question, e.Explanation)
-			inline(p, e.Options...)
+			check(p, e.Question, e.Explanation)
+			check(p, e.Options...)
 		case *ast.PollElement:
-			inline(p, e.Question)
-			inline(p, e.Options...)
+			check(p, e.Question)
+			check(p, e.Options...)
 		case *ast.ImageElement:
 			// IMG001 ya cubre la fuente vacía.
 			if source := renderer.ProcessVariables(e.Source, variables); source != "" && renderer.ValidateURLScheme(source) == "" {

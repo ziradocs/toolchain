@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/inline"
 )
 
 // Listas de un PointsElement, de un ChecklistElement y de la prosa de una
@@ -37,7 +38,7 @@ func renderLegacyPoints(items []ast.PointItem, listType string, start *int64, va
 		}
 		html.WriteString(openList(kind, runStart))
 		for _, item := range items[i:j] {
-			fmt.Fprintf(&html, "<li>%s", ProcessTextWithVariablesAndMarkdownSecure(item.Content, variables))
+			html.WriteString(openPoint(&item, variables))
 			if len(item.SubPoints) > 0 {
 				child := item.SubListMarker
 				if child == "" {
@@ -51,6 +52,23 @@ func renderLegacyPoints(items []ast.PointItem, listType string, start *int64, va
 		i = j
 	}
 	return html.String()
+}
+
+// openPoint abre el <li> de un item y escribe su texto, con su casilla si es
+// una tarea (ast.PointItem.Task).
+func openPoint(item *ast.PointItem, variables map[string]interface{}) string {
+	if text, checked, ok := item.TaskText(); ok && item.Task {
+		return `<li class="task">` + taskBox(checked) + ProcessTextWithVariablesAndMarkdownSecure(text, variables)
+	}
+	return "<li>" + ProcessTextWithVariablesAndMarkdownSecure(item.Content, variables)
+}
+
+func taskBox(checked bool) string {
+	attr := ""
+	if checked {
+		attr = "checked"
+	}
+	return `<input type="checkbox" ` + attr + ` disabled> `
 }
 
 func pointKind(item ast.PointItem, listType string) string {
@@ -88,11 +106,7 @@ func renderChecklistItems(items []ast.ChecklistItem, class string, variables map
 	var html strings.Builder
 	fmt.Fprintf(&html, `<ul class="%s">`, class)
 	for _, item := range items {
-		checked := ""
-		if item.Checked {
-			checked = "checked"
-		}
-		fmt.Fprintf(&html, `<li><input type="checkbox" %s disabled> %s`, checked, ProcessTextWithVariablesAndMarkdownSecure(item.Content, variables))
+		html.WriteString("<li>" + taskBox(item.Checked) + ProcessTextWithVariablesAndMarkdownSecure(item.Content, variables))
 		if len(item.SubItems) > 0 {
 			html.WriteString(renderChecklistItems(item.SubItems, "checklist checklist-sub", variables))
 		}
@@ -198,7 +212,7 @@ func startsBodyList(lines []string, i int, inParagraph bool) bool {
 // código, y sin que un valor cambie los code spans de la fuente).
 func renderLiteralProse(text string, variables map[string]interface{}, paragraphs bool) string {
 	processed, marks := proseListVariables(text, variables)
-	return marks.html(renderProseWithLists(processed, paragraphs))
+	return marks.html(renderProseWithLists(processed, paragraphs, isDocument(variables)))
 }
 
 // renderProseWithLists arma la prosa de una cita o un ":::bloque" (su Content
@@ -225,13 +239,13 @@ func renderLiteralProse(text string, variables map[string]interface{}, paragraph
 // Recibe el texto con las variables ya sustituidas, sin escapar (con la
 // opción de código literal, por proseListVariables, que parte el texto con
 // layoutProse igual que acá).
-func renderProseWithLists(text string, paragraphs bool) string {
+func renderProseWithLists(text string, paragraphs, document bool) string {
 	lines := strings.Split(text, "\n")
 	blocks, hasList := layoutProse(lines)
 	inFence := fenceLinesOf(lines, true)
 	split := !paragraphs && hasParagraphBreak(lines, inFence, blocks)
 	if !hasList && !split {
-		out := ProcessInlineMarkdownSecure(text)
+		out := proseHTML(lines, document)
 		if paragraphs {
 			return "<p>" + out + "</p>"
 		}
@@ -241,18 +255,18 @@ func renderProseWithLists(text string, paragraphs bool) string {
 	var html strings.Builder
 	for _, block := range blocks {
 		if block.roots != nil {
-			html.WriteString(renderBodyList(block.roots))
+			html.WriteString(renderBodyList(block.roots, document))
 			continue
 		}
 		if split {
 			for _, para := range splitParagraphs(lines[block.start:block.end], inFence[block.start:block.end]) {
-				if out := ProcessInlineMarkdownSecure(strings.Join(para, "\n")); out != "" {
+				if out := proseHTML(para, document); out != "" {
 					html.WriteString("<p>" + out + "</p>")
 				}
 			}
 			continue
 		}
-		out := ProcessInlineMarkdownSecure(strings.Join(lines[block.start:block.end], "\n"))
+		out := proseHTML(lines[block.start:block.end], document)
 		if out == "" {
 			continue
 		}
@@ -412,11 +426,16 @@ func layoutProse(lines []string) (blocks []proseBlock, hasList bool) {
 	return blocks, true
 }
 
-// continueWith agrega la línea lines[i], recortada, al texto del item.
+// continueWith agrega la línea lines[i], recortada, al texto del item. Tras un
+// salto forzado (sólo en un documento) sigue en su propia línea.
 func (it *bodyListItem) continueWith(lines []string, i int) {
 	piece := strings.TrimSpace(lines[i])
 	start := strings.Index(lines[i], piece)
-	it.text += " " + piece
+	sep := " "
+	if inline.HardBreak(it.text) {
+		sep = "\n"
+	}
+	it.text += sep + piece
 	it.pieces = append(it.pieces, sourcePiece{line: i, start: start, end: start + len(piece)})
 }
 
@@ -485,7 +504,7 @@ func isBodyListLine(line string) bool {
 // renderBodyList dibuja hermanos agrupados en listas: un cambio entre
 // ordenada y de viñetas, o de delimitador entre numerados, abre otra lista,
 // como en Markdown.
-func renderBodyList(items []*bodyListItem) string {
+func renderBodyList(items []*bodyListItem, document bool) string {
 	var html strings.Builder
 	for i := 0; i < len(items); {
 		j := i + 1
@@ -501,9 +520,9 @@ func renderBodyList(items []*bodyListItem) string {
 		html.WriteString(openList(kind, start))
 		for _, it := range items[i:j] {
 			html.WriteString("<li>")
-			html.WriteString(ProcessInlineMarkdownFormatsSecure(EscapeHTML(it.text)))
+			html.WriteString(lineHTML(it.text, document))
 			if len(it.children) > 0 {
-				html.WriteString(renderBodyList(it.children))
+				html.WriteString(renderBodyList(it.children, document))
 			}
 			html.WriteString("</li>")
 		}

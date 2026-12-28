@@ -11,6 +11,7 @@ import (
 	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/internal/fence"
 	"go.ziradocs.com/core/v2/internal/footnote"
+	"go.ziradocs.com/core/v2/internal/htmlcomment"
 )
 
 // EmptyTextRuleID es el aviso de un TEXT strict sin contenido. Es warning en
@@ -56,13 +57,17 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		}
 	}
 
+	if definitions := linkDefinitions(ctx, startIndex); definitions != nil {
+		return definitions
+	}
+
 	pos := ctx.Position(startIndex)
 	line := strings.TrimSpace(ctx.Lines[startIndex])
 	consumed := 0
 
 	var content strings.Builder
-	var notes *strictNotes // nil salvo en el cuerpo de un documento
-	if ctx.FootnoteDefinitions {
+	var notes *strictNotes // nil salvo en un documento
+	if ctx.DocumentMarkdown {
 		notes = &strictNotes{}
 	}
 	var diags []diagnostics.Diagnostic
@@ -80,7 +85,7 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		if header != "" {
 			content.WriteString(header)
 			content.WriteString(" ")
-			notes.add(startIndex, header, footnote.Opens(header), 0)
+			notes.add(startIndex, proseLine{header, ctx.hardBreak(ctx.Lines[startIndex])}, ctx.FootnoteDefinitions && footnote.Opens(header), 0)
 		}
 		headerIndent := CalculateIndentLevel(ctx.Lines[startIndex])
 		textLine := startIndex
@@ -120,11 +125,25 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 				break
 			}
 
+			// En un documento, un comentario es su propio texto, con las líneas
+			// que ocupe.
+			if end, ok := ctx.commentAt(i); ok {
+				content.WriteString("<!-- ")
+				notes.comment(i, htmlcomment.Text(ctx.Lines[i:end+1]))
+				if first == -1 {
+					first = i
+				}
+				last = end
+				consumed += end - i + 1
+				i = end
+				continue
+			}
+
 			// Add the content with space separator
 			if trimmedLine != "" {
 				content.WriteString(trimmedLine)
 				content.WriteString(" ")
-				notes.add(i, trimmedLine, currentIndent-expectedIndent < footnote.Indent && footnote.Opens(trimmedLine), currentIndent-expectedIndent)
+				notes.add(i, ctx.proseLine(line), ctx.FootnoteDefinitions && currentIndent-expectedIndent < footnote.Indent && footnote.Opens(trimmedLine), currentIndent-expectedIndent)
 				if first == -1 {
 					first = i
 				}
@@ -137,12 +156,19 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		}
 	} else {
 		// Flex mode: collect consecutive text lines but be smart about lists
+		var lines []proseLine
 		for i := startIndex; i < len(ctx.Lines); i++ {
 			line := ctx.Lines[i]
 			trimmed := strings.TrimSpace(line)
 
 			// Stop at empty lines
 			if trimmed == "" {
+				break
+			}
+
+			// Un comentario de bloque interrumpe un párrafo, como en
+			// CommonMark: es su propio elemento.
+			if _, ok := ctx.commentAt(i); ok && i > startIndex {
 				break
 			}
 
@@ -203,6 +229,22 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 				break
 			}
 
+			// En el cuerpo de una sección de un documento, una línea de sólo
+			// "=" o sólo "-" debajo de un párrafo lo hace título, como en
+			// CommonMark. Suelta, la de tres guiones o más es una regla: se
+			// descarta, como "---" y "***".
+			if ctx.sectionBody() && IndentColumns(line) < 4 {
+				if level := setextLevel(trimmed); level > 0 && i > startIndex && !footnote.Opens(lines[0].text) {
+					return &ParseResult{
+						Element:       ast.NewTextElement(pos, headingText(lines)),
+						ConsumedLines: consumed + 1,
+						HeadingLevel:  level,
+					}
+				} else if level == 2 && i == startIndex && len(trimmed) >= 3 {
+					return &ParseResult{ConsumedLines: 1}
+				}
+			}
+
 			// En un documento, `---` es el separador que DocumentFlexParser
 			// ignora; pegado a un párrafo se colaba como texto ("línea ---").
 			if i > startIndex && ctx.Mode == "flex" && ctx.DocumentHeadings && trimmed == "---" {
@@ -261,12 +303,19 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 			}
 
 			// Process line as normal text content
-			if content.Len() > 0 {
-				content.WriteString(" ")
+			next := ctx.proseLine(line)
+			if i == startIndex && ctx.FootnoteDefinitions && footnote.Opens(trimmed) && strings.HasSuffix(trimmed, "]:") {
+				next.brk = noBreak // el texto de la nota empieza abajo
 			}
-			content.WriteString(trimmed)
+			if i > startIndex && setextLevel(trimmed) > 0 {
+				// No subraya (una nota, una columna), y en strict no se puede
+				// escribir debajo de un salto.
+				lines[len(lines)-1].brk = noBreak
+			}
+			lines = append(lines, next)
 			consumed++
 		}
+		content.WriteString(joinLines(lines, " "))
 		if ctx.FootnoteDefinitions && !ctx.footnoteBody && footnote.Opens(content.String()) {
 			consumed += p.footnoteParagraphs(ctx, startIndex+consumed, &content)
 			if d, ok := ctx.blockUnderFootnote(startIndex + consumed); ok {
@@ -292,7 +341,7 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		Error:         nil,
 		Diagnostics:   diags,
 	}
-	if notes != nil && notes.found {
+	if notes != nil && len(notes.texts) > 0 {
 		// El primero queda en la línea del TEXT, como siempre.
 		result.Element = ast.NewTextElement(pos, notes.texts[0].content())
 		for _, t := range notes.texts[1:] {
@@ -302,6 +351,39 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	return result
 }
 
+// sectionBody dice si las líneas son el cuerpo de una sección de un documento
+// flex, y no el de una columna o de un bloque.
+func (ctx *ParseContext) sectionBody() bool {
+	return ctx.Mode == "flex" && ctx.DocumentHeadings && ctx.FootnoteDefinitions && !ctx.footnoteBody
+}
+
+// setextLevel es el nivel del título que subraya una línea recortada: 1 si es
+// de sólo "=", 2 si es de sólo "-", 0 si no subraya.
+func setextLevel(trimmed string) int {
+	switch {
+	case trimmed == "":
+		return 0
+	case strings.Trim(trimmed, "=") == "":
+		return 1
+	case strings.Trim(trimmed, "-") == "":
+		return 2
+	}
+	return 0
+}
+
+// headingText une las líneas de un título subrayado. Un título es una sola
+// línea: un salto forzado es un espacio.
+func headingText(lines []proseLine) string {
+	parts := make([]string, len(lines))
+	for i, l := range lines {
+		parts[i] = l.text
+		if l.brk == breakByBackslash && i < len(lines)-1 {
+			parts[i] = strings.TrimSpace(strings.TrimSuffix(l.text, `\`))
+		}
+	}
+	return strings.TrimSpace(strings.Join(parts, " "))
+}
+
 // opensFootnote dice si line, en un documento, abre la definición de una
 // nota: `[^x]:` con menos de cuatro columnas de sangría.
 func (ctx *ParseContext) opensFootnote(line string) bool {
@@ -309,8 +391,9 @@ func (ctx *ParseContext) opensFootnote(line string) bool {
 }
 
 // notesInList junta las definiciones de notas pegadas a los items de una
-// lista flex. No son texto de un item ni parten la lista: salen como párrafos
-// después de ella, y la lista sigue con sus niveles y sus números.
+// lista flex, y en un documento los comentarios. No son texto de un item ni
+// parten la lista: salen como párrafos después de ella, y la lista sigue con
+// sus niveles y sus números.
 type notesInList struct {
 	elements []ast.Element
 	diags    []diagnostics.Diagnostic
@@ -351,6 +434,27 @@ func (n *notesInList) take(ctx *ParseContext, i int, isItem func(line string) bo
 	}
 	n.tail += taken
 	return taken
+}
+
+// comment toma el comentario de bloque que empieza en la línea i, y devuelve
+// cuántas líneas tomó: 0 si ahí no hay ninguno.
+func (n *notesInList) comment(ctx *ParseContext, i int) int {
+	comment, taken := ctx.Comment(i)
+	if comment != nil {
+		n.elements = append(n.elements, comment)
+	}
+	n.tail += taken
+	return taken
+}
+
+// commentInList dice si el comentario que empieza en la línea i, después de una
+// en blanco, es de la lista: está en la columna content del último item o más
+// adentro, o tiene un item pegado abajo. Con una línea en blanco a cada lado y
+// sin sangría separa dos listas, que es como se escriben en Markdown.
+func (ctx *ParseContext) commentInList(i, content int) bool {
+	end, ok := ctx.commentAt(i)
+	return ok && (IndentColumns(ctx.Lines[i]) >= content ||
+		end+1 < len(ctx.Lines) && (&PointsParser{}).isListItem(strings.TrimSpace(ctx.Lines[end+1])))
 }
 
 // item anota que la lista sigue en la línea i.
@@ -408,7 +512,12 @@ const blockUnderFootnoteRule = "FOOTNOTE007"
 // un bloque con la sangría de sus párrafos. Si la nota va pegada a una lista,
 // ese bloque puede ser un item que la sigue: notesInList.follows quita el aviso.
 func (ctx *ParseContext) blockUnderFootnote(from int) (diagnostics.Diagnostic, bool) {
-	for from < len(ctx.Lines) && strings.TrimSpace(ctx.Lines[from]) == "" {
+	for from < len(ctx.Lines) {
+		if end, ok := ctx.commentAt(from); ok {
+			from = end
+		} else if strings.TrimSpace(ctx.Lines[from]) != "" {
+			break
+		}
 		from++
 	}
 	if from >= len(ctx.Lines) || IndentColumns(ctx.Lines[from]) < footnote.Indent {
@@ -425,21 +534,24 @@ func opensFootnoteParagraph(trimmed string) bool {
 }
 
 // strictNotes separa el cuerpo de un TEXT strict de documento en los textos
-// que trae: una línea que empieza con `[^x]:` abre una nota; después de una
+// que trae, casi siempre uno: una línea que empieza con `[^x]:` abre una nota; después de una
 // línea en blanco, cuatro columnas más de sangría que el cuerpo siguen la
-// nota en otro párrafo, y menos la cierran y abren un texto aparte. Sin
-// ninguna definición (found) el TEXT es un solo párrafo, como siempre. Sus
-// métodos no hacen nada sobre nil.
+// nota en otro párrafo, y menos la cierran y abren un texto aparte. Un
+// comentario de bloque también es un texto aparte. Sus métodos no hacen nada
+// sobre nil.
 type strictNotes struct {
 	texts      []strictText
-	found      bool
 	afterBlank bool
 }
 
 type strictText struct {
-	line  int
-	note  bool
-	parts []string
+	line    int
+	note    bool
+	comment bool
+	// done son los párrafos anteriores de una nota, y lines las líneas del
+	// último.
+	done  string
+	lines []proseLine
 }
 
 func (n *strictNotes) blank() {
@@ -448,30 +560,40 @@ func (n *strictNotes) blank() {
 	}
 }
 
-func (n *strictNotes) add(line int, text string, opens bool, indent int) {
+func (n *strictNotes) add(line int, text proseLine, opens bool, indent int) {
 	if n == nil {
 		return
 	}
 	afterBlank := n.afterBlank
 	n.afterBlank = false
 	last := len(n.texts) - 1
-	if last < 0 || opens || n.texts[last].note && afterBlank && indent < footnote.Indent {
-		n.found = n.found || opens
-		n.texts = append(n.texts, strictText{line: line, note: opens, parts: []string{text}})
+	if last < 0 || opens || n.texts[last].comment || n.texts[last].note && afterBlank && indent < footnote.Indent {
+		n.texts = append(n.texts, strictText{line: line, note: opens, lines: []proseLine{text}})
 		return
 	}
 	t := &n.texts[last]
-	sep := " "
-	if t.note && afterBlank {
-		// Tras un `[^x]:` solo no hay párrafo que separar.
-		if _, _, ok := footnote.Definition(t.parts[0]); ok || len(t.parts) > 1 {
-			sep = footnote.ParagraphBreak
-		}
+	above := &t.lines[len(t.lines)-1]
+	if afterBlank || t.note && len(t.lines) == 1 && t.done == "" && !hasDefinition(above.text) || interruptsParagraph(text.text) {
+		above.brk = noBreak
 	}
-	t.parts = append(t.parts, sep, text)
+	// Tras un `[^x]:` solo no hay párrafo que separar.
+	if t.note && afterBlank && (t.done != "" || len(t.lines) > 1 || hasDefinition(above.text)) {
+		t.done, t.lines = t.content()+footnote.ParagraphBreak, nil
+	}
+	t.lines = append(t.lines, text)
 }
 
-func (t *strictText) content() string { return strings.Join(t.parts, "") }
+func hasDefinition(text string) bool {
+	_, _, ok := footnote.Definition(text)
+	return ok
+}
+
+func (n *strictNotes) comment(line int, text string) {
+	n.afterBlank = false
+	n.texts = append(n.texts, strictText{line: line, comment: true, lines: []proseLine{{text: text}}})
+}
+
+func (t *strictText) content() string { return t.done + joinLines(t.lines, " ") }
 
 // isOtherElementType checks if a line indicates another element type
 func (p *TextParser) isOtherElementType(line string, mode string) bool {

@@ -425,6 +425,10 @@ type Expansion struct {
 // Un `@include` que queda en código no se abre: su ruta no se resuelve ni se
 // lee.
 //
+// Un comentario HTML tampoco pasa del archivo donde abre: un `<!--` que ahí no
+// cierra es texto, y queda escrito `\<!--` si más abajo hay un `-->` de otro
+// archivo (parser.ConfineComments).
+//
 // Hay un parse por archivo distinto con líneas @include (el de un archivo que
 // se incluye varias veces se reutiliza). Para lo que queda abierto, gate lee
 // cada archivo sin parsearlo; si algún archivo se cerró, hay un parse del
@@ -489,6 +493,9 @@ func ExpandWithOptions(content, baseDir string, read ReadFunc, opts ExpandOption
 	if err := e.emit(lines, frames, origins, code, body, nil); err != nil {
 		return Expansion{}, err
 	}
+	if !e.presentation && len(e.out) > 0 {
+		parser.ConfineComments(e.out, e.fileOf, frontMatterEnd(e.out)+1, e.strict)
+	}
 	e.checkClosersInContext()
 	sources := SourceMap{Lines: e.origins, RootLines: strings.Count(content, "\n") + 1}
 	return Expansion{Text: strings.Join(e.out, "\n"), Origins: sources.Files(), Sources: sources, KeptInCode: e.kept, OpenAtEnd: e.open}, nil
@@ -509,6 +516,10 @@ type keepExpander struct {
 
 	out     []string
 	origins []Origin
+	// fileOf dice de qué archivo es cada línea de out. Uno que se incluye dos
+	// veces son dos archivos.
+	fileOf  []int
+	emitted int
 	kept    []int
 	// open son los bloques que los archivos incluidos dejaron abiertos, e
 	// info lo que checkClosersInContext necesita de cada uno.
@@ -523,6 +534,8 @@ type keepExpander struct {
 // Si pos no es nil, pos[i] es el índice en e.out de lines[i] (de la primera
 // línea de su archivo, si es un @include que se expandió).
 func (e *keepExpander) emit(lines []string, frames []*includeFrame, origins []Origin, code, body []bool, pos []int) error {
+	file := e.emitted
+	e.emitted++
 	for i, line := range lines {
 		if pos != nil {
 			pos[i] = len(e.out)
@@ -534,6 +547,7 @@ func (e *keepExpander) emit(lines []string, frames []*includeFrame, origins []Or
 			}
 			e.out = append(e.out, line)
 			e.origins = append(e.origins, origins[i])
+			e.fileOf = append(e.fileOf, file)
 			continue
 		}
 		child, err := openInclude(line, incPath, e.baseDir, e.read, frames[i].visited, frames[i].depth)
@@ -602,6 +616,7 @@ func (e *keepExpander) emit(lines []string, frames []*includeFrame, origins []Or
 			for _, closer := range c.closers {
 				e.out = append(e.out, closer)
 				e.origins = append(e.origins, origins[i])
+				e.fileOf = append(e.fileOf, file)
 			}
 			e.open = append(e.open, block)
 		}
