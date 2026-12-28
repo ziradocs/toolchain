@@ -126,6 +126,11 @@ type ParseContext struct {
 	// cada comentario HTML (ver commentAt). Nil: se arma uno para Lines.
 	CommentIndex *htmlcomment.Index
 
+	// RuleLines son las líneas de un documento que dicen "---" y el autor
+	// escribió como una raya ("***", ver RuleSeparator): pegadas a un párrafo
+	// lo terminan, pero no lo hacen título.
+	RuleLines map[int]bool
+
 	// SlideBoundaries lo fija strictBody en el cuerpo de un SLIDE de una
 	// presentación strict: ahí el separador de láminas también abre la lámina
 	// siguiente con un SLIDE sangrado menos de dos espacios o seguido de otro

@@ -1953,6 +1953,8 @@ Results
   table, an image, a heading or a footnote definition it is still ignored.
 - On its own, a line of three or more `-` is ignored, as `---` and `***` are. Up to
   v2.76.0 four or more were text.
+- Only `=` and `-` underline. `***` or `___` right below a paragraph ends it and
+  is dropped, like any horizontal rule. v2.77.0 read it as an underline.
 - A text in a column or in a `:::` block, and a presentation, have no underlined
   headings.
 

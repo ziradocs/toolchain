@@ -41,6 +41,8 @@ type DocumentFlexParser struct {
 	fenceIndex *fence.Index
 	// commentIndex, igual: dónde se cierra cada comentario HTML.
 	commentIndex *htmlcomment.Index
+	// ruleLines, igual (ver elements.ParseContext.RuleLines).
+	ruleLines map[int]bool
 
 	// underlined es el título subrayado con === que abre la sección siguiente:
 	// ya se leyó, al terminar el cuerpo de la anterior.
@@ -89,6 +91,7 @@ func (p *DocumentFlexParser) parseContext() *elements.ParseContext {
 		MathIndex:           p.mathIndex,
 		FenceIndex:          p.fenceIndex,
 		CommentIndex:        p.commentIndex,
+		RuleLines:           p.ruleLines,
 	}
 }
 
@@ -202,6 +205,7 @@ func (p *DocumentFlexParser) Parse() (*ast.AST, []diagnostics.Diagnostic) {
 		p.listStart = ast.SourceDeclaresCapability(astNode.FrontMatter, ast.ListStartCapability)
 		p.mathSource = ast.SourceDeclaresCapability(astNode.FrontMatter, ast.MathSourceCapability)
 	}
+	p.takeRules()
 	body := p.lines
 
 	// Parse document sections (content blocks in AST terms)
@@ -229,6 +233,19 @@ func (p *DocumentFlexParser) Parse() (*ast.AST, []diagnostics.Diagnostic) {
 	assignDocumentAnchors(astNode)
 	p.diagnostics = append(p.diagnostics, padShortTableRows(astNode)...)
 	return astNode, p.diagnostics
+}
+
+// takeRules deja en "---" las rayas que el normalizador marcó y guarda cuáles son.
+func (p *DocumentFlexParser) takeRules() {
+	if p.positionSource == nil {
+		return // sin normalizar
+	}
+	p.ruleLines = map[int]bool{}
+	for i, line := range p.lines {
+		if line == elements.RuleSeparator {
+			p.lines[i], p.ruleLines[i] = "---", true
+		}
+	}
 }
 
 // parseFrontMatter parsea el front matter YAML usando FrontMatterParser
