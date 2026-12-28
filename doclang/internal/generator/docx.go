@@ -709,6 +709,9 @@ func (g *DOCXGenerator) renderHeaderFooterContent(section domain.Section, chrome
 			return fmt.Errorf("failed to get header: %w", err)
 		}
 		row := chromeRow{texts: drawnTexts(chrome.Header.Text, variables), rule: chrome.headerRule}
+		if g.house != nil && !chrome.houseHeaderText {
+			row.whole = [3]bool{true, true, true}
+		}
 		if chrome.logo != nil {
 			row.logo, row.logoZone, row.logoAlt = chrome.logo, zoneIndex(chrome.Header.Logo.Position, zoneLeft), headerLogoAlt(chrome.Header.Logo, variables)
 		}
@@ -735,6 +738,9 @@ func (g *DOCXGenerator) renderHeaderFooterContent(section domain.Section, chrome
 		row := chromeRow{
 			footer: true, texts: drawnTexts(chrome.Footer.Text, variables), rule: chrome.footerRule, noticeAtLeft: chrome.noticeAtLeft,
 			number: pageNumberFormat(chrome.Footer.PageNumbers, variables), notice: strings.TrimSpace(renderer.ProcessVariables(chrome.notice, variables)),
+		}
+		if !chrome.houseFooterText {
+			row.whole = [3]bool{!row.noticeAtLeft, true, true}
 		}
 		if row.number != "" {
 			row.numberZone, row.numberStyle = zoneIndex(chrome.Footer.PageNumbers.Position, zoneRight), chrome.Footer.PageNumbers.Style

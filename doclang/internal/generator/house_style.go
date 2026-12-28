@@ -322,7 +322,8 @@ func hasZoneText(t *ast.HeaderFooterText) bool {
 // Las reglas, con lo que la sección lleva ya resuelto (blockChromes):
 //
 //   - logo y notice salen siempre, también si la sección declara otro logo,
-//     otro encabezado o enabled: false;
+//     otro encabezado o enabled: false; el logo de la sección solo sale si el
+//     de la organización no se puede usar (planChromes);
 //   - text gana entero el de la sección si declara alguno de los tres;
 //   - page_numbers gana el de la sección si declara la clave;
 //   - border, lo mismo;
@@ -368,6 +369,13 @@ const houseLogoWarning = "--house-style: the header logo %q is not available and
 // el cuerpo con --house-style. Si el margen de la hoja ya deja más, queda ese.
 const houseBodyGapPt = 13
 
+// houseFit es la parte de un ancho que se da por buena al contar renglones en el
+// PDF con --house-style. textEm cuenta 0.58 em por minúscula y una fuente de
+// ancho fijo mide 0.60: sin esto, un texto al límite toma un renglón más que
+// los contados y cae sobre la línea. Sin la opción la cuenta de renglones es la
+// de siempre.
+const houseFit = 0.95
+
 // isLogo dice si logo es el de la organización.
 func (h *houseChrome) isLogo(logo *ast.LogoConfig) bool {
 	return h != nil && h.logo != nil && h.logo == logo
@@ -397,9 +405,14 @@ func (h *houseChrome) over(c blockChrome, s chromeSettings) blockChrome {
 		return c
 	}
 	if h.hasHeader {
+		if own := c.Header; own != nil && own.Enabled && h.logo != nil {
+			c.ownLogo = own.Logo
+		}
 		c.Header = h.header(c.Header, s.legacyHeader)
+		c.houseHeaderText = c.Header.Text != nil && c.Header.Text == h.headerText
 	}
 	if h.hasFooter {
+		c.houseFooterText = c.Footer == nil || !hasZoneText(c.Footer.Text)
 		c.Footer, c.notice, c.noticeAtLeft = h.footer(c.Footer, s)
 	}
 	return c

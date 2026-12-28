@@ -268,7 +268,9 @@ type chromeRow struct {
 	notice      string
 	// noticeAtLeft: el texto izquierdo es el aviso (ver splitNotice).
 	noticeAtLeft bool
-	rule         chromeRule
+	// whole dice qué textos salen enteros aunque pasen de zoneMaxLines.
+	whole [3]bool
+	rule  chromeRule
 }
 
 // docxChromeTarget es lo común a domain.Header y domain.Footer.
@@ -287,7 +289,9 @@ func (r chromeRow) styleID() string {
 
 // cutChromeText recorta text a los renglones que caben en width pulgadas (hasta
 // lines), con aviso, como el PDF: el encabezado y el pie le quitan alto al
-// cuerpo en todas las hojas.
+// cuerpo en todas las hojas. No es para un pie del documento, ni con
+// --house-style para ningún texto suyo: Word crece y su contenido no se pierde
+// (ver chromeRow.whole).
 func (g *DOCXGenerator) cutChromeText(text string, width float64, lines int, footer bool) string {
 	out, _ := wrapLines(text, width*96/zoneFontPx, lines)
 	if !textWasCut(out, text) {
@@ -333,7 +337,10 @@ func (g *DOCXGenerator) renderChromeRow(target docxChromeTarget, r chromeRow) er
 			_, n := wrapLines(number, width*96/zoneFontPx, zoneMaxLines)
 			lines = max(lines-n, 1)
 		}
-		cols[i].text = g.cutChromeText(r.texts[col.zone], width, lines, r.footer)
+		cols[i].text = r.texts[col.zone]
+		if !r.whole[col.zone] {
+			cols[i].text = g.cutChromeText(cols[i].text, width, lines, r.footer)
+		}
 	}
 
 	if len(cols) == 1 {
@@ -352,8 +359,8 @@ func (g *DOCXGenerator) renderChromeRow(target docxChromeTarget, r chromeRow) er
 		return g.ruleChromeParagraphs(target, r.rule, r.styleID())
 	}
 
-	// Una línea arriba de la tabla va en un párrafo propio: la tabla sale
-	// del ancho del texto por el margen de sus celdas y el párrafo no.
+	// Una línea arriba de la tabla va en un párrafo propio, que abarca todo el
+	// ancho del texto: el borde de un párrafo de la fila solo abarca su celda.
 	// Con --house-style un pie sin línea también lo lleva, para el aire con el
 	// cuerpo (ver spaceChromeFromBody).
 	if r.rule.top || r.footer && g.house != nil {
@@ -505,14 +512,18 @@ func (g *DOCXGenerator) ruleChromeParagraphs(target docxChromeTarget, rule chrom
 
 // spaceChromeFromBody deja houseBodyGapPt entre el encabezado y el cuerpo, y
 // entre el cuerpo y el pie. Word lo cuenta en el alto de cada uno, así que solo
-// se nota si no cabe en el margen de la hoja.
+// se nota si no cabe en el margen de la hoja. Uno que quedó sin nada (un logo
+// que falta, sin textos) lleva un párrafo vacío de 1 pt, porque Word no admite
+// la parte vacía, y no mueve al cuerpo.
 func spaceChromeFromBody(section domain.Section, chrome docxChrome) error {
 	if chrome.Header != nil && chrome.Header.Enabled {
 		header, err := section.Header(domain.HeaderDefault)
 		if err != nil {
 			return err
 		}
-		if p := header.Paragraphs(); len(p) > 0 {
+		if blank, err := fillEmptyChrome(header, len(header.Blocks())); err != nil {
+			return err
+		} else if p := header.Paragraphs(); !blank && len(p) > 0 {
 			if err := p[len(p)-1].SetSpacingAfter(houseBodyGapPt * 20); err != nil {
 				return err
 			}
@@ -523,11 +534,26 @@ func spaceChromeFromBody(section domain.Section, chrome docxChrome) error {
 		if err != nil {
 			return err
 		}
-		if p := footer.Paragraphs(); len(p) > 0 {
+		if blank, err := fillEmptyChrome(footer, len(footer.Blocks())); err != nil {
+			return err
+		} else if p := footer.Paragraphs(); !blank && len(p) > 0 {
 			return p[0].SetSpacingBefore(houseBodyGapPt * 20)
 		}
 	}
 	return nil
+}
+
+// fillEmptyChrome agrega a target un párrafo vacío si no tiene bloques, y dice
+// si lo hizo.
+func fillEmptyChrome(target docxParagraphAdder, blocks int) (bool, error) {
+	if blocks > 0 {
+		return false, nil
+	}
+	p, err := target.AddParagraph()
+	if err != nil {
+		return false, err
+	}
+	return true, p.SetLineSpacing(domain.LineSpacing{Rule: domain.LineSpacingExact, Value: docxRuleLine})
 }
 
 // addRuleParagraph agrega un párrafo que solo lleva rule.
@@ -625,10 +651,12 @@ func (g *DOCXGenerator) renderHeaderColumn(target docxParagraphAdder, col header
 }
 
 // hasSVGHeaderLogo dice si algún encabezado visible del documento lleva un
-// logo SVG local, que el DOCX rasteriza con Chromium.
+// logo SVG local, que el DOCX rasteriza con Chromium. Con --house-style cuenta
+// también el del documento: sale si el de la organización no se puede usar, y
+// eso no se sabe hasta leerlo.
 func hasSVGHeaderLogo(doc *ast.AST, variables map[string]interface{}, house *houseChrome) bool {
-	if house != nil && house.logo != nil {
-		return isSVGImageSource(renderer.ProcessVariables(house.logo.Source, variables)) // el único que se dibuja
+	if house != nil && house.logo != nil && isSVGImageSource(renderer.ProcessVariables(house.logo.Source, variables)) {
+		return true
 	}
 	var hf *ast.HeaderFooterConfig
 	if doc.FrontMatter != nil {

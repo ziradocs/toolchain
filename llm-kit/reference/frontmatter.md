@@ -350,8 +350,10 @@ hit a real limit of their own backend:
   tab stops. A header with a logo, and a footer with both text and a page
   number, are one row (a borderless table) by the same rules as the PDF (its
   page margins differ, so the widths can too): the number shares the line with
-  the texts, after the text of its own zone if there is one. An SVG logo is
-  rasterized with Chromium, like any SVG image.
+  the texts, after the text of its own zone if there is one. A footer text is
+  never cut; one in a header with a logo is, at 6 lines as in PDF, unless
+  `--house-style` is used. An SVG logo is rasterized with Chromium, like any
+  SVG image.
 - **Missing logos (PDF and DOCX).** The logo follows the rules of the
   document's images: read only from inside `--asset-root`, never downloaded
   for DOCX, downloaded for PDF only with `--allow-remote-images`. One that

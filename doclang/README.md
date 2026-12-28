@@ -780,8 +780,10 @@ It is combined with what the document declares, section by section:
   printed as written.
 - The JSON file can be anywhere, but `logo.source` follows the rules of the document's images: it
   is relative to the document (or `--base-dir`), not to the JSON file, and has to be inside
-  `--asset-root`. A logo that can't be used is left out with a warning, also with
-  `--fail-on-unavailable`: it isn't content of the document.
+  `--asset-root`. If it can't be used there is a warning, also with `--fail-on-unavailable` (it
+  isn't content of the document), and an enabled header of the document draws its own logo.
+- A text of the organization, or its `notice`, that doesn't fit in 6 lines is cut, with a warning.
+  The document's texts are cut only in PDF: in DOCX they are always complete.
 
 ### Interactive elements
 

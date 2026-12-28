@@ -250,7 +250,7 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 			for _, z := range []*pdfZones{&pages[i].header, &pages[i].footer} {
 				z.insetL, z.insetR = insetL, insetR
 				if house != nil {
-					z.bodyGap = houseBodyGapPt / 72.0
+					z.bodyGap, z.house = houseBodyGapPt/72.0, true
 				}
 			}
 		}

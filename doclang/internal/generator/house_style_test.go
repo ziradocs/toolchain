@@ -293,6 +293,13 @@ func TestDOCX_HouseStyle(t *testing.T) {
 	if got := strings.Join(cells, "|"); got != "Aviso de la casa|Faro Norte|Página [PAGE] de [NUMPAGES]" || rest != "" {
 		t.Errorf("footer %q %q", got, rest)
 	}
+	// La primera y la última celda van a ras del texto del cuerpo.
+	for _, part := range []string{headers[0], footers[0]} {
+		cells := xmlCellRe.FindAllString(part, -1)
+		if first, last := cells[0], cells[len(cells)-1]; !strings.Contains(first, `<w:ind w:left="-108">`) || !strings.Contains(last, `<w:ind w:right="-108">`) {
+			t.Errorf("the row is not flush with the body: %s", part)
+		}
+	}
 	// Las líneas van en un párrafo fuera de la tabla, del ancho del texto.
 	for _, tt := range []struct{ part, side, border string }{
 		{headers[0], "bottom", `<w:bottom w:val="single" w:sz="12" w:color="C8571B" w:space="3"`},
@@ -305,6 +312,18 @@ func TestDOCX_HouseStyle(t *testing.T) {
 		if above := strings.Index(tt.part, "<w:pBdr>") < strings.Index(tt.part, "<w:tbl>"); above != (tt.side == "top") {
 			t.Errorf("the %s border is on the wrong side of the row", tt.side)
 		}
+	}
+}
+
+// TestDOCX_HouseStyle_NumberTitle: el título en el formato del número no se lee
+// como formato, y sí en el resto.
+func TestDOCX_HouseStyle_NumberTitle(t *testing.T) {
+	doc := parseInline(t, coverSource)
+	doc.FrontMatter.Title = "Guía {{current}} de {{total}}"
+	parts, _ := houseDOCX(t, doc, `{"footer":{"page_numbers":{"enabled":true,"format":"{{title}}: {{current}}"}}}`, GeneratorOptions{})
+	got := strings.ReplaceAll(chromeText(sectionHeaders(t, parts, "footer")[0]), "\u200c", "")
+	if got != "Guía {{current}} de {{total}}: [PAGE]" {
+		t.Errorf("number %q", got)
 	}
 }
 
@@ -421,7 +440,8 @@ func TestDOCX_HouseStyle_Notice(t *testing.T) {
 }
 
 // TestHouseStyle_MissingLogo: sin el logo de la casa el build sigue, también
-// con FailOnUnavailable, con aviso; una imagen del documento lo detiene igual.
+// con FailOnUnavailable, con aviso y con el logo del documento si declara uno;
+// una imagen del documento lo detiene igual.
 func TestHouseStyle_MissingLogo(t *testing.T) {
 	root, outside := headerLogoFixture(t)
 	for _, format := range []string{"docx", "pdf"} {
@@ -459,8 +479,86 @@ func TestHouseStyle_MissingLogo(t *testing.T) {
 					t.Errorf("%s %s: no warning in %q", format, logo, logger.warns)
 				}
 				if format == "docx" {
-					if h := sectionHeaders(t, readZip(t, out), "header")[0]; strings.Contains(h, "<w:drawing>") {
-						t.Errorf("%s: the document's logo took its place", logo)
+					if h := sectionHeaders(t, readZip(t, out), "header")[0]; !strings.Contains(h, "<w:drawing>") || strings.Contains(h, "Faro Norte") {
+						t.Errorf("%s: the document's logo is not in the header", logo)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestHouseStyle_LogoFallback: qué logo, texto y línea quedan en cada sección
+// si el de la organización no se puede usar.
+func TestHouseStyle_LogoFallback(t *testing.T) {
+	const house = `{"header":{"logo":{"source":"casa.png"},"border":{"enabled":true}}}`
+	own := func(source string) *ast.HeaderConfig {
+		return &ast.HeaderConfig{Enabled: true, Logo: &ast.LogoConfig{Source: source, Position: "right"}}
+	}
+	for _, tt := range []struct {
+		name, source string
+		global       *ast.HeaderConfig
+		section      *ast.HeaderConfig
+		want         []string // logo y línea de la primera sección y de la última
+		loads        string
+		every        bool // section va en todas y no solo en la última
+	}{
+		{"la casa sirve", "casa.png", own("doc.png"), nil, []string{"casa.png line", "casa.png line"}, "casa.png", false},
+		{"cae al del documento", "falta.png", own("doc.png"), nil, []string{"doc.png line", "doc.png line"}, "falta.png doc.png", false},
+		{"source vacío", "{{nada}}", own("doc.png"), nil, []string{"doc.png line", "doc.png line"}, "doc.png", false},
+		{"cada sección, el suyo", "falta.png", own("doc.png"), own("otro.png"), []string{"doc.png line", "otro.png line"}, "falta.png doc.png otro.png", false},
+		{"encabezado apagado", "falta.png", &ast.HeaderConfig{Logo: &ast.LogoConfig{Source: "doc.png"}}, nil, []string{"-", "-"}, "falta.png", false},
+		{"tampoco el del documento", "falta.png", own("falta2.png"), nil, []string{"-", "-"}, "falta.png falta2.png", false},
+		{"sin logo propio ni textos", "falta.png", nil, nil, []string{"-", "-"}, "falta.png", false},
+		{"sin logo propio, con textos", "falta.png", &ast.HeaderConfig{Enabled: true, Text: &ast.HeaderFooterText{Left: "L"}}, nil, []string{"- line", "- line"}, "falta.png", false},
+		{"el global no se dibuja", "falta.png", own("doc.png"), own("otro.png"), []string{"otro.png line", "otro.png line"}, "falta.png otro.png", true},
+	} {
+		doc := parseInline(t, coverSource)
+		for i := range doc.ContentBlocks {
+			if tt.section != nil && (tt.every || i == len(doc.ContentBlocks)-1) {
+				doc.ContentBlocks[i].HeaderFooterOverride = &ast.ContentBlockHeaderFooterOverride{Header: tt.section}
+			}
+		}
+		var loads []string
+		s := chromeSettings{variables: map[string]interface{}{"nada": ""}, house: newHouseChrome(parseHouse(t, strings.Replace(house, "casa.png", tt.source, 1)))}
+		plans, of := planChromes(doc, &ast.HeaderFooterConfig{Header: tt.global}, s, func(l *ast.LogoConfig) *string {
+			loads = append(loads, l.Source)
+			if strings.HasPrefix(l.Source, "falta") {
+				return nil
+			}
+			return &l.Source
+		})
+		for i, want := range map[int]string{0: tt.want[0], len(of) - 1: tt.want[1]} {
+			p, got := plans[of[i]], "-"
+			if p.logo != nil {
+				if got = *p.logo; got != p.Header.Logo.Source {
+					t.Errorf("%s: draws %s with the settings of %s", tt.name, got, p.Header.Logo.Source)
+				}
+			}
+			if p.headerRule.drawn() {
+				got += " line"
+			}
+			if got != want {
+				t.Errorf("%s: section %d has %q, want %q", tt.name, i, got, want)
+			}
+		}
+		if got := strings.Join(loads, " "); got != tt.loads {
+			t.Errorf("%s: loads %q, want %q", tt.name, got, tt.loads)
+		}
+	}
+}
+
+// TestDOCX_HouseStyle_EmptyPart: Word no admite un encabezado o un pie sin
+// párrafos.
+func TestDOCX_HouseStyle_EmptyPart(t *testing.T) {
+	for _, house := range []string{`{"header":{}}`, `{"footer":{}}`, `{"header":{},"footer":{}}`, `{"header":{"logo":{"source":"falta.png"},"border":{"enabled":true}}}`} {
+		for _, enabled := range []bool{false, true} {
+			hf := &ast.HeaderFooterConfig{Header: &ast.HeaderConfig{Enabled: enabled}, Footer: &ast.FooterConfig{Enabled: enabled}}
+			for _, hf := range []*ast.HeaderFooterConfig{nil, hf} {
+				parts, _ := houseDOCX(t, parseInline(t, coverSource), house, GeneratorOptions{HeaderFooter: hf})
+				for name, part := range parts {
+					if (strings.HasPrefix(name, "word/header") || strings.HasPrefix(name, "word/footer")) && (!strings.Contains(part, "<w:p>") || strings.Contains(part, "<w:pBdr>")) {
+						t.Errorf("%s with %+v: %s is %s", house, hf, name, part)
 					}
 				}
 			}
@@ -479,8 +577,8 @@ func TestHasSVGImages_HouseLogo(t *testing.T) {
 		t.Error("the house logo is drawn even with a disabled header")
 	}
 	doc.FrontMatter.HeaderFooter.Header.Enabled = true
-	if hasSVGImages(doc, house("logo.png")) {
-		t.Error("the house logo takes the place of the document's")
+	if !hasSVGImages(doc, house("logo.png")) {
+		t.Error("the document's logo is drawn if the house logo can't be used")
 	}
 	if !hasSVGImages(doc, newHouseChrome(parseHouse(t, `{"header":{"text":{"left":"x"}}}`))) {
 		t.Error("without a house logo the document's is drawn")
@@ -540,6 +638,13 @@ func TestDOCX_ChromeBorder(t *testing.T) {
 				}
 			}
 		}
+	}
+
+	// El grosor de una doble es en CSS el del conjunto y en Word el de cada trazo.
+	double := &ast.HeaderFooterConfig{Header: &ast.HeaderConfig{Enabled: true, Text: &ast.HeaderFooterText{Left: "I"}, Border: &ast.BorderConfig{Enabled: true, Width: "6px", Style: "double"}}}
+	parts, _ := houseDOCX(t, parseInline(t, coverSource), "", GeneratorOptions{HeaderFooter: double})
+	if h := sectionHeaders(t, parts, "header")[0]; !strings.Contains(h, `<w:bottom w:val="double" w:sz="12"`) {
+		t.Errorf("double line of 6px: %s", h)
 	}
 
 	body := regexp.MustCompile(`(?s)<w:pBdr>.*?</w:pBdr>`)
@@ -635,6 +740,139 @@ func TestDOCX_FooterRow(t *testing.T) {
 	}
 }
 
+// TestDOCX_LongChromeText: el texto de un pie del documento sale entero, con la
+// opción también el de su encabezado; los de la organización se recortan.
+func TestDOCX_LongChromeText(t *testing.T) {
+	long := strings.TrimSpace(strings.Repeat("palabra larga ", 60)) + " FIN"
+	text := func(zone string) *ast.HeaderFooterText {
+		out := &ast.HeaderFooterText{}
+		*map[string]*string{"left": &out.Left, "center": &out.Center, "right": &out.Right}[zone] = long
+		return out
+	}
+	number := &ast.PageNumbersConfig{Enabled: true}
+	const notice = `{"footer":{"notice":"Aviso","page_numbers":{"enabled":true}}}`
+	for _, tt := range []struct {
+		name, house, kind string
+		hf                *ast.HeaderFooterConfig
+		whole             bool
+	}{
+		{"pie", "", "footer", &ast.HeaderFooterConfig{Footer: &ast.FooterConfig{Enabled: true, Text: text("left"), PageNumbers: number}}, true},
+		{"pie en la zona del número", "", "footer", &ast.HeaderFooterConfig{Footer: &ast.FooterConfig{Enabled: true, Text: text("right"), PageNumbers: number}}, true},
+		{"pie, con aviso debajo", notice, "footer", &ast.HeaderFooterConfig{Footer: &ast.FooterConfig{Enabled: true, Text: text("left")}}, true},
+		{"pie, con aviso a la izquierda", notice, "footer", &ast.HeaderFooterConfig{Footer: &ast.FooterConfig{Enabled: true, Text: text("center")}}, true},
+		{"encabezado", houseFull, "header", &ast.HeaderFooterConfig{Header: &ast.HeaderConfig{Enabled: true, Text: text("right")}}, true},
+		{"pie de la organización", `{"footer":{"text":{"left":"` + long + `"},"page_numbers":{"enabled":true}}}`, "footer", nil, false},
+		{"encabezado de la organización", `{"header":{"text":{"left":"` + long + `"}}}`, "header", nil, false},
+		{"aviso junto a un texto del documento", `{"footer":{"notice":"` + long + `"}}`, "footer", &ast.HeaderFooterConfig{Footer: &ast.FooterConfig{Enabled: true, Text: &ast.HeaderFooterText{Right: "R"}}}, false},
+	} {
+		parts, warns := houseDOCX(t, parseInline(t, coverSource), tt.house, GeneratorOptions{HeaderFooter: tt.hf})
+		if whole := strings.Contains(chromeText(sectionHeaders(t, parts, tt.kind)[0]), long); whole != tt.whole || (len(warns) == 0) != tt.whole {
+			t.Errorf("%s: whole %v, want %v; warnings %q", tt.name, whole, tt.whole, warns)
+		}
+	}
+}
+
+// TestSplitZones_CutText: el lado de un texto que se recorta de todos modos
+// toma lo que el otro no usa.
+func TestSplitZones_CutText(t *testing.T) {
+	const total = 6.5
+	long := strings.Repeat("palabra ", 200)
+	need := textEm("Confidencial")*zoneFontPx/96 + zonePadIn
+	near := func(got, want float64) bool { return got >= want && got < want*1.1 }
+	if a, b := splitZones(total, [3]string{long, "", "Confidencial"}, -1, 0); a != b || !near(total-b, need) {
+		t.Errorf("right side %.2fin, want about %.2fin", total-b, need)
+	}
+	if a, b := splitZones(total, [3]string{"Confidencial", "", long}, -1, 0); a != b || !near(a, need) {
+		t.Errorf("left side %.2fin, want about %.2fin", a, need)
+	}
+	if a, _ := splitZones(total, [3]string{"Confidencial", "", long}, zoneLeft, 1); !near(a, need+1) {
+		t.Errorf("left side with a logo %.2fin, want about %.2fin", a, need+1)
+	}
+	if a, b := splitZones(total, [3]string{long, "", long}, -1, 0); a != b || a != total/2 {
+		t.Errorf("two long texts: %.2fin and %.2fin", a, total-b)
+	}
+}
+
+func TestSplitNotice(t *testing.T) {
+	const total = 6.5
+	notice := strings.Repeat("palabra ", 30)
+	for _, words := range []int{8, 15, 30} {
+		if a, b := splitNotice(total, [3]string{strings.Repeat("palabra ", words), "", "1 / 9"}); a != b || total-b > 0.5 {
+			t.Errorf("%d words: the number takes %.2fin", words, total-b)
+		}
+	}
+	// Con algo al centro, o con un texto largo a la derecha, como cualquier fila.
+	for _, texts := range [][3]string{{notice, "Centro", "1 / 9"}, {notice, "", notice}, {strings.Repeat("palabra ", 60), "Centro", "Derecha"}, {notice, "", ""}} {
+		a, b := splitNotice(total, texts)
+		if wantA, wantB := splitHouseZones(total, texts, -1, 0); a != wantA || b != wantB {
+			t.Errorf("%q: %.2f %.2f, want %.2f %.2f", texts, a, b, wantA, wantB)
+		}
+	}
+}
+
+// TestPDF_HouseStyle_Inset (Chromium real): el encabezado y el pie van a ras
+// del texto del cuerpo aunque el tema le ponga relleno al imprimir.
+func TestPDF_HouseStyle_Inset(t *testing.T) {
+	left := func(padding string) (header, body, footer int) {
+		pages, _ := pdfPagesText(t, parseInline(t, "Cuerpo del documento.\n"), GeneratorOptions{
+			ThemeVariables: map[string]string{"--doclang-print-padding": padding},
+			HouseStyle:     parseHouse(t, `{"header":{"text":{"left":"Encabezado"}},"footer":{"text":{"left":"Pie"}}}`),
+		})
+		column := func(word string) int {
+			for _, line := range strings.Split(pages[0], "\n") {
+				if i := strings.Index(line, word); i >= 0 {
+					return i
+				}
+			}
+			t.Fatalf("no %q in %q", word, pages[0])
+			return 0
+		}
+		return column("Encabezado"), column("Cuerpo"), column("Pie")
+	}
+	for _, padding := range []string{"0", "0 1in"} {
+		if h, b, f := left(padding); max(h, b, f)-min(h, b, f) > 1 {
+			t.Errorf("padding %s: header at column %d, body at %d, footer at %d", padding, h, b, f)
+		}
+	}
+}
+
+// TestPDF_HouseStyle_MonoNotice (Chromium real): con una fuente de ancho fijo, un
+// aviso que pasa apenas de un renglón cabe entre las dos líneas del pie.
+func TestPDF_HouseStyle_MonoNotice(t *testing.T) {
+	top := func(notice string) (y float64, lines int) {
+		_, data := pdfPagesText(t, parseInline(t, "Cuerpo.\n"), GeneratorOptions{
+			ThemeVariables: map[string]string{"--doclang-font-main": "monospace"},
+			HouseStyle:     parseHouse(t, `{"footer":{"notice":"`+notice+`","border":{"enabled":true,"position":"both"}}}`),
+		})
+		out := filepath.Join(t.TempDir(), "out.pdf")
+		if err := os.WriteFile(out, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		seen := map[float64]bool{}
+		for _, b := range pdfTextBoxes(t, out) {
+			if b.y0 > 600 {
+				if len(seen) == 0 || b.y0 < y {
+					y = b.y0
+				}
+				seen[b.y0] = true
+			}
+		}
+		return y, len(seen)
+	}
+	long, _ := top(strings.Repeat("aviso ", 25))
+	for words := 15; ; words++ {
+		notice := strings.TrimSpace(strings.Repeat("aviso ", words))
+		y, lines := top(notice)
+		if lines == 1 {
+			continue
+		}
+		if math.Abs(y-long) > 0.5 {
+			t.Errorf("a notice of %d letters starts at %.1f, want %.1f like a longer one", len(notice), y, long)
+		}
+		break
+	}
+}
+
 // TestPDF_HouseStyle (Chromium real).
 func TestPDF_HouseStyle(t *testing.T) {
 	root, _ := headerLogoFixture(t)
@@ -666,7 +904,8 @@ func TestPDF_HouseStyle(t *testing.T) {
 	}
 	long := strings.TrimSpace(strings.Repeat("Texto largo ", 20))
 	pages, _ := pdfPagesText(t, parseInline(t, "Un párrafo.\n"), GeneratorOptions{HouseStyle: parseHouse(t, `{"footer":{"text":{"left":"`+long+`"},"notice":"Aviso","page_numbers":{"enabled":true}}}`)})
-	if got := strings.Join(strings.Fields(pages[0]), " "); strings.Count(got, "Texto largo") != 20 || !strings.Contains(got, "Aviso") {
+	// El número va a media altura, entre los renglones del texto.
+	if got := strings.Join(strings.Fields(regexp.MustCompile(`1 ?/ ?1`).ReplaceAllString(pages[0], "")), " "); strings.Count(got, "Texto largo") != 20 || !strings.Contains(got, "Aviso") {
 		t.Errorf("long left text: %q", got)
 	}
 	// Con la izquierda ocupada el aviso va en su renglón.
@@ -716,6 +955,31 @@ func TestPDFMarginBoxes_RuleAndNotice(t *testing.T) {
 	}
 }
 
+// TestPDFMarginBoxes_MonoFit: un texto que en una fuente de ancho fijo (0.60 em)
+// ya no cabe en un renglón cuenta dos con --house-style. Sin la opción no.
+func TestPDFMarginBoxes_MonoFit(t *testing.T) {
+	page := resolvePDFOptions(&ast.PageConfig{Size: "A4", Margins: &ast.PageMargins{Bottom: "5mm"}}, "", nil, newTestLogger())
+	margin := func(z pdfZones, house bool) string {
+		z.house, z.rule = house, chromeRule{top: true, bottom: true, px: 1, style: "solid", color: "CCCCCC"}
+		css := pdfMarginBoxesCSS([]pdfPageChrome{{footer: z}}, page, "", newTestLogger())
+		return regexp.MustCompile(`margin-bottom: [0-9.]+in`).FindString(css)
+	}
+	em := (page.PaperWidth - page.MarginLeft - page.MarginRight) * 96 / pdfChromeFontPx
+	tight := strings.TrimSpace(strings.Repeat("a ", 200)[:int(em/0.595)])
+	for name, zones := range map[string]func(string) pdfZones{
+		"notice": func(s string) pdfZones { return pdfZones{notice: s} },
+		"text":   func(s string) pdfZones { return pdfZones{text: [3]string{s}} },
+	} {
+		two := strings.Repeat("a ", int(em/0.595)/2+15)
+		if one, got := margin(zones("a"), false), margin(zones(tight), false); one != got {
+			t.Fatalf("%s: the text is not at the limit: %s, %s", name, one, got)
+		}
+		if got, want := margin(zones(tight), true), margin(zones(two), true); got != want || got == margin(zones("a"), true) {
+			t.Errorf("%s: %s, want room for two lines (%s)", name, got, want)
+		}
+	}
+}
+
 // TestDOCX_HouseStyle_BodyGap: el último párrafo del encabezado y el primero
 // del pie llevan el aire con el cuerpo, con línea y sin ella. Sin la opción
 // queda el de siempre.
@@ -744,6 +1008,27 @@ func TestDOCX_HouseStyle_BodyGap(t *testing.T) {
 	parts, _ := houseDOCX(t, parseInline(t, coverSource), "", GeneratorOptions{HeaderFooter: hf})
 	if h, f := ends(parts); !strings.Contains(h, `w:after="120"`) || strings.Contains(f, "w:before") {
 		t.Errorf("without the option: header ends with %s, footer starts with %s", h, f)
+	}
+}
+
+// TestPDFMarginBoxes_HouseSplit: el reparto de las zonas cuenta los mismos
+// renglones que el recorte. Un texto que cabe dándole más ancho no se recorta.
+func TestPDFMarginBoxes_HouseSplit(t *testing.T) {
+	const total = 4.0
+	for words := 37; words <= 42; words++ {
+		z := pdfZones{text: [3]string{strings.TrimSpace(strings.Repeat("palabra ", words)), "", "1 / 9"}, house: true}
+		cut := func(a float64) bool {
+			for i, w := range map[int]float64{zoneLeft: a, zoneRight: total - a} {
+				if _, _, cut := z.content(i, "", (w-headerGapIn/2)*96/pdfChromeFontPx*houseFit); cut != "" {
+					return true
+				}
+			}
+			return false
+		}
+		_, _, _, to, _, _ := z.layout(total)
+		if a := to[zoneLeft]; cut(a) && !cut(a+0.1) {
+			t.Errorf("%d words are cut in %.2fin and fit in %.2fin", words, a, a+0.1)
+		}
 	}
 }
 

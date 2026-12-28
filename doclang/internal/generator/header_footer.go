@@ -29,6 +29,12 @@ type blockChrome struct {
 	notice string
 	// noticeAtLeft dice que el texto izquierdo del pie es ese aviso.
 	noticeAtLeft bool
+	// houseHeaderText y houseFooterText dicen que los textos son los de la
+	// organización y no los del documento.
+	houseHeaderText, houseFooterText bool
+	// ownLogo es el logo del documento que el de la organización tapa: sale
+	// si aquel no se puede usar.
+	ownLogo *ast.LogoConfig
 }
 
 // blockChromes resuelve el encabezado y el pie de cada sección de doc, en
@@ -124,6 +130,17 @@ func planChromes[L comparable](doc *ast.AST, hf *ast.HeaderFooterConfig, s chrom
 	loadKey := func(logo *ast.LogoConfig) ast.LogoConfig {
 		return ast.LogoConfig{Source: logo.Source, Height: logo.Height}
 	}
+	loadOnce := func(logo *ast.LogoConfig) *L {
+		if resolvesBlank(logo.Source, s.variables) {
+			return nil
+		}
+		l, ok := loaded[loadKey(logo)]
+		if !ok {
+			l = load(logo)
+			loaded[loadKey(logo)] = l
+		}
+		return l
+	}
 	warned := map[string]bool{}
 	rule := func(kind string, b *ast.BorderConfig) chromeRule {
 		r, problems := readChromeRule(b, kind == "footer", s.variables)
@@ -143,17 +160,20 @@ func planChromes[L comparable](doc *ast.AST, hf *ast.HeaderFooterConfig, s chrom
 		if c.Footer != nil && c.Footer.Enabled {
 			p.footerRule = rule("footer", c.Footer.Border)
 		}
-		if c.Header == nil || !c.Header.Enabled || c.Header.Logo == nil || resolvesBlank(c.Header.Logo.Source, s.variables) {
+		if c.Header == nil || !c.Header.Enabled || c.Header.Logo == nil {
 			return p
 		}
-		l, ok := loaded[loadKey(c.Header.Logo)]
-		if !ok {
-			l = load(c.Header.Logo)
-			loaded[loadKey(c.Header.Logo)] = l
+		p.logo = loadOnce(c.Header.Logo)
+		if p.logo != nil || !s.house.isLogo(c.Header.Logo) {
+			return p
 		}
-		p.logo = l
-		if l == nil && s.house.isLogo(c.Header.Logo) && drawnTexts(c.Header.Text, s.variables) == [3]string{} {
-			p.headerRule = chromeRule{} // sin el logo no queda qué subrayar
+		if c.ownLogo != nil {
+			own := *c.Header
+			own.Logo = c.ownLogo
+			p.Header, p.logo = &own, loadOnce(c.ownLogo)
+		}
+		if p.logo == nil && drawnTexts(c.Header.Text, s.variables) == [3]string{} {
+			p.headerRule = chromeRule{} // sin logo no queda qué subrayar
 		}
 		return p
 	}
@@ -197,7 +217,12 @@ func planChromes[L comparable](doc *ast.AST, hf *ast.HeaderFooterConfig, s chrom
 	if hf != nil {
 		global := s.house.over(blockChrome{Header: hf.Header, Footer: hf.Footer}, s)
 		if h := global.Header; h != nil && h.Enabled && h.Logo != nil {
-			if _, ok := loaded[loadKey(h.Logo)]; !ok && !resolvesBlank(h.Logo.Source, s.variables) {
+			l, ok := loaded[loadKey(h.Logo)]
+			if l == nil && global.ownLogo != nil && (ok || resolvesBlank(h.Logo.Source, s.variables)) {
+				h = &ast.HeaderConfig{Logo: global.ownLogo}
+				_, ok = loaded[loadKey(h.Logo)]
+			}
+			if !ok && !resolvesBlank(h.Logo.Source, s.variables) {
 				return plans, of // ninguna sección lo dibuja: no se lee
 			}
 		}
@@ -470,7 +495,23 @@ func splitZones(total float64, texts [3]string, logoZone int, logoW float64) (a,
 		}
 	}
 	if evenOK && !less(best, even, sum) {
-		return evenA, evenB
+		best, a, b = even, evenA, evenB
+	}
+	// Un lado que se recorta de todos modos toma lo que el otro no usa.
+	if ok && best[cut] == 1 && a == b && used[zoneLeft] && used[zoneRight] {
+		need := func(i int) float64 {
+			w := textW[i]/houseFit*zoneFontPx/96 + zonePadIn // con holgura: textEm estima
+			if logoW > 0 && logoZone == i {
+				w += logoW
+			}
+			return w
+		}
+		if left := need(zoneLeft); left < a {
+			a = left
+		} else if right := need(zoneRight); right < total-a {
+			a = total - right
+		}
+		b = a
 	}
 	return a, b
 }
@@ -479,10 +520,17 @@ func splitZones(total float64, texts [3]string, logoZone int, logoW float64) (a,
 // izquierda. El aviso suele ser largo y a la derecha solo va el número: sin
 // nada al centro, la derecha toma lo que mide y el aviso, el resto.
 func splitNotice(total float64, texts [3]string) (a, b float64) {
-	if right := textEm(texts[zoneRight])*zoneFontPx/96 + zonePadIn; texts[zoneCenter] == "" && texts[zoneRight] != "" && right < total/2 {
+	if right := textEm(texts[zoneRight])/houseFit*zoneFontPx/96 + zonePadIn; texts[zoneCenter] == "" && texts[zoneRight] != "" && right < total/2 {
 		return total - right, total - right
 	}
-	return splitZones(total, texts, -1, 0)
+	return splitHouseZones(total, texts, -1, 0)
+}
+
+// splitHouseZones es splitZones con la holgura de houseFit, para que reparta con
+// los mismos renglones que luego se cuentan.
+func splitHouseZones(total float64, texts [3]string, logoZone int, logoW float64) (a, b float64) {
+	a, b = splitZones(total*houseFit, texts, logoZone, logoW*houseFit)
+	return a / houseFit, b / houseFit
 }
 
 // defaultSplit es el reparto parejo: en tercios si hay algo al centro, y por

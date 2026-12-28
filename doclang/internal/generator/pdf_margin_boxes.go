@@ -183,6 +183,8 @@ type pdfZones struct {
 	// bodyGap es el aire mínimo, en pulgadas, entre esto y el cuerpo (ver
 	// houseBodyGapPt). 0 deja lo que haya.
 	bodyGap float64
+	// house es con --house-style: los textos se miden con houseFit.
+	house bool
 }
 
 // pdfHeaderZones arma las zonas del encabezado. header == nil es el
@@ -275,6 +277,8 @@ func (z pdfZones) layout(total float64) (number string, sample [3]string, from, 
 	zoneA, zoneB := splitZones(total, sample, z.logoZone, logoW)
 	if z.noticeAtLeft {
 		zoneA, zoneB = splitNotice(total, sample)
+	} else if z.house {
+		zoneA, zoneB = splitHouseZones(total, sample, z.logoZone, logoW)
 	}
 	from, to = [3]float64{0, zoneA, zoneB}, [3]float64{zoneA, zoneB, total}
 
@@ -380,13 +384,18 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 		}
 	}
 
+	fit := 1.0
+	if z.house {
+		fit = houseFit
+	}
+
 	// Renglones de cada zona, y el alto de la más alta.
 	content := [3]string{`""`, `""`, `""`} // con `content` vacío, el logo tampoco sale
 	var lines [3]int
 	height := 0.0
 	for i := range z.text {
 		if sample[i] != "" {
-			em := (to[i] - from[i] - padL[i] - padR[i]) * 96 / pdfChromeFontPx
+			em := (to[i] - from[i] - padL[i] - padR[i]) * 96 / pdfChromeFontPx * fit
 			var cut string
 			content[i], lines[i], cut = z.content(i, number, em)
 			warnCut(cut)
@@ -405,7 +414,7 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 	// queda arriba y abajo de ellas en el margen, y 0 sin aviso.
 	zonesH, notice := height, ""
 	if z.notice != "" {
-		css, n, cut := pdfZones{text: [3]string{z.notice}}.content(zoneLeft, "", total*96/pdfChromeFontPx)
+		css, n, cut := pdfZones{text: [3]string{z.notice}}.content(zoneLeft, "", total*96/pdfChromeFontPx*fit)
 		warnCut(cut)
 		notice = css
 		height += pdfNoticeGapIn + float64(n)*pdfChromeLineIn
