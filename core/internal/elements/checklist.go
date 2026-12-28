@@ -231,7 +231,7 @@ func (p *ChecklistParser) parseMarkdownChecklist(ctx *ParseContext, startIndex i
 		if content != "" {
 			nest.add(element, ast.NewChecklistItem(ctx.Position(i), content, checked), indent, baseIndent, trimmed)
 		}
-		notes.tail = 0
+		notes.item(ctx, i)
 
 		consumed++
 	}

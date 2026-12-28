@@ -26,6 +26,9 @@ type Labels struct {
 	Media                                          MediaLabels
 	Callout                                        CalloutLabels
 	MapMarker, MapValue, ChartPlaceholder          string
+	// Footnotes titles the notes at the end of a document. FootnoteBacklink
+	// names the link from a note back to a reference; it takes its number.
+	Footnotes, FootnoteBacklink string
 
 	locale, response, responses string
 }
@@ -129,6 +132,7 @@ var translations = map[string]Labels{
 		},
 		Callout:   CalloutLabels{Info: "Información", Warning: "Advertencia", Danger: "Peligro", Success: "Éxito", Tip: "Consejo"},
 		MapMarker: "Etiqueta", MapValue: "Valor", ChartPlaceholder: "Aquí irían los datos de la gráfica",
+		Footnotes: "Notas", FootnoteBacklink: "Volver a la referencia %s",
 	},
 	"en": {
 		Language:      "en",
@@ -144,6 +148,7 @@ var translations = map[string]Labels{
 		},
 		Callout:   CalloutLabels{Info: "Information", Warning: "Warning", Danger: "Danger", Success: "Success", Tip: "Tip"},
 		MapMarker: "Label", MapValue: "Value", ChartPlaceholder: "Chart data would be here",
+		Footnotes: "Notes", FootnoteBacklink: "Back to reference %s",
 	},
 	"pt": {
 		Language:      "pt",
@@ -159,6 +164,7 @@ var translations = map[string]Labels{
 		},
 		Callout:   CalloutLabels{Info: "Informação", Warning: "Aviso", Danger: "Perigo", Success: "Sucesso", Tip: "Dica"},
 		MapMarker: "Rótulo", MapValue: "Valor", ChartPlaceholder: "Aqui ficariam os dados do gráfico",
+		Footnotes: "Notas", FootnoteBacklink: "Voltar à referência %s",
 	},
 	"fr": {
 		Language:      "fr",
@@ -174,6 +180,7 @@ var translations = map[string]Labels{
 		},
 		Callout:   CalloutLabels{Info: "Information", Warning: "Avertissement", Danger: "Danger", Success: "Succès", Tip: "Conseil"},
 		MapMarker: "Libellé", MapValue: "Valeur", ChartPlaceholder: "Les données du graphique apparaîtraient ici",
+		Footnotes: "Notes", FootnoteBacklink: "Retour à la référence %s",
 	},
 	"de": {
 		Language:      "de",
@@ -189,6 +196,7 @@ var translations = map[string]Labels{
 		},
 		Callout:   CalloutLabels{Info: "Information", Warning: "Warnung", Danger: "Gefahr", Success: "Erfolg", Tip: "Tipp"},
 		MapMarker: "Beschriftung", MapValue: "Wert", ChartPlaceholder: "Hier würden die Diagrammdaten stehen",
+		Footnotes: "Anmerkungen", FootnoteBacklink: "Zurück zum Verweis %s",
 	},
 	"it": {
 		Language:      "it",
@@ -204,6 +212,7 @@ var translations = map[string]Labels{
 		},
 		Callout:   CalloutLabels{Info: "Informazioni", Warning: "Avvertenza", Danger: "Pericolo", Success: "Successo", Tip: "Suggerimento"},
 		MapMarker: "Etichetta", MapValue: "Valore", ChartPlaceholder: "Qui comparirebbero i dati del grafico",
+		Footnotes: "Note", FootnoteBacklink: "Torna al riferimento %s",
 	},
 	"ca": {
 		Language:      "ca",
@@ -219,6 +228,7 @@ var translations = map[string]Labels{
 		},
 		Callout:   CalloutLabels{Info: "Informació", Warning: "Advertiment", Danger: "Perill", Success: "Èxit", Tip: "Consell"},
 		MapMarker: "Etiqueta", MapValue: "Valor", ChartPlaceholder: "Aquí hi hauria les dades del gràfic",
+		Footnotes: "Notes", FootnoteBacklink: "Torna a la referència %s",
 	},
 	"nl": {
 		Language:      "nl",
@@ -234,5 +244,6 @@ var translations = map[string]Labels{
 		},
 		Callout:   CalloutLabels{Info: "Informatie", Warning: "Waarschuwing", Danger: "Gevaar", Success: "Succes", Tip: "Tip"},
 		MapMarker: "Label", MapValue: "Waarde", ChartPlaceholder: "Hier zouden de gegevens van de grafiek staan",
+		Footnotes: "Noten", FootnoteBacklink: "Terug naar verwijzing %s",
 	},
 }

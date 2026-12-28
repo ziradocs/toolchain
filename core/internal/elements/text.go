@@ -269,6 +269,9 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		}
 		if ctx.FootnoteDefinitions && !ctx.footnoteBody && footnote.Opens(content.String()) {
 			consumed += p.footnoteParagraphs(ctx, startIndex+consumed, &content)
+			if d, ok := ctx.blockUnderFootnote(startIndex + consumed); ok {
+				diags = append(diags, d)
+			}
 		}
 	}
 
@@ -338,6 +341,7 @@ func (n *notesInList) take(ctx *ParseContext, i int, isItem func(line string) bo
 		if !opens(ctx.Lines[i+taken], indent) {
 			break
 		}
+		n.follows(ctx, i+taken)
 		inner := *ctx
 		inner.endsFootnote = func(line string) bool { return isItem(line) || opens(line, indent) }
 		result := (&TextParser{}).Parse(&inner, i+taken)
@@ -347,6 +351,21 @@ func (n *notesInList) take(ctx *ParseContext, i int, isItem func(line string) bo
 	}
 	n.tail += taken
 	return taken
+}
+
+// item anota que la lista sigue en la línea i.
+func (n *notesInList) item(ctx *ParseContext, i int) {
+	n.tail = 0
+	n.follows(ctx, i)
+}
+
+// follows quita el aviso de un bloque sangrado bajo una nota (ver
+// blockUnderFootnote) si está en la línea i: resultó ser de la lista. Sólo
+// ella lo sabe, y hasta que toma la línea.
+func (n *notesInList) follows(ctx *ParseContext, i int) {
+	if last := len(n.diags) - 1; last >= 0 && n.diags[last].RuleID == blockUnderFootnoteRule && n.diags[last].Position == ctx.Position(i) {
+		n.diags = n.diags[:last]
+	}
 }
 
 // footnoteParagraphs lee los párrafos que siguen al primero de una nota en
@@ -381,6 +400,22 @@ func (p *TextParser) footnoteParagraphs(ctx *ParseContext, from int, content *st
 		content.WriteString(text.Content)
 		consumed = i - from + result.ConsumedLines
 	}
+}
+
+const blockUnderFootnoteRule = "FOOTNOTE007"
+
+// blockUnderFootnote avisa si lo que sigue a una nota, desde la línea from, es
+// un bloque con la sangría de sus párrafos. Si la nota va pegada a una lista,
+// ese bloque puede ser un item que la sigue: notesInList.follows quita el aviso.
+func (ctx *ParseContext) blockUnderFootnote(from int) (diagnostics.Diagnostic, bool) {
+	for from < len(ctx.Lines) && strings.TrimSpace(ctx.Lines[from]) == "" {
+		from++
+	}
+	if from >= len(ctx.Lines) || IndentColumns(ctx.Lines[from]) < footnote.Indent {
+		return diagnostics.Diagnostic{}, false
+	}
+	return diagnostics.NewWarning("this block is indented under a footnote, but a footnote holds only paragraphs: the block stays in the body",
+		ctx.Position(from), "parser").WithRuleID(blockUnderFootnoteRule), true
 }
 
 // opensFootnoteParagraph dice si una línea ya recortada es texto corrido y

@@ -10,6 +10,31 @@ import (
 	"time"
 )
 
+// linearInputs (las mismas de internal/inlinelink) son las líneas que eran cuadráticas (o casi) en v2.49.2: una
+// apertura cuyo destino no cierra repetida, con y sin paréntesis, escapes,
+// títulos, atributos de imagen y etiquetas sin "]".
+var linearInputs = map[string]func(n int) string{
+	"[a](b":               func(n int) string { return strings.Repeat("[a](b", n) },
+	"[a](b (c + )":        func(n int) string { return strings.Repeat("[a](b (c ", n) + ")" },
+	"[a](b&c":             func(n int) string { return strings.Repeat("[a](b&c ", n) },
+	"[[[ ](b":             func(n int) string { return strings.Repeat("[", n) + "](b" },
+	"![a](b){a=":          func(n int) string { return strings.Repeat("![a](b){a=", n) },
+	"![a](b){a=x + !}":    func(n int) string { return strings.Repeat("![a](b){a=x", n) + " !}" },
+	"![a](b":              func(n int) string { return strings.Repeat("![a](b", n) },
+	"![[a](b":             func(n int) string { return strings.Repeat("![[a](b", n) },
+	"[x](":                func(n int) string { return strings.Repeat("[x](", n) },
+	`[a](b\(`:             func(n int) string { return strings.Repeat(`[a](b\(`, n) },
+	"[a](`b":              func(n int) string { return strings.Repeat("[a](`b", n) },
+	"[a](<b":              func(n int) string { return strings.Repeat("[a](<b", n) },
+	`[a](b "x`:            func(n int) string { return strings.Repeat(`[a](b "x`, n) },
+	"[a]( + ))) x":        func(n int) string { return strings.Repeat("[a](", n) + strings.Repeat(")", n) + " x" },
+	"válidos":             func(n int) string { return strings.Repeat("[a](https://x.com/p?a=1&b=2) ", n) },
+	"imágenes con título": func(n int) string { return strings.Repeat(`![a](<mi dir/a.png> "t") `, n) },
+	"rutas con espacios":  func(n int) string { return strings.Repeat("[a](mi página.html) ", n) },
+	"paréntesis":          func(n int) string { return strings.Repeat("[a](b (c ", n) },
+	"énfasis":             func(n int) string { return strings.Repeat(`*a ![i](x*y.png "*t*") [b](u*v) `, n) },
+}
+
 // bestOf devuelve el menor de k tiempos de f, cada uno después de un GC: el
 // mínimo es lo que tarda f cuando nada la interrumpe, que es lo que se
 // compara entre tamaños.
@@ -71,5 +96,17 @@ func BenchmarkInlineLinksLine(b *testing.B) {
 	b.SetBytes(int64(len(line)))
 	for i := 0; i < b.N; i++ {
 		ProcessInlineMarkdownSecure(line)
+	}
+}
+
+func BenchmarkLinkFinderPathological(b *testing.B) {
+	for _, name := range []string{"[a](b", "[a](b (c + )", "[a](b&c", "[[[ ](b", "![a](b){a=", "válidos"} {
+		line := linearInputs[name](20000)
+		b.Run(name, func(b *testing.B) {
+			b.SetBytes(int64(len(line)))
+			for i := 0; i < b.N; i++ {
+				ProcessInlineMarkdownSecure(line)
+			}
+		})
 	}
 }
