@@ -72,6 +72,12 @@ func docxBorderSetKey(sides map[string][2]string) string {
 // setParagraphBorders pone los bordes de p y anota lo que fixParagraphBorders
 // les agrega (fix).
 func (g *DOCXGenerator) setParagraphBorders(p domain.Paragraph, b domain.ParagraphBorders, fix docxBorderFix) error {
+	return setBordersWithFix(p, b, fix, &g.borderFixes)
+}
+
+// setBordersWithFix es setParagraphBorders con fixes como lugar de la nota:
+// el cuerpo o el encabezado y el pie.
+func setBordersWithFix(p domain.Paragraph, b domain.ParagraphBorders, fix docxBorderFix, fixes *map[string]docxBorderFix) error {
 	if err := p.SetBorders(b); err != nil {
 		return err
 	}
@@ -84,10 +90,10 @@ func (g *DOCXGenerator) setParagraphBorders(p domain.Paragraph, b domain.Paragra
 	if len(fix.space) == 0 && !fix.betweenLikeBottom {
 		return nil
 	}
-	if g.borderFixes == nil {
-		g.borderFixes = map[string]docxBorderFix{}
+	if *fixes == nil {
+		*fixes = map[string]docxBorderFix{}
 	}
-	g.borderFixes[docxBorderSetKey(sides)] = fix
+	(*fixes)[docxBorderSetKey(sides)] = fix
 	return nil
 }
 

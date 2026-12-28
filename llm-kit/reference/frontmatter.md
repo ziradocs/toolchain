@@ -312,7 +312,7 @@ hit a real limit of their own backend:
   `.document-page` containers HTML paginates into, which is not
   necessarily the same as how many sheets a browser's print dialog would
   actually produce for that content.
-- **PDF.** `header`, `footer`, `text`, `page_numbers` and `logo` are drawn in
+- **PDF.** `header`, `footer`, `text`, `page_numbers`, `logo` and `border` are drawn in
   the page margins, on every page. `{{current}}`/`{{total}}` are real: they
   are Chromium's own page counters, not a static count. `layout_defaults`
   applies: when a section's header or footer differs from the one before it,
@@ -330,20 +330,28 @@ hit a real limit of their own backend:
   margin grows if the logo or a long text doesn't fit in it. The three zones
   share the width by what each text needs; the center stays in the middle of
   the page unless it would then need more than 2 lines. Text longer than 6
-  lines is cut, with a warning. With a logo or differing headers the text
-  uses the theme's font, and a word wider than its zone is broken; without
-  them such a word runs past its zone. `header.height`, `background` and
-  `border` have no effect; use `page.margins.top`/`bottom` if you need more
-  room.
+  lines is cut, with a warning. With a logo, a border or differing headers the
+  text uses the theme's font, and a word wider than its zone is broken; without
+  them such a word runs past its zone. `header.height` and `background` have no
+  effect; use `page.margins.top`/`bottom` if you need more room.
+- **`border` in PDF and DOCX.** A line across the text width. `position` is
+  `top`, `bottom` or `both`; without it the line is on the side of the body:
+  below the header, above the footer. `style` is `solid`, `dashed`, `dotted`,
+  `double` or `none` (default `solid`), `width` a CSS border width (default
+  `1px`, drawn between 0.25pt and 12pt) and `color` a CSS color (default
+  `#CCCCCC`). A value that isn't understood falls back to its default, with a
+  warning. The page margin grows if the line doesn't fit in it.
 - **DOCX.** Same rules as PDF for `logo` and `layout_defaults` (each change of
   header starts a new Word section on a new page). `{{current}}`/`{{total}}`
-  are Word's native page-number fields. `border`/`height`/`background` have
+  are Word's native page-number fields. `height`/`background` have
   no DOCX equivalent and are silently ignored. Without a logo, each non-empty
   `text:` zone (`left`/`center`/`right`) becomes its own aligned paragraph
   rather than one line, since `docxgo` (the underlying library) exposes no
-  tab stops; with a logo, the logo and the zones share one row, by the
-  same rules as the PDF (its page margins differ, so the widths can too). An SVG logo is rasterized with
-  Chromium, like any SVG image.
+  tab stops. A header with a logo, and a footer with both text and a page
+  number, are one row (a borderless table) by the same rules as the PDF (its
+  page margins differ, so the widths can too): the number shares the line with
+  the texts, after the text of its own zone if there is one. An SVG logo is
+  rasterized with Chromium, like any SVG image.
 - **Missing logos (PDF and DOCX).** The logo follows the rules of the
   document's images: read only from inside `--asset-root`, never downloaded
   for DOCX, downloaded for PDF only with `--allow-remote-images`. One that
@@ -353,6 +361,11 @@ hit a real limit of their own backend:
   while printing, so one that answers 404 leaves its space empty, with no
   warning. Its proportions aren't known either, so it is fitted inside a 4:1
   box of `logo.height`.
+- **`doclang build --house-style <file.json>` (PDF and DOCX).** Combines the
+  header and footer of an organization with these ones, without editing the
+  document: its logo and notice are on every page, and its texts, page numbers
+  and borders are used where the document declares none. The file format and
+  the rules are in doclang's README, "House style".
 - **Markdown.** No page concept exists, so `header:`/`footer:`/
   `layout_defaults:` are round-tripped back into the front matter verbatim
   (so a build → re-parse cycle doesn't lose them) but nothing is rendered

@@ -24,6 +24,9 @@ import (
 type blockChrome struct {
 	Header *ast.HeaderConfig
 	Footer *ast.FooterConfig
+	// notice es el aviso de la organización cuando va en su propio renglón,
+	// debajo del pie (ver houseChrome.footer).
+	notice string
 }
 
 // blockChromes resuelve el encabezado y el pie de cada sección de doc, en
@@ -67,11 +70,12 @@ func (c blockChrome) with(header *ast.HeaderConfig, footer *ast.FooterConfig) bl
 }
 
 // chromePlan es el encabezado y el pie de las secciones que dibujan lo mismo,
-// con su logo ya leído (nil si no hay o no se pudo usar). L es el logo de
-// cada backend.
+// con su logo ya leído (nil si no hay o no se pudo usar) y sus líneas. L es
+// el logo de cada backend.
 type chromePlan[L comparable] struct {
 	blockChrome
-	logo *L
+	logo                   *L
+	headerRule, footerRule chromeRule
 }
 
 // chromeSettings es lo que planChromes necesita del documento y del backend.
@@ -83,13 +87,17 @@ type chromeSettings struct {
 	// logoAlt: el texto alternativo del logo llega al archivo (solo en DOCX),
 	// así que dos secciones que difieren en él no comparten encabezado.
 	logoAlt bool
+	// house es el encabezado y el pie de --house-style, nil sin la opción.
+	house *houseChrome
+	// warn recibe el aviso de un border: que no se entiende, si no es nil.
+	warn func(format string, args ...interface{})
 }
 
 // chromeKey es lo que se ve de un encabezado y un pie. Dos secciones con la
 // misma clave comparten hoja: no declarar nada, enabled: false y enabled:
 // true sin nada que dibujar son lo mismo, igual que un logo que no se pudo
 // leer y ninguno. Los campos que ni el PDF ni el DOCX dibujan (height,
-// background, border, exclude_title_slides...) no están.
+// background, exclude_title_slides...) no están.
 type chromeKey[L comparable] struct {
 	legacyHeader, legacyFooter bool
 	header, footer             [3]string
@@ -100,6 +108,8 @@ type chromeKey[L comparable] struct {
 	number                     string
 	numberZone                 int
 	numberStyle                string
+	headerRule, footerRule     chromeRule
+	notice                     string
 }
 
 // planChromes agrupa las secciones de doc por el encabezado y el pie que
@@ -112,8 +122,25 @@ func planChromes[L comparable](doc *ast.AST, hf *ast.HeaderFooterConfig, s chrom
 	loadKey := func(logo *ast.LogoConfig) ast.LogoConfig {
 		return ast.LogoConfig{Source: logo.Source, Height: logo.Height}
 	}
+	warned := map[string]bool{}
+	rule := func(kind string, b *ast.BorderConfig) chromeRule {
+		r, problems := readChromeRule(b, kind == "footer", s.variables)
+		for _, problem := range problems {
+			if at := kind + ".border." + problem; s.warn != nil && !warned[at] {
+				warned[at] = true
+				s.warn("%s — using the default", at)
+			}
+		}
+		return r
+	}
 	plan := func(c blockChrome) chromePlan[L] {
 		p := chromePlan[L]{blockChrome: c}
+		if c.Header != nil && c.Header.Enabled {
+			p.headerRule = rule("header", c.Header.Border)
+		}
+		if c.Footer != nil && c.Footer.Enabled {
+			p.footerRule = rule("footer", c.Footer.Border)
+		}
 		if c.Header == nil || !c.Header.Enabled || c.Header.Logo == nil || resolvesBlank(c.Header.Logo.Source, s.variables) {
 			return p
 		}
@@ -123,10 +150,15 @@ func planChromes[L comparable](doc *ast.AST, hf *ast.HeaderFooterConfig, s chrom
 			loaded[loadKey(c.Header.Logo)] = l
 		}
 		p.logo = l
+		if l == nil && s.house.isLogo(c.Header.Logo) && drawnTexts(c.Header.Text, s.variables) == [3]string{} {
+			p.headerRule = chromeRule{} // sin el logo no queda qué subrayar
+		}
 		return p
 	}
 	key := func(p chromePlan[L]) chromeKey[L] {
 		k := chromeKey[L]{legacyHeader: p.Header == nil && s.legacyHeader, legacyFooter: p.Footer == nil && s.legacyFooter}
+		k.headerRule, k.footerRule = p.headerRule, p.footerRule
+		k.notice = renderer.ProcessVariables(p.notice, s.variables)
 		if h := p.Header; h != nil && h.Enabled {
 			k.header = drawnTexts(h.Text, s.variables)
 			if p.logo != nil {
@@ -138,10 +170,8 @@ func planChromes[L comparable](doc *ast.AST, hf *ast.HeaderFooterConfig, s chrom
 		}
 		if f := p.Footer; f != nil && f.Enabled {
 			k.footer = drawnTexts(f.Text, s.variables)
-			if n := f.PageNumbers; n != nil && n.Enabled {
-				if number := renderer.ProcessVariables(firstNonBlank(n.Format, pdfDefaultNumberFormat), s.variables); strings.TrimSpace(number) != "" {
-					k.number, k.numberZone, k.numberStyle = number, zoneIndex(n.Position, zoneRight), n.Style
-				}
+			if number := pageNumberFormat(f.PageNumbers, s.variables); number != "" {
+				k.number, k.numberZone, k.numberStyle = number, zoneIndex(f.PageNumbers.Position, zoneRight), f.PageNumbers.Style
 			}
 		}
 		return k
@@ -150,7 +180,7 @@ func planChromes[L comparable](doc *ast.AST, hf *ast.HeaderFooterConfig, s chrom
 	chromes := blockChromes(doc, hf)
 	seen := map[chromeKey[L]]int{}
 	for _, c := range chromes {
-		p := plan(c)
+		p := plan(s.house.over(c, s))
 		k := key(p)
 		i, ok := seen[k]
 		if !ok {
@@ -163,8 +193,8 @@ func planChromes[L comparable](doc *ast.AST, hf *ast.HeaderFooterConfig, s chrom
 	// Si el global dibuja lo mismo que un grupo, lo representa: un documento
 	// cuyos overrides no cambian nada sale igual que sin ellos.
 	if hf != nil {
-		global := blockChrome{Header: hf.Header, Footer: hf.Footer}
-		if h := hf.Header; h != nil && h.Enabled && h.Logo != nil {
+		global := s.house.over(blockChrome{Header: hf.Header, Footer: hf.Footer}, s)
+		if h := global.Header; h != nil && h.Enabled && h.Logo != nil {
 			if _, ok := loaded[loadKey(h.Logo)]; !ok && !resolvesBlank(h.Logo.Source, s.variables) {
 				return plans, of // ninguna sección lo dibuja: no se lee
 			}
@@ -268,6 +298,11 @@ func zoneIndex(position string, fallback int) int {
 		return zoneRight
 	}
 	return fallback
+}
+
+// samplePageNumber es format con cifras de muestra, para medirlo.
+func samplePageNumber(format string) string {
+	return strings.NewReplacer("{{current}}", "999", "{{total}}", "999").Replace(format)
 }
 
 // zoneTexts son los textos de las tres zonas con sus {{variables}}.

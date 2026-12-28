@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"image"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -22,12 +23,17 @@ import (
 
 // Encabezado y pie del PDF con cajas de margen de CSS (@page { @top-left
 // {...} }). Se usan cuando hay algo que el HeaderTemplate de Chromium no
-// puede hacer: un logo, o un encabezado que cambia de una sección a otra.
+// puede hacer: un logo, una línea (border:) a lo ancho del texto, el
+// encabezado de --house-style, o uno que cambia de una sección a otra.
 // HeaderTemplate es uno solo para todo el PDF; una caja de margen pertenece a
 // una @page con nombre, y cada sección dice con `page:` en cuál va. Un
-// documento sin logo y con el mismo encabezado en todas sus secciones sigue
-// en HeaderTemplate/FooterTemplate (ver Generate), así que su PDF no cambia.
-// Ahí una palabra más ancha que su zona no se parte.
+// documento sin nada de eso sigue en HeaderTemplate/FooterTemplate (ver
+// Generate), así que su PDF no cambia. Ahí una palabra más ancha que su zona
+// no se parte.
+//
+// La caja de la esquina izquierda va corrida sobre el ancho del texto y lleva
+// las líneas y el aviso debajo del pie. El corrimiento va en su margen derecho:
+// con el ancho fijo, el izquierdo no la mueve.
 //
 // Lo que las cajas de margen de Chromium 152 no hacen, comprobado ahí:
 //   - No recortan: con overflow, clip-path o contain, el texto que no cabe
@@ -51,6 +57,13 @@ const (
 	// logo remoto (--allow-remote-images), que nadie midió antes de imprimir.
 	// Uno más ancho se reduce hasta caber en ella.
 	pdfRemoteLogoAspect = 4.0
+	// pdfRuleGapIn es el aire entre el texto y una línea (1.2 mm), y
+	// pdfRulePadIn el que queda entre la línea y el cuerpo o la orilla
+	// (2 mm). Con un renglón de texto caben en el margen por defecto.
+	pdfRuleGapIn = 1.2 / 25.4
+	pdfRulePadIn = 2 / 25.4
+	// pdfNoticeGapIn es el aire entre el pie y el aviso (0.7 mm).
+	pdfNoticeGapIn = 0.7 / 25.4
 )
 
 // pdfHeaderLogo es un logo listo para CSS.
@@ -65,12 +78,16 @@ type pdfHeaderLogo struct {
 // del PDF: uno remoto no se pide sin --allow-remote-images, y uno local se
 // lee confinado a AssetRoot. Uno que falta, queda fuera de la raíz o no se
 // puede medir se omite con un aviso, se reporta como no disponible y da nil.
-func loadPDFHeaderLogo(logo *ast.LogoConfig, variables map[string]interface{}, contentWidthIn float64, ctx *renderer.RenderContext, opts GeneratorOptions, unavailable *unavailableCollector, logger util.Logger) *pdfHeaderLogo {
+// El de --house-style (house) solo avisa: no es contenido del documento, así
+// que --fail-on-unavailable no falla por él.
+func loadPDFHeaderLogo(logo *ast.LogoConfig, variables map[string]interface{}, contentWidthIn float64, ctx *renderer.RenderContext, opts GeneratorOptions, unavailable *unavailableCollector, logger util.Logger, house bool) *pdfHeaderLogo {
 	fail := func(format string, args ...interface{}) *pdfHeaderLogo {
 		if format != "" {
 			logger.Warn("[IMAGE] header logo %q "+format, append([]interface{}{logo.Source}, args...)...)
 		}
-		if unavailable != nil {
+		if house {
+			logger.Warn(houseLogoWarning, logo.Source)
+		} else if unavailable != nil {
 			unavailable.add(docxUnavailableImage.String(), 0, logo.Source)
 		}
 		return nil
@@ -155,6 +172,9 @@ type pdfZones struct {
 	number      string
 	numberZone  int
 	numberStyle string
+	// notice es el aviso que va debajo de las tres zonas, a todo lo ancho.
+	notice string
+	rule   chromeRule
 }
 
 // pdfHeaderZones arma las zonas del encabezado. header == nil es el
@@ -211,14 +231,18 @@ func pdfMarginBoxesCSS(pages []pdfPageChrome, page renderer.PDFOptions, color st
 	if len(remote) > 0 {
 		fmt.Fprintf(&b, "html::after { content: \"\"; position: absolute; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; background-image: %s; }\n", strings.Join(remote, ", "))
 	}
+	wide := false
+	for _, p := range pages {
+		wide = wide || p.header.rule.drawn() || p.footer.rule.drawn() || p.footer.notice != ""
+	}
 	for i, p := range pages {
 		name := ""
 		if i > 0 {
 			name = pdfPageName(i) + " "
 		}
 		fmt.Fprintf(&b, "@page %s{\n", name)
-		writePDFMargin(&b, "top", p.header, page, page.MarginTop, color, logger)
-		writePDFMargin(&b, "bottom", p.footer, page, page.MarginBottom, color, logger)
+		writePDFMargin(&b, "top", p.header, page, page.MarginTop, color, wide, logger)
+		writePDFMargin(&b, "bottom", p.footer, page, page.MarginBottom, color, wide, logger)
 		b.WriteString("}\n")
 	}
 	return b.String()
@@ -234,7 +258,7 @@ func (z pdfZones) layout(total float64) (number string, sample [3]string, from, 
 	if z.logo != nil {
 		logoW = z.logo.w + headerGapIn
 	}
-	number = strings.NewReplacer("{{current}}", "999", "{{total}}", "999").Replace(z.number)
+	number = samplePageNumber(z.number)
 	sample = z.text
 	if number != "" {
 		sample[z.numberZone] += " " + number
@@ -327,8 +351,10 @@ func (z pdfZones) content(i int, number string, em float64) (css string, lines i
 // writePDFMargin escribe el margen de un lado (edge es "top" o "bottom") y
 // sus cajas. El margen crece si su contenido no cabe, como lo hace Word con
 // el encabezado; si cabe, queda el del documento. Lo más que puede pedir son
-// unos 5 cm: headerLogoMaxIn y zoneMaxLines lo acotan.
-func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.PDFOptions, margin float64, color string, logger util.Logger) {
+// unos 5 cm: headerLogoMaxIn y zoneMaxLines lo acotan, también para el aviso.
+// wide dice si alguna variante lleva líneas o aviso: la caja que los dibuja se
+// hereda de la primera, así que entonces la dicen todas.
+func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.PDFOptions, margin float64, color string, wide bool, logger util.Logger) {
 	margin = max(margin, 0)
 	total := max(page.PaperWidth-max(page.MarginLeft, 0)-max(page.MarginRight, 0), 0)
 
@@ -337,6 +363,11 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 		logoH = z.logo.h
 	}
 	number, sample, from, to, padL, padR := z.layout(total)
+	warnCut := func(cut string) {
+		if cut != "" {
+			logger.Warn("the page %s text %q does not fit in %d lines and was cut in the PDF", map[string]string{"top": "header", "bottom": "footer"}[edge], cut, zoneMaxLines)
+		}
+	}
 
 	// Renglones de cada zona, y el alto de la más alta.
 	content := [3]string{`""`, `""`, `""`} // con `content` vacío, el logo tampoco sale
@@ -347,9 +378,7 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 			em := (to[i] - from[i] - padL[i] - padR[i]) * 96 / pdfChromeFontPx
 			var cut string
 			content[i], lines[i], cut = z.content(i, number, em)
-			if cut != "" {
-				logger.Warn("the page %s text %q does not fit in %d lines and was cut in the PDF", map[string]string{"top": "header", "bottom": "footer"}[edge], cut, zoneMaxLines)
-			}
+			warnCut(cut)
 		}
 		h := float64(lines[i]) * pdfChromeLineIn
 		if z.logo != nil && z.logoZone == i {
@@ -361,8 +390,26 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 		}
 		height = max(height, h)
 	}
-	if height > 0 {
+	// El aviso va debajo de las zonas; zonesTop y zonesBottom son lo que
+	// queda arriba y abajo de ellas en el margen, y 0 sin aviso.
+	zonesH, notice := height, ""
+	if z.notice != "" {
+		css, n, cut := pdfZones{text: [3]string{z.notice}}.content(zoneLeft, "", total*96/pdfChromeFontPx)
+		warnCut(cut)
+		notice = css
+		height += pdfNoticeGapIn + float64(n)*pdfChromeLineIn
+	}
+	ruleW := z.rule.px / 96
+	switch {
+	case z.rule.drawn():
+		margin = max(margin, height+2*(pdfRuleGapIn+ruleW+pdfRulePadIn))
+	case height > 0:
 		margin = max(margin, height+2*pdfMarginPadIn)
+	}
+	contentTop := (margin - height) / 2
+	zonesTop, zonesBottom := 0.0, 0.0
+	if notice != "" {
+		zonesTop, zonesBottom = contentTop, margin-contentTop-zonesH
 	}
 	fmt.Fprintf(b, "  margin-%s: %s;\n", edge, cssInches(margin))
 
@@ -395,7 +442,7 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 			half := max(total/2-from[i], to[i]-total/2)
 			boxFrom, boxTo = total/2-half, total/2+half
 		}
-		left, right, top := padL[i]+from[i]-boxFrom, padR[i]+boxTo-to[i], 0.0
+		left, right, top := padL[i]+from[i]-boxFrom, padR[i]+boxTo-to[i], zonesTop
 		logoX, logoY := 0.0, 0.0
 		valign := "middle"
 		if logo != nil {
@@ -415,10 +462,7 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 			}
 		}
 		textBox := func(width, left, right float64) string {
-			return fmt.Sprintf("content: %s; width: %s; box-sizing: border-box; border: 0; text-align: %s; vertical-align: %s; "+
-				"font-family: var(--doclang-font-main, sans-serif); font-size: %s; font-weight: %s; font-style: %s; line-height: 1.2; "+
-				"letter-spacing: normal; text-transform: none; white-space: normal; color: %s; padding: %s %s 0 %s; ",
-				content[i], cssInches(width), side, valign, pdfChromeFontSize, weight, style, color, cssInches(top), cssInches(right), cssInches(left))
+			return pdfTextBox(content[i], width, side, valign, weight, style, color, top, right, zonesBottom, left)
 		}
 		switch {
 		case logo == nil:
@@ -440,6 +484,55 @@ func writePDFMargin(b *strings.Builder, edge string, z pdfZones, page renderer.P
 		}
 	}
 	fmt.Fprintf(b, "  @%s-right-corner { %s}\n", edge, corner)
+
+	if !wide {
+		return
+	}
+	if !z.rule.drawn() && notice == "" {
+		fmt.Fprintf(b, "  @%s-left-corner { content: none; }\n", edge)
+		return
+	}
+	// La caja va de la línea de arriba a la de abajo, o a la orilla del
+	// margen del lado que no lleva.
+	above, below, lineTop, lineBottom := 0.0, 0.0, "0", "0"
+	if z.rule.top {
+		above, lineTop = contentTop-pdfRuleGapIn-ruleW, z.rule.css()
+	}
+	if z.rule.bottom {
+		below, lineBottom = contentTop-pdfRuleGapIn-ruleW, z.rule.css()
+	}
+	text, top := `""`, 0.0
+	if notice != "" {
+		text, top = notice, zonesTop+zonesH+pdfNoticeGapIn-above
+		if z.rule.top {
+			top -= ruleW
+		}
+	}
+	printed := pdfPrintedWidthIn(page)
+	fmt.Fprintf(b, "  @%s-left-corner { %sborder-top: %s; border-bottom: %s; margin: %s %s %s 0; background: none; }\n", edge,
+		pdfTextBox(text, printed, "left", "top", "400", "normal", color, top, 0, 0, 0),
+		lineTop, lineBottom, cssInches(above), cssInches(-printed), cssInches(below))
+}
+
+// pdfPrintedWidthIn es el ancho del texto como lo imprime Chromium: la hoja
+// en puntos hacia arriba y cada margen en puntos redondos. En A4 da 1.4 pt más
+// que la resta, que en una línea larga se nota contra el borde de una tabla.
+// Medido en Chromium 159 con A3, A4, A5, Letter y Legal (a menos de 1.5 pt).
+func pdfPrintedWidthIn(page renderer.PDFOptions) float64 {
+	return (math.Ceil(page.PaperWidth*72-1e-6) - math.Round(page.MarginLeft*72) - math.Round(page.MarginRight*72)) / 72
+}
+
+// pdfTextBox son las declaraciones de una caja de margen con texto, salvo su
+// margen y su fondo. content ya es un valor de CSS.
+func pdfTextBox(content string, width float64, align, valign, weight, style, color string, top, right, bottom, left float64) string {
+	paddingBottom := "0"
+	if bottom > 0 {
+		paddingBottom = cssInches(bottom)
+	}
+	return fmt.Sprintf("content: %s; width: %s; box-sizing: border-box; border: 0; text-align: %s; vertical-align: %s; "+
+		"font-family: var(--doclang-font-main, sans-serif); font-size: %s; font-weight: %s; font-style: %s; line-height: 1.2; "+
+		"letter-spacing: normal; text-transform: none; white-space: normal; color: %s; padding: %s %s %s %s; ",
+		content, cssInches(width), align, valign, pdfChromeFontSize, weight, style, color, cssInches(top), cssInches(right), paddingBottom, cssInches(left))
 }
 
 // pdfChromeFontPx es pdfChromeFontSize como número.

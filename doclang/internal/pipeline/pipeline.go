@@ -427,6 +427,9 @@ type GenerateOptions struct {
 	// DefaultPageSize: ver generator.GeneratorOptions, ya validado con
 	// ValidateDefaultPageSize. Solo afecta a PDF y DOCX.
 	DefaultPageSize string
+	// HouseStyle: ver generator.GeneratorOptions, ya validado por
+	// generator.ReadHouseStyle. Solo vale para PDF y DOCX.
+	HouseStyle *generator.HouseStyle
 	// Title, si no está vacío, es el título del documento diga lo que diga
 	// la fuente (--title, el `title` de la tool export). Generate lo pasa
 	// por NormalizeTitle; ver withTitle para qué cambia y qué no.
@@ -550,6 +553,11 @@ func Generate(log util.Logger, p *Prepared, inputFile string, opts GenerateOptio
 	if err := ValidateFailOnUnavailable(opts.FailOnUnavailable, format); err != nil {
 		return err
 	}
+	if opts.HouseStyle != nil {
+		if err := ValidateHouseStyleFormat(format); err != nil {
+			return err
+		}
+	}
 	title := ""
 	if opts.Title != "" {
 		var err error
@@ -601,7 +609,8 @@ func Generate(log util.Logger, p *Prepared, inputFile string, opts GenerateOptio
 		DefaultPageSize:       opts.DefaultPageSize,
 		Page:                  pageConfig,         // PDF uses size/margins, DOCX uses size
 		HeaderFooter:          headerFooterConfig, // header:/footer:/layout_defaults: front matter (issue #117)
-		Watermark:             watermarkConfig,    // watermark: front matter (issue #179)
+		HouseStyle:            opts.HouseStyle,
+		Watermark:             watermarkConfig, // watermark: front matter (issue #179)
 		PlantUMLMode:          renderMode,
 		PlantUMLServer:        opts.PlantUMLServer,
 		PlantUMLFormat:        opts.PlantUMLFormat,
