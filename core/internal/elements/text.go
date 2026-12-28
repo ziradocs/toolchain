@@ -10,6 +10,7 @@ import (
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/internal/fence"
+	"go.ziradocs.com/core/v2/internal/footnote"
 )
 
 // EmptyTextRuleID es el aviso de un TEXT strict sin contenido. Es warning en
@@ -60,6 +61,10 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 	consumed := 0
 
 	var content strings.Builder
+	var notes *strictNotes // nil salvo en el cuerpo de un documento
+	if ctx.FootnoteDefinitions {
+		notes = &strictNotes{}
+	}
 	var diags []diagnostics.Diagnostic
 
 	if ctx.Mode == "strict" && strings.HasPrefix(line, "TEXT") { // Skip TEXT line
@@ -75,6 +80,7 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		if header != "" {
 			content.WriteString(header)
 			content.WriteString(" ")
+			notes.add(startIndex, header, footnote.Opens(header), 0)
 		}
 		headerIndent := CalculateIndentLevel(ctx.Lines[startIndex])
 		textLine := startIndex
@@ -95,6 +101,7 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 			// Skip empty lines
 			if trimmedLine == "" {
 				consumed++
+				notes.blank()
 				continue
 			}
 
@@ -117,6 +124,7 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 			if trimmedLine != "" {
 				content.WriteString(trimmedLine)
 				content.WriteString(" ")
+				notes.add(i, trimmedLine, currentIndent-expectedIndent < footnote.Indent && footnote.Opens(trimmedLine), currentIndent-expectedIndent)
 				if first == -1 {
 					first = i
 				}
@@ -230,6 +238,14 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 			if p.isOtherElementType(trimmed, ctx.Mode) {
 				break
 			}
+			// En un documento, la definición de una nota es su propio
+			// párrafo, también pegada al de arriba o a otra definición.
+			if i > startIndex && ctx.opensFootnote(line) {
+				break
+			}
+			if i > startIndex && ctx.endsFootnote != nil && ctx.endsFootnote(line) {
+				break
+			}
 			// Una cerca de tildes corta el párrafo si cierra, como una de
 			// backticks (isOtherElementType) y como en CommonMark; si no
 			// cierra es texto del párrafo, como antes.
@@ -251,6 +267,9 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 			content.WriteString(trimmed)
 			consumed++
 		}
+		if ctx.FootnoteDefinitions && !ctx.footnoteBody && footnote.Opens(content.String()) {
+			consumed += p.footnoteParagraphs(ctx, startIndex+consumed, &content)
+		}
 	}
 
 	// Don't create empty text elements
@@ -264,13 +283,160 @@ func (p *TextParser) Parse(ctx *ParseContext, startIndex int) *ParseResult {
 		}
 	}
 
-	return &ParseResult{
+	result := &ParseResult{
 		Element:       ast.NewTextElement(pos, text),
 		ConsumedLines: consumed,
 		Error:         nil,
 		Diagnostics:   diags,
 	}
+	if notes != nil && notes.found {
+		// El primero queda en la línea del TEXT, como siempre.
+		result.Element = ast.NewTextElement(pos, notes.texts[0].content())
+		for _, t := range notes.texts[1:] {
+			result.Rest = append(result.Rest, ast.NewTextElement(ctx.Position(t.line), t.content()))
+		}
+	}
+	return result
 }
+
+// opensFootnote dice si line, en un documento, abre la definición de una
+// nota: `[^x]:` con menos de cuatro columnas de sangría.
+func (ctx *ParseContext) opensFootnote(line string) bool {
+	return ctx.FootnoteDefinitions && footnote.Opens(strings.TrimSpace(line)) && IndentColumns(line) < footnote.Indent
+}
+
+// notesInList junta las definiciones de notas pegadas a los items de una
+// lista flex. No son texto de un item ni parten la lista: salen como párrafos
+// después de ella, y la lista sigue con sus niveles y sus números.
+type notesInList struct {
+	elements []ast.Element
+	diags    []diagnostics.Diagnostic
+	// anyIndent lo fijan las listas sin líneas de continuación: la nota puede
+	// ir con cualquier sangría, porque nunca es texto de un item. En una
+	// sublista lo natural son cuatro columnas o más.
+	anyIndent bool
+	// tail son las líneas tomadas después del último item de la lista.
+	tail int
+}
+
+// take lee las notas que empiezan en la línea i, sin líneas en blanco entre
+// ellas, y devuelve cuántas líneas tomó: 0 si ahí no se define ninguna.
+// isItem dice qué línea pegada a una nota es otra vez de la lista; un número
+// cualquiera la sigue, aunque un párrafo sólo lo corte el 1.
+func (n *notesInList) take(ctx *ParseContext, i int, isItem func(line string) bool) int {
+	if ctx.Mode == "strict" {
+		return 0
+	}
+	// opens dice si una línea abre una nota después de otra con sangría indent.
+	opens := func(line string, indent int) bool {
+		return ctx.opensFootnote(line) ||
+			n.anyIndent && ctx.FootnoteDefinitions && IndentColumns(line) <= indent && footnote.Opens(strings.TrimSpace(line))
+	}
+	taken := 0
+	for i+taken < len(ctx.Lines) {
+		indent := IndentColumns(ctx.Lines[i+taken])
+		if !opens(ctx.Lines[i+taken], indent) {
+			break
+		}
+		inner := *ctx
+		inner.endsFootnote = func(line string) bool { return isItem(line) || opens(line, indent) }
+		result := (&TextParser{}).Parse(&inner, i+taken)
+		n.elements = append(n.elements, result.Element)
+		n.diags = append(n.diags, result.Diagnostics...)
+		taken += result.ConsumedLines
+	}
+	n.tail += taken
+	return taken
+}
+
+// footnoteParagraphs lee los párrafos que siguen al primero de una nota en
+// flex: tras una línea en blanco, los que empiezan con cuatro columnas de
+// sangría o más. Los agrega a content separados por footnote.ParagraphBreak
+// y devuelve las líneas que tomó, con las que están en blanco antes de cada
+// uno. Una lista, una tabla, código o cualquier otro bloque con esa sangría
+// no es parte de la nota: se queda en el cuerpo, como siempre.
+func (p *TextParser) footnoteParagraphs(ctx *ParseContext, from int, content *strings.Builder) int {
+	body := *ctx
+	body.footnoteBody = true
+	consumed := 0
+	for i := from; ; i = from + consumed {
+		start := i
+		for i < len(ctx.Lines) && strings.TrimSpace(ctx.Lines[i]) == "" {
+			i++
+		}
+		if i == start || i >= len(ctx.Lines) || IndentColumns(ctx.Lines[i]) < footnote.Indent || !opensFootnoteParagraph(strings.TrimSpace(ctx.Lines[i])) {
+			return consumed
+		}
+		result := p.Parse(&body, i)
+		text, ok := result.Element.(*ast.TextElement)
+		if !ok || result.ConsumedLines < 1 {
+			return consumed
+		}
+		if _, _, ok := footnote.Definition(content.String()); ok {
+			content.WriteString(footnote.ParagraphBreak)
+		} else {
+			// `[^x]:` sola: el texto de la nota empieza aquí.
+			content.WriteString(" ")
+		}
+		content.WriteString(text.Content)
+		consumed = i - from + result.ConsumedLines
+	}
+}
+
+// opensFootnoteParagraph dice si una línea ya recortada es texto corrido y
+// no el comienzo de una lista o de otro bloque.
+func opensFootnoteParagraph(trimmed string) bool {
+	return !StartsOtherBlock(trimmed) && !(&PointsParser{}).isListItem(trimmed) && !(&ChecklistParser{}).CanParse(trimmed, "flex")
+}
+
+// strictNotes separa el cuerpo de un TEXT strict de documento en los textos
+// que trae: una línea que empieza con `[^x]:` abre una nota; después de una
+// línea en blanco, cuatro columnas más de sangría que el cuerpo siguen la
+// nota en otro párrafo, y menos la cierran y abren un texto aparte. Sin
+// ninguna definición (found) el TEXT es un solo párrafo, como siempre. Sus
+// métodos no hacen nada sobre nil.
+type strictNotes struct {
+	texts      []strictText
+	found      bool
+	afterBlank bool
+}
+
+type strictText struct {
+	line  int
+	note  bool
+	parts []string
+}
+
+func (n *strictNotes) blank() {
+	if n != nil {
+		n.afterBlank = true
+	}
+}
+
+func (n *strictNotes) add(line int, text string, opens bool, indent int) {
+	if n == nil {
+		return
+	}
+	afterBlank := n.afterBlank
+	n.afterBlank = false
+	last := len(n.texts) - 1
+	if last < 0 || opens || n.texts[last].note && afterBlank && indent < footnote.Indent {
+		n.found = n.found || opens
+		n.texts = append(n.texts, strictText{line: line, note: opens, parts: []string{text}})
+		return
+	}
+	t := &n.texts[last]
+	sep := " "
+	if t.note && afterBlank {
+		// Tras un `[^x]:` solo no hay párrafo que separar.
+		if _, _, ok := footnote.Definition(t.parts[0]); ok || len(t.parts) > 1 {
+			sep = footnote.ParagraphBreak
+		}
+	}
+	t.parts = append(t.parts, sep, text)
+}
+
+func (t *strictText) content() string { return strings.Join(t.parts, "") }
 
 // isOtherElementType checks if a line indicates another element type
 func (p *TextParser) isOtherElementType(line string, mode string) bool {

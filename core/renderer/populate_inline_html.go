@@ -3,7 +3,12 @@
 
 package renderer
 
-import "go.ziradocs.com/core/v2/ast"
+import (
+	"strings"
+
+	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/internal/footnote"
+)
 
 // PopulateInlineHTML rellena los campos "*HTML" de un AST completo (issue
 // #64): title/heading/subtitle/kicker de cada ContentBlock (con el Markdown
@@ -139,6 +144,16 @@ func populateContentBlockHTML(block *ast.ContentBlock, variables map[string]inte
 	block.KickerHTML = blockLine(block.Kicker, line)
 	for _, elem := range block.Elements {
 		populateElementHTML(elem, variables)
+		// Una nota de documento con varios párrafos (`[^x]: texto`): su
+		// contentHTML es contenido de un <p>, así que los separa <br><br>.
+		if t, ok := elem.(*ast.TextElement); ok && !t.IsRawHTML {
+			if paragraphs := footnote.Paragraphs(t.Content); paragraphs != nil {
+				for i := range paragraphs {
+					paragraphs[i] = ProcessTextWithVariablesAndMarkdownSecure(paragraphs[i], variables)
+				}
+				t.ContentHTML = strings.Join(paragraphs, "<br><br>")
+			}
+		}
 	}
 }
 

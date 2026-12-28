@@ -52,6 +52,11 @@ type strictBody struct {
 	// láminas lee como SLIDE (elements.OpensStrictBlock). Lo fija solo
 	// newStrictBodyParser; un documento y una columna tipada no.
 	slideBoundaries bool
+
+	// footnoteDefinitions separa las definiciones de notas de un TEXT (ver
+	// elements.ParseContext.FootnoteDefinitions). Lo fija solo
+	// NewDocumentStrictParser; una lámina y una columna tipada no.
+	footnoteDefinitions bool
 }
 
 // position traduce un índice 0-based dentro de p.lines a una posición
@@ -81,8 +86,9 @@ func (p *strictBody) parseContext() *elements.ParseContext {
 		// Solo lo usa HeadingParser, que un bloque `:::x typed` activa al leer
 		// su cuerpo como flex: sus encabezados comparten la misma secuencia de
 		// anchors que los SECTION del deck.
-		HeadingAnchor:   p.headingAnchors.Unique,
-		SlideBoundaries: p.slideBoundaries,
+		HeadingAnchor:       p.headingAnchors.Unique,
+		SlideBoundaries:     p.slideBoundaries,
+		FootnoteDefinitions: p.footnoteDefinitions,
 	}
 }
 
@@ -528,10 +534,7 @@ func (p *strictBody) parseIndentedElements(
 			continue
 		} // Parsear elementos
 		if strings.HasPrefix(trimmedLine, "TEXT") {
-			element := p.parseTextElement()
-			if element != nil {
-				block.Elements = append(block.Elements, element)
-			}
+			block.Elements = append(block.Elements, p.parseTextElements()...)
 		} else if strings.HasPrefix(trimmedLine, "POINTS") {
 			element := p.parsePointsElement()
 			if element != nil {
@@ -999,7 +1002,7 @@ func (p *strictBody) boundaryWithin(ctx *elements.ParseContext, consumed int) in
 
 // applyElementResult aplica el resultado de un ElementParser (registra su
 // error/diagnostics y avanza p.currentLine) para los parsers de elemento
-// individuales de abajo (parseTextElement, parseChartElement, etc.) —
+// individuales de abajo (parseTextElements, parseChartElement, etc.) —
 // factoriza el patrón que los 14 repetían idéntico.
 //
 // Acota (clamp) ConsumedLines para que ningún elemento pueda avanzar más
@@ -1039,7 +1042,9 @@ func (p *strictBody) applyElementResult(result *elements.ParseResult, elementNam
 	return result.Element
 }
 
-func (p *strictBody) parseTextElement() ast.Element {
+// parseTextElements lee un TEXT. Es un elemento, salvo en un documento con
+// definiciones de notas: ahí cada una es el suyo (ParseResult.Rest).
+func (p *strictBody) parseTextElements() []ast.Element {
 	if p.currentLine >= len(p.lines) {
 		return nil
 	}
@@ -1050,7 +1055,11 @@ func (p *strictBody) parseTextElement() ast.Element {
 	ctx := p.parseContext()
 
 	result := p.runElement(textParser, ctx)
-	return p.applyElementResult(result, "TEXT")
+	element := p.applyElementResult(result, "TEXT")
+	if element == nil {
+		return nil
+	}
+	return append([]ast.Element{element}, result.Rest...)
 }
 
 func (p *strictBody) parsePointsElement() ast.Element {

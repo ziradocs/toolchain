@@ -91,6 +91,21 @@ type ParseContext struct {
 	// siendo texto (solo `###`+ corta, issue #194): por eso es opt-in.
 	DocumentHeadings bool
 
+	// FootnoteDefinitions lo fijan los parsers de documentos para el cuerpo
+	// de una sección: ahí `[^x]: texto` es la definición de una nota y va en
+	// su propio TextElement (ver internal/footnote). En una presentación, y
+	// dentro de un ":::bloque" o de una columna, esa línea es texto como
+	// cualquier otra y queda en false.
+	FootnoteDefinitions bool
+
+	// footnoteBody lo fija TextParser al leer un párrafo de una nota después
+	// del primero: ese párrafo no abre otra nota aunque empiece con `[^x]:`.
+	footnoteBody bool
+
+	// endsFootnote lo fija una lista al leer una nota pegada a ella (ver
+	// notesInList): dice qué línea pegada a la nota sigue la lista.
+	endsFootnote func(line string) bool
+
 	// MathIndex lo comparten las láminas o secciones de un parser flex: dónde
 	// cierra o se detiene una fórmula de flex abierta (ver MathIndex). Nil:
 	// MathParser arma uno para Lines.
@@ -109,6 +124,17 @@ type ParseContext struct {
 	// un documento, en el cuerpo de una columna tipada y en flex queda en
 	// false.
 	SlideBoundaries bool
+}
+
+// nested es el contexto del cuerpo de un bloque o de una columna: el mismo,
+// sin definiciones de notas (ver FootnoteDefinitions).
+func (c *ParseContext) nested() *ParseContext {
+	if !c.FootnoteDefinitions {
+		return c
+	}
+	inner := *c
+	inner.FootnoteDefinitions = false
+	return &inner
 }
 
 // IsBlockBoundary es el límite de bloque strict de este contexto: lo que el
@@ -153,14 +179,22 @@ type ParseResult struct {
 	// ("$$E = mc^2$$."). ConsumedLines cuenta las líneas de los dos. Quien
 	// recibe el resultado agrega los dos, en ese orden (ver Elements).
 	Trailing ast.Element
+
+	// Rest son los demás elementos que salen de estas líneas en un documento
+	// con definiciones de notas: las de un TEXT strict, cada una su propio
+	// elemento (ver ParseContext.FootnoteDefinitions), y las que van pegadas
+	// a una lista flex (ver notesInList). ConsumedLines cuenta las líneas de
+	// todos.
+	Rest []ast.Element
 }
 
-// Elements da Element y, si lo hay, Trailing, en ese orden.
+// Elements da Element, Trailing si lo hay y Rest, en ese orden.
 func (r *ParseResult) Elements() []ast.Element {
-	if r.Trailing == nil {
-		return []ast.Element{r.Element}
+	out := []ast.Element{r.Element}
+	if r.Trailing != nil {
+		out = append(out, r.Trailing)
 	}
-	return []ast.Element{r.Element, r.Trailing}
+	return append(out, r.Rest...)
 }
 
 // DelimitedBody lo implementa un ElementParser cuyo cuerpo tiene un final
