@@ -24,7 +24,6 @@ type docxDelimiterRun struct {
 type docxDelimiterCase struct {
 	Src  string `json:"src"`
 	HTML string `json:"html"`
-	Kind string `json:"kind"`
 }
 
 // La tabla es de core. doclang compila contra el core publicado, así que no
@@ -48,7 +47,7 @@ func loadDocxDelimiterTable(t *testing.T) []docxDelimiterCase {
 var docxDelimiterTagRe = regexp.MustCompile(`</?(strong|em)>`)
 
 // docxExpectedRuns convierte el HTML de la tabla en runs; ok es false si trae
-// una etiqueta que el DOCX no tiene (<mark>, <del>, <code>).
+// una etiqueta que no es de negrita ni de cursiva (<mark>, <del>, <code>).
 func docxExpectedRuns(s string) ([]docxDelimiterRun, bool) {
 	if strings.Contains(docxDelimiterTagRe.ReplaceAllString(s, ""), "<") {
 		return nil, false
@@ -123,15 +122,11 @@ func docxParagraphRuns(t *testing.T, xml, plain string) []docxDelimiterRun {
 }
 
 // El DOCX abre la negrita y la cursiva con la misma regla que core y
-// resuelve los mismos escapes. Quedan fuera las filas con resaltado o
-// tachado (el DOCX no los tiene) y las de negrita con cursiva combinadas,
-// que el DOCX nunca resolvió.
+// resuelve los mismos escapes. Quedan fuera las filas con resaltado, que el
+// DOCX no tiene (#283), y con tachado (ver docx_strike_test.go).
 func TestDOCXInline_MatchesCoreDelimiterTable(t *testing.T) {
 	pos := diagnostics.NewPosition(1, 1)
 	for _, tc := range loadDocxDelimiterTable(t) {
-		if tc.Kind == "regression" {
-			continue
-		}
 		want, ok := docxExpectedRuns(tc.HTML)
 		if !ok {
 			continue

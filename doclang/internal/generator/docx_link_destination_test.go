@@ -77,9 +77,8 @@ func TestDOCXGenerator_UnbalancedLinkDestinationStaysLiteral(t *testing.T) {
 	}
 }
 
-// Dentro de negrita el link pasa por la recursión de énfasis
-// (docxEmphasisInnerPatterns), que usa el mismo pattern: también ahí el
-// destino con paréntesis sale completo y el run compone negrita y subrayado.
+// Dentro de negrita el destino con paréntesis también sale completo, y el run
+// compone negrita y subrayado.
 func TestDOCXGenerator_LinkWithParenthesesInsideEmphasis(t *testing.T) {
 	xml := generateDocxText(t, "Uno **[x](https://x.com/f(1))** fin.")
 	if got := docxVisibleText(xml); !strings.Contains(got, "Uno x fin.") {

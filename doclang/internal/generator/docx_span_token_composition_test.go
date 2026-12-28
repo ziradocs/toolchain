@@ -18,9 +18,8 @@ import (
 // a la vista mientras el HTML del mismo documento salía
 // `<kbd class="slidelang-kbd"><strong>Ctrl</strong></kbd>`.
 //
-// Es el mismo arreglo que docxApplyLangSpan ya tenía y el que PPTX hace con
-// applySpanTokens: recursar por code/bold/italic y estampar el estilo del token
-// sobre cada run que salga de ahí.
+// Es lo que PPTX hace con applySpanTokens: escribir el formato de adentro y
+// estampar el estilo del token sobre cada run que salga de ahí.
 func TestDOCXGenerator_SpanTokenComposesWithInnerFormatting(t *testing.T) {
 	text := ast.NewTextElement(diagnostics.NewPosition(1, 1),
 		"Un [**Ctrl**]{.kbd} y un [**combine**]{.danger} y un [*x*]{.underline} y un [`cod`]{.kbd}.")

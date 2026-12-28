@@ -116,6 +116,7 @@ func TestDOCXTableHeader_LiteralCharactersCount(t *testing.T) {
 		"__init__": "__init__", "Costo [USD]": "Costo [USD]", "foo[0]": "foo[0]", "2**3": "2**3", "a * b": "a * b",
 		"**sin cerrar": "**sin cerrar", "!importante": "!importante", "2 \\* 3": "2 * 3",
 		"**Monto** [MXN]": "Monto [MXN]", "**Costo [USD]**": "Costo [USD]", "**`id` __init__**": "id __init__", "[Guía](https://example.com/a) `id`": "Guía id", "": "",
+		"[**id** __init__](https://example.com/a)": "id __init__", "![**Logo**](a.png)": " ",
 	} {
 		if got := docxHeaderText(header); got != want {
 			t.Errorf("docxHeaderText(%q) = %q, want %q", header, got, want)
@@ -155,6 +156,23 @@ func TestDOCXTableColumns_NeverMoreBrokenWords(t *testing.T) {
 		}
 		if broken(after) > broken(before) {
 			t.Errorf("available %d: %v breaks more words than %v", available, after, before)
+		}
+	}
+}
+
+// Un code span dentro del destino o del título de un enlace no es texto del
+// enlace: no se escribe ni cuenta para el ancho. Sin descartarlo, medir el
+// encabezado se salía del texto.
+func TestDOCXTableHeader_CodeInsideLinkTarget(t *testing.T) {
+	for _, link := range []string{"[Guía](https://example.com/`b`)", "[Guía](https://example.com/a \"`b` c\")"} {
+		src := "# T\n\n" + link + "\n\n| " + link + " | Otra |\n|---|---|\n| a | b |\n"
+		row := docxHeaderRow(t, src, GeneratorOptions{Theme: "professional"})
+		text := ""
+		for _, m := range regexp.MustCompile(`<w:t[^>]*>([^<]*)</w:t>`).FindAllStringSubmatch(row, -1) {
+			text += m[1] + "|"
+		}
+		if want := "Guía|Otra|"; text != want {
+			t.Errorf("%s: header text = %q, want %q", link, text, want)
 		}
 	}
 }

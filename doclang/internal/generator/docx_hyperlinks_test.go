@@ -156,11 +156,9 @@ func TestDOCXInternalLinksTargetTheirHeading(t *testing.T) {
 				"codificada":       "Sección dos",
 			}
 			wantURL := map[string]string{
-				"sitio":       "https://example.com/a",
-				"en negritas": "https://example.com/b",
-				// La etiqueta sale con las comillas invertidas: el .docx no
-				// lee código dentro de la etiqueta de un link.
-				"`codigo`":      "https://example.com/c",
+				"sitio":         "https://example.com/a",
+				"en negritas":   "https://example.com/b",
+				"codigo":        "https://example.com/c",
 				"correo":        "mailto:equipo@example.com",
 				"en celda":      "https://example.com/d",
 				"liga en lista": "https://example.com/e",

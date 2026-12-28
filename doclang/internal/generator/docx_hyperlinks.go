@@ -62,7 +62,7 @@ type docxAnchorTarget struct {
 var docxURLScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
 
 // linkRun convierte r, un run de la etiqueta de un link a dest (ya validado
-// por docxApplyLink), en hipervínculo. Un link interno queda pendiente hasta
+// por docxLinkStyle), en hipervínculo. Un link interno queda pendiente hasta
 // resolveAnchorLinks. Si docxgo rechaza el campo (un destino con comillas
 // dobles, un run sin relaciones), el run se queda como texto con estilo de
 // link, como antes.

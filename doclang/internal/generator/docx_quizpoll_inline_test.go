@@ -16,7 +16,7 @@ import (
 // tienen que pasar por el mismo renderer inline que un párrafo.
 //
 // Los tres se escribían con un SetText directo — el único lugar del generador
-// DOCX que se saltaba walkDocxInlinePatterns—, así que salían crudos: una
+// DOCX que se saltaba renderInlineSource—, así que salían crudos: una
 // pregunta con `**negrita**` llegaba al .docx con los asteriscos a la vista, y
 // un `[Ctrl]{.kbd}` con las llaves. El .docx es una salida de entrega, no un
 // volcado del fuente.
