@@ -41,8 +41,9 @@ func TestFieldVariables(t *testing.T) {
 }
 
 // Oráculo: el DOCX sustituye un campo igual que el HTML de core con código
-// literal (el CaptionHTML de una imagen, que core escapa sin Markdown).
-func TestFieldVariablesMatchesCoreHTML(t *testing.T) {
+// literal (el CaptionHTML de una imagen, que core escribe sin comentarios y con
+// sus entidades y escapes resueltos).
+func TestPlainFieldMatchesCoreHTML(t *testing.T) {
 	vars := map[string]interface{}{"company": "ACME"}
 	for _, c := range literalFieldCases {
 		pos := diagnostics.NewPosition(1, 1)
@@ -51,7 +52,7 @@ func TestFieldVariablesMatchesCoreHTML(t *testing.T) {
 		doc := newTestAST()
 		doc.ContentBlocks[0].Elements = []ast.Element{img}
 		renderer.PopulateInlineHTMLWithOptions(doc, vars, renderer.InlineHTMLOptions{LiteralCode: true})
-		if core, ours := html.UnescapeString(img.CaptionHTML), fieldVariables(c.in, vars); core != ours {
+		if core, ours := html.UnescapeString(img.CaptionHTML), plainField(c.in, vars); core != ours {
 			t.Errorf("%q: core HTML %q, DOCX %q", c.in, core, ours)
 		}
 	}

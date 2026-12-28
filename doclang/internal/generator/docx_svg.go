@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"go.ziradocs.com/core/v2/ast"
+	markdown "go.ziradocs.com/core/v2/inline"
 	"go.ziradocs.com/core/v2/renderer"
 )
 
@@ -67,13 +68,14 @@ func isSVGImageSource(source string) bool {
 //
 // Ahora recorre el AST con tipos, como la regla LINK001 del linter: la
 // fuente de cada ImageElement, y las imágenes inline de los campos de texto
-// según renderer.FindInlineLinks, que corre las mismas pasadas del renderer
+// según renderer.FindDocumentLinks, que corre las mismas pasadas del renderer
 // (salta code spans y escapes). Código, math, mermaid, plantuml, media,
 // charts y mapas no se miran. Una imagen remota no cuenta.
 func HasSVGImages(doc *ast.AST) bool {
 	if doc == nil {
 		return false
 	}
+	doc = markdown.Read(doc).Body(doc, renderer.HeadingHTML)
 	var variables map[string]interface{}
 	if doc.FrontMatter != nil {
 		variables = doc.FrontMatter.BuildVariables()
@@ -81,7 +83,7 @@ func HasSVGImages(doc *ast.AST) bool {
 	if hasSVGHeaderLogo(doc, variables) {
 		return true
 	}
-	// FindInlineLinks trabaja por línea; solo se le pasan las líneas que
+	// FindDocumentLinks trabaja por línea; solo se le pasan las líneas que
 	// pueden tener una imagen SVG ("![" y ".svg" en cualquier caja), así un
 	// documento grande sin SVG se revisa casi sin costo.
 	inline := func(texts ...string) bool {
@@ -96,11 +98,11 @@ func HasSVGImages(doc *ast.AST) bool {
 			if !containsFoldSVG(text) {
 				continue
 			}
-			for _, line := range strings.Split(text, "\n") {
+			for _, line := range markdown.Units(strings.Split(text, "\n")) {
 				if !strings.Contains(line, "![") || !containsFoldSVG(line) {
 					continue
 				}
-				for _, link := range renderer.FindInlineLinks(line) {
+				for _, link := range renderer.FindDocumentLinks(line) {
 					if !link.Image || link.Dropped {
 						continue
 					}

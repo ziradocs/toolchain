@@ -84,7 +84,7 @@ func (g *DOCXGenerator) docxMapAlt(elem *ast.MapElement) string {
 // docxMathAlt es el texto alternativo de una ecuación: su leyenda o, sin
 // ella, la fuente LaTeX, que un lector de pantalla puede leer.
 func (g *DOCXGenerator) docxMathAlt(elem *ast.MathElement) string {
-	return firstNonBlank(fieldVariables(elem.Caption, g.variables), elem.Content)
+	return firstNonBlank(plainField(elem.Caption, g.variables), elem.Content)
 }
 
 // chartOptionsTitle es options.plugins.title.text de una gráfica, el título

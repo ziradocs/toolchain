@@ -309,29 +309,34 @@ func (m docxTextMeter) whole(rs []docxStyledRune) float64 {
 // caracteres.
 func docxHeaderRunes(header string) []docxStyledRune {
 	var out []docxStyledRune
-	plain := func(from, to int) {
-		for _, r := range docxUnescapeDelimiters(header[from:to]) {
+	plain := func(text string) {
+		for _, r := range text {
 			out = append(out, docxStyledRune{r, docxTextBold})
 		}
 	}
 	var walk func(nodes []docxInlineNode, from, to int)
 	walk = func(nodes []docxInlineNode, from, to int) {
 		for _, n := range nodes {
-			plain(from, n.start)
+			plain(header[from:n.start])
 			from = n.end
-			emphasis := n.kind == docxInlineBold || n.kind == docxInlineItalic || n.kind == docxInlineStrike
-			if emphasis || len(n.children) > 0 && n.kind != docxInlineImage {
-				walk(n.children, n.innerStart, n.innerEnd)
-				continue
-			}
-			for _, sr := range docxCellRunes(header[n.start:n.end]) {
-				if sr.kind == docxTextPlain {
-					sr.kind = docxTextBold
+			switch n.kind {
+			case docxInlineLiteral, docxInlineAutolink:
+				plain(n.text)
+			case docxInlineBreak:
+				plain(string(docxLineBreak))
+			case docxInlineBlockedImage:
+			case docxInlineCode, docxInlineImage:
+				for _, sr := range docxCellRunes(header[n.start:n.end]) {
+					if sr.kind == docxTextPlain {
+						sr.kind = docxTextBold
+					}
+					out = append(out, sr)
 				}
-				out = append(out, sr)
+			default:
+				walk(n.children, n.innerStart, n.innerEnd)
 			}
 		}
-		plain(from, to)
+		plain(header[from:to])
 	}
 	walk(docxParseInline(header), 0, len(header))
 	return out
@@ -364,7 +369,7 @@ var docxCellImage = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)`)
 // destinos de vínculos ni las marcas. Es una lectura aproximada del Markdown
 // en línea, suficiente para medir.
 func docxCellRunes(cell string) []docxStyledRune {
-	cell = docxDropStrike(cell)
+	cell = docxCellText(cell)
 	var out []docxStyledRune
 	bold := false
 	plain := func(s string) {

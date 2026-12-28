@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/inline"
 	"go.ziradocs.com/core/v2/renderer"
 )
 
@@ -79,17 +80,29 @@ func declaredTitle(fm *ast.FrontMatterNode) bool {
 	return fm != nil && strings.TrimSpace(fm.Title) != ""
 }
 
-// titleHeadingText es el texto del primer `#` como lo muestra el cuerpo: con
-// las {{variables}} del frontmatter sustituidas fuera de los code spans, y
-// los saltos de línea de cada valor cambiados por un espacio (el mismo
-// fieldVariables con flatVariables que el DOCX usa para el título de una
-// sección, y lo que el HTML hace con proseLineVariables). Sin frontmatter
-// no hay variables y queda tal cual, como en el cuerpo.
+// titleHeadingText es el texto del primer `#` como lo escribe el cuerpo
+// (titleSource). Sin frontmatter no hay variables.
 func titleHeadingText(doc *ast.AST, heading string) string {
-	if !strings.Contains(heading, "{{") {
-		return heading
+	var variables map[string]interface{}
+	if doc.FrontMatter != nil {
+		variables = doc.FrontMatter.BuildVariables()
 	}
-	return fieldVariables(heading, flatVariables(doc.FrontMatter.BuildVariables()))
+	return docxUnmark(titleSource(heading, inline.Read(doc), variables), "\\`", " ")
+}
+
+// titleSource es el Markdown de un título de documento o de sección: sin
+// comentarios, con las ligas por referencia de links y con las {{variables}}
+// sustituidas (headingVariables).
+func titleSource(title string, links *inline.Document, variables map[string]interface{}) string {
+	return headingVariables(links.Source(title, inline.Line), variables)
+}
+
+// titleText es el texto de un título sin sus marcas ni sus ligas, para los
+// lugares que lo repiten fuera del cuerpo: el índice y los metadatos. Es la
+// regla de core (documentTitleText).
+func titleText(source string) string {
+	text := docxInlineText(source, docxParseInline(source), 0, len(source), true)
+	return strings.Join(strings.Fields(text), " ")
 }
 
 // documentTitleBlock es el bloque de título del HTML sin viewer y del PDF:

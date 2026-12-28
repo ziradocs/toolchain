@@ -195,6 +195,8 @@ func TestHasSVGImages_InlineAndNested(t *testing.T) {
 		"celda":   "| A |\n|---|\n| ![e](<d s.svg>) |\n",
 		"callout": "::: info\n![e](nested.svg)\n:::\n",
 		"cita":    "> mira ![e](q.svg)\n",
+		"salto":   "Texto ![e\\\nf](q.svg)\n",
+		"ref":     "Texto ![e][d].\n\n[d]: q.svg\n",
 	} {
 		doc := parseInline(t, head+body)
 		if !HasSVGImages(doc) {
@@ -220,12 +222,9 @@ func TestHasSVGImages_InlineAndNested(t *testing.T) {
 		}
 	}
 
-	// "\![x](a.svg)": el renderer no trata "\!" como escape y emite
-	// "\<img src="a.svg">", y el DOCX inserta la imagen. La detección sigue
-	// al renderer (FindInlineLinks), así que cuenta: si no, el DOCX se
-	// quedaría sin Chromium para una imagen que sí intenta insertar.
-	if !HasSVGImages(parseInline(t, head+"Texto \\![x](a.svg) literal.\n")) {
-		t.Error("an image the renderer emits must count")
+	// "\![x](a.svg)" es un "!" y una liga, no una imagen.
+	if HasSVGImages(parseInline(t, head+"Texto \\![x](a.svg) literal.\n")) {
+		t.Error("an escaped image must not count")
 	}
 }
 

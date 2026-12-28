@@ -159,7 +159,7 @@ func TestDOCXGenerator_InlineImageRendersAltText(t *testing.T) {
 		absent    []string
 	}{
 		{"imagen permitida", "Ver ![logo](https://x.com/logo.png) fin.", "Ver logo fin.", "logo", false, []string{"!", "https://x.com/logo.png"}},
-		{"imagen con src bloqueado", "Ver ![malo](javascript:alert(1)) fin.", "Ver malo fin.", "malo", false, []string{"!", "javascript:"}},
+		{"imagen con src bloqueado", "Ver ![malo](javascript:alert(1)) fin.", "Ver malo fin.", "malo fin.", false, []string{"!", "javascript:"}},
 		{"imagen dentro de link permitido", "Ver [![alt](img.png)](https://x.com) fin.", "Ver [Imagen no disponible: alt] fin.", "[Imagen no disponible: alt]", true, []string{"!", "img.png", "https://x.com"}},
 		{"imagen dentro de link bloqueado", "Ver [![alt](img.png)](javascript:alert(1)) fin.", "Ver [Imagen no disponible: alt] fin.", "[Imagen no disponible: alt]", false, []string{"!", "img.png", "javascript:"}},
 		{"imagen bloqueada dentro de link permitido", "Ver [![alt](javascript:alert(1))](https://x.com) fin.", "Ver alt fin.", "alt", true, []string{"!", "javascript:", "https://x.com"}},

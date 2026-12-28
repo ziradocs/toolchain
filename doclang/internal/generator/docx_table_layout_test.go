@@ -510,9 +510,13 @@ func TestDOCXTextMeter_Pieces(t *testing.T) {
 		"ab\u200bcd":     {200, 200},
 		"in\u00adter":    {200, 300},
 		"表格宽度":           {100, 100, 100, 100},
+		"uno<br>dos":     {300, 300},
 	} {
 		if got := m.pieces(docxCellRunes(text)); !floatsEqual(got, want) {
 			t.Errorf("pieces(%q) = %v, want %v", text, got, want)
+		}
+		if got := m.pieces(docxHeaderRunes(text)); !floatsEqual(got, want) {
+			t.Errorf("pieces(%q) en un encabezado = %v, want %v", text, got, want)
 		}
 	}
 }

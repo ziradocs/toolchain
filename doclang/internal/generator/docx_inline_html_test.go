@@ -11,50 +11,42 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 
 	docx "github.com/mmonterroca/docxgo/v2"
 	"github.com/mmonterroca/docxgo/v2/domain"
+	"go.ziradocs.com/core/v2/ast"
+	"go.ziradocs.com/core/v2/diagnostics"
+	markdown "go.ziradocs.com/core/v2/inline"
 	"go.ziradocs.com/core/v2/renderer"
 )
 
-// El formato en línea del DOCX se compara con el del HTML
-// (renderer.ProcessInlineMarkdownSecure): los dos se reducen a la misma
-// secuencia de tramos y tiene que ser la misma. La excepción son los links y
-// las imágenes, que el HTML pierde si un formato se cruza con ellos: ahí el
-// HTML se toma por partes (wantInlineSpans). Las diferencias que quedan a
-// propósito, todas anteriores a esta prueba:
+// El formato en línea del DOCX se compara con el del HTML de un documento: los
+// dos se reducen a la misma secuencia de tramos y tiene que ser la misma. Las
+// diferencias que quedan a propósito:
 //
-//   - ==resaltado== sale con sus "==" a la vista (#283), así que un <mark> sin
-//     clase cuenta como ese texto. Sí manda, como en el HTML, sobre qué
-//     formatos se cruzan.
 //   - Una clase de span que el HTML no conoce ([x]{.nada}) pierde su sintaxis
 //     en el DOCX y se queda en el HTML; {.code} además va en la fuente de
 //     código. La prueba solo usa clases que los dos conocen.
+//   - Un <mark> con clase ([x]{.danger}) no se resalta en el DOCX.
 //   - Una imagen con el destino bloqueado se lleva sus atributos.
-//   - Las de docxInlineKnownDifferences.
 //   - En una cita, un énfasis que sigue en la otra línea: el HTML lee cada
 //     línea por separado (TestDOCXInlineQuotes).
+//   - Una liga suelta con una entidad, en la etiqueta de otra liga, no lleva
+//     los formatos que le tocan adentro.
+//   - Un renglón que empieza con una cerca de código después de un salto: en el
+//     HTML es una cerca. Y el espacio duro que sigue a un salto, que el HTML
+//     recorta.
 
-// docxInlineKnownDifferences son entradas en las que el DOCX no sigue al HTML.
-var docxInlineKnownDifferences = []*regexp.Regexp{
-	// Un alt y un [x]{lang=…} con un tag inválido, sin formato adentro,
-	// conservan la barra de un delimitador escapado.
-	regexp.MustCompile(`!\[[^\]]*\\[*~=]`),
-	regexp.MustCompile(`\\[*~=][^\[\]]*\]\{lang=x\}`),
-	// Dos combinaciones de negrita y cursiva separadas solo por un carácter
-	// que el HTML escapa: ahí son varios (&amp;), y el primero no le quita a la
-	// segunda el que necesita antes.
-	regexp.MustCompile(`\*\*\*[&<>"']\*\*|\*\*[&<>"']\*\*\*`),
-}
-
-func docxInlineKnownDifference(line string) bool {
-	return slices.ContainsFunc(docxInlineKnownDifferences, func(re *regexp.Regexp) bool { return re.MatchString(line) })
-}
+// docxInlineKnownDifference reconoce tres de esas en las líneas generadas.
+var docxInlineKnownDifference = regexp.MustCompile(
+	`\]\(javascript:[^)]*\)\{width=30%\}|https://x\.com/\S*&|\\\n(<!-- \*c\* -->|\s)*(\x{a0}|` + "```)")
 
 // inlineSpan es un tramo de texto con su formato.
 type inlineSpan struct {
 	text                                  string
 	bold, italic, strike, code, underline bool
+	mark                                  bool
 	lang, dest                            string
 }
 
@@ -63,12 +55,31 @@ func (s inlineSpan) String() string {
 	for _, f := range []struct {
 		on   bool
 		name string
-	}{{s.bold, "+b"}, {s.italic, "+i"}, {s.strike, "+s"}, {s.code, "+code"}, {s.underline, "+u"}, {s.lang != "", "+" + s.lang}, {s.dest != "", "→" + s.dest}} {
+	}{{s.bold, "+b"}, {s.italic, "+i"}, {s.strike, "+s"}, {s.code, "+code"}, {s.underline, "+u"}, {s.mark, "+m"}, {s.lang != "", "+" + s.lang}, {s.dest != "", "→" + s.dest}} {
 		if f.on {
 			out += f.name
 		}
 	}
 	return out
+}
+
+// trimInlineSpans quita el espacio de las orillas, que en un párrafo no se ve.
+func trimInlineSpans(spans []inlineSpan) []inlineSpan {
+	for len(spans) > 0 {
+		s := &spans[0]
+		if s.text = strings.TrimLeftFunc(s.text, unicode.IsSpace); s.text != "" {
+			break
+		}
+		spans = spans[1:]
+	}
+	for len(spans) > 0 {
+		s := &spans[len(spans)-1]
+		if s.text = strings.TrimRightFunc(s.text, unicode.IsSpace); s.text != "" {
+			break
+		}
+		spans = spans[:len(spans)-1]
+	}
+	return spans
 }
 
 // appendInlineSpan agrega s, junto con el tramo anterior si llevan el mismo
@@ -93,14 +104,25 @@ var (
 	inlineAttrRe = regexp.MustCompile(`\b(href|alt|lang|class)="([^"]*)"`)
 )
 
-// htmlInlineSpans son los tramos del HTML de line. ok es false si sus
-// etiquetas no están bien anidadas.
-func htmlInlineSpans(line string) (spans []inlineSpan, ok bool) {
-	out := renderer.ProcessInlineMarkdownSecure(line)
+// documentInlineHTML es el HTML que core le da a source en un documento.
+func documentInlineHTML(source string) string { return variablesInlineHTML(source, nil) }
+
+// variablesInlineHTML es documentInlineHTML con las {{variables}} vars.
+func variablesInlineHTML(source string, vars map[string]interface{}) string {
+	cell := ast.NewTableElement(diagnostics.NewPosition(1, 1))
+	cell.Headers = []string{source}
+	doc := newTestAST()
+	doc.ContentBlocks[0].Elements = []ast.Element{cell}
+	renderer.PopulateInlineHTMLWithOptions(doc, vars, renderer.InlineHTMLOptions{LiteralCode: true})
+	return cell.HeadersHTML[0]
+}
+
+// htmlSpans son los tramos de out. ok es false si sus etiquetas no están bien
+// anidadas.
+func htmlSpans(out string) (spans []inlineSpan, ok bool) {
 	type open struct {
 		name string
 		span inlineSpan
-		mark bool
 	}
 	stack := []open{{}}
 	emit := func(text string) {
@@ -117,16 +139,16 @@ func htmlInlineSpans(line string) (spans []inlineSpan, ok bool) {
 			attrs[a[1]] = html.UnescapeString(a[2])
 		}
 		name := out[m[4]:m[5]]
-		if name == "img" {
+		switch {
+		case name == "img":
 			emit(html.EscapeString(attrs["alt"]))
 			continue
-		}
-		if m[2] != m[3] {
+		case name == "br":
+			emit("\n")
+			continue
+		case m[2] != m[3]:
 			if len(stack) == 1 || stack[len(stack)-1].name != name {
 				return nil, false
-			}
-			if stack[len(stack)-1].mark {
-				emit("==")
 			}
 			stack = stack[:len(stack)-1]
 			continue
@@ -146,142 +168,29 @@ func htmlInlineSpans(line string) (spans []inlineSpan, ok bool) {
 		case "a":
 			next.span.underline, next.span.dest = true, attrs["href"]
 		case "mark":
-			next.mark = attrs["class"] == ""
+			next.span.mark = next.span.mark || attrs["class"] == ""
 		}
 		if attrs["lang"] != "" {
 			next.span.lang = attrs["lang"]
 		}
 		stack = append(stack, next)
-		if next.mark {
-			emit("==")
-		}
 	}
 	emit(out[pos:])
-	return spans, len(stack) == 1 && !strings.Contains(strings.Join(inlineAttrRe.FindAllString(out, -1), ""), "<")
+	return spans, len(stack) == 1
 }
 
-// inlineTestUnits devuelve los links y las imágenes de line que no están en la
-// etiqueta de otro: los índices de FindStringSubmatchIndex, y si es imagen.
-// Los links los busca core.
-func inlineTestUnits(line string) (units [][]int, image []bool) {
-	b := []byte(line)
-	cover := func(loc []int, with string) { copy(b[loc[0]:loc[1]], strings.Repeat(with, loc[1]-loc[0])) }
-	for _, sp := range markdownCodeSpans(line) {
-		cover(sp, "#")
-	}
-	noDest := docxMaskLinkDestinations(line)
-	for i := range b {
-		if noDest[i] != line[i] && b[i] != '#' {
-			b[i] = 'x'
-		}
-	}
-	for _, span := range []string{`\.[a-z]+`, `lang=(fr|en)`} {
-		for _, loc := range regexp.MustCompile(`\[[^\[\]]+\]\{`+span+`\}`).FindAllIndex(b, -1) {
-			cover(loc, "#")
-		}
-	}
-	for i := range b {
-		if b[i] == 'x' {
-			b[i] = line[i]
-		}
-	}
-	type unit struct {
-		loc   []int
-		image bool
-	}
-	var all []unit
-	next := docxScanInlineImages(string(b))
-	for loc := next(0); loc != nil; loc = next(loc[1]) {
-		all = append(all, unit{loc, true})
-		if loc[2] == loc[3] && strings.HasPrefix(line[loc[4]:loc[5]], "javascript:") {
-			cover(loc, "\xff") // no deja nada, así que no hace de etiqueta
-			continue
-		}
-		cover(loc, "#")
-	}
-	for pos := 0; ; {
-		loc := renderer.FindInlineLinkIndex(string(b[pos:]))
-		if loc == nil {
-			break
-		}
-		for i := range loc[:4] {
-			loc[i] += pos
-		}
-		if label := string(b[loc[2]:loc[3]]); strings.Count(label, "\xff") == len(label) {
-			pos = loc[3]
-			continue
-		}
-		all = append(all, unit{loc, false})
-		pos = loc[1]
-	}
-	slices.SortFunc(all, func(a, b unit) int { return a.loc[0] - b.loc[0] })
-	end := 0
-	for _, u := range all {
-		if u.loc[0] >= end {
-			units, image = append(units, u.loc), append(image, u.image)
-			end = u.loc[1]
-		}
-	}
-	return units, image
-}
-
-var inlineTestUnitMark = regexp.MustCompile("\\[([\ue000-\ue7ff])\\][\ue000-\ue7ff]")
-
-// wantInlineSpans son los tramos que debe llevar el DOCX: los del HTML de line
-// con cada link e imagen en su lugar como una sola pieza, y los del HTML de
-// cada etiqueta por separado. Un formato contiene un link entero o queda
-// entero en su etiqueta, como en CommonMark.
+// wantInlineSpans son los tramos que debe llevar el DOCX: los del HTML de line.
 func wantInlineSpans(line string) (spans []inlineSpan, ok bool) {
-	units, image := inlineTestUnits(line)
-	var outer strings.Builder
-	pos := 0
-	for i, u := range units {
-		outer.WriteString(line[pos:u[0]])
-		// Con corchetes, porque [ver [a](url)]{.info} no es un span.
-		fmt.Fprintf(&outer, "[%c]%[1]c", rune(0xe000+i))
-		pos = u[1]
-	}
-	outer.WriteString(line[pos:])
-	around, ok := htmlInlineSpans(outer.String())
-	if !ok {
-		return nil, false
-	}
-	for _, s := range around {
-		text, pos := s.text, 0
-		for _, m := range inlineTestUnitMark.FindAllStringSubmatchIndex(text, -1) {
-			s.text = text[pos:m[0]]
-			spans = appendInlineSpan(spans, s)
-			pos = m[1]
-			i := int([]rune(text[m[2]:m[3]])[0] - 0xe000)
-			u := units[i]
-			// El HTML recorta la línea, no la etiqueta.
-			label, ok := wantInlineSpans("\ue800" + line[u[2]:u[3]] + "\ue800")
-			if !ok {
-				return nil, false
-			}
-			var link inlineSpan
-			if !image[i] {
-				one, _ := htmlInlineSpans("[x" + line[u[3]:u[1]])
-				link = one[0]
-			}
-			for _, l := range label {
-				l.text = strings.ReplaceAll(l.text, "\ue800", "")
-				if image[i] && !strings.HasPrefix(line[u[4]:u[5]], "javascript:") {
-					l = inlineSpan{text: l.text} // el alt no lleva formato
-				}
-				l.bold, l.italic, l.strike = l.bold || s.bold, l.italic || s.italic, l.strike || s.strike
-				l.code, l.underline = l.code || s.code, l.underline || s.underline || link.underline
-				if l.lang == "" {
-					l.lang = s.lang
-				}
-				l.dest = link.dest
-				spans = appendInlineSpan(spans, l)
-			}
+	spans, ok = htmlSpans(documentInlineHTML(line))
+	for i := range spans {
+		// Un destino relativo no sale como hipervínculo (docxURLScheme).
+		if dest := &spans[i].dest; docxURLScheme.MatchString(*dest) {
+			*dest = strings.ReplaceAll(*dest, `"`, "%22")
+		} else {
+			*dest = ""
 		}
-		s.text = text[pos:]
-		spans = appendInlineSpan(spans, s)
 	}
-	return spans, true
+	return spans, ok
 }
 
 // docxInlineSpans son los tramos de las runs de p.
@@ -291,6 +200,7 @@ func docxInlineSpans(g *DOCXGenerator, runs []domain.Run) []inlineSpan {
 		s := inlineSpan{
 			text: r.Text(), bold: r.Bold(), italic: r.Italic(), strike: r.Strike(),
 			code: r.Font().Name == g.style.CodeFontFamily, underline: r.Underline() != domain.UnderlineNone,
+			mark: r.Highlight() != domain.HighlightNone,
 		}
 		if l := r.Language(); l != nil {
 			s.lang = l.Val
@@ -301,6 +211,9 @@ func docxInlineSpans(g *DOCXGenerator, runs []domain.Run) []inlineSpan {
 			}); ok && f.Type() == domain.FieldTypeHyperlink {
 				s.dest, _ = p.GetProperty("url")
 			}
+		}
+		if len(r.Breaks()) > 0 {
+			s.text += "\n"
 		}
 		spans = appendInlineSpan(spans, s)
 	}
@@ -325,13 +238,28 @@ func renderInlineSpans(t testing.TB, g inlineTestGenerator, line string) []inlin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := g.renderInlineMarkdown(p, line); err != nil {
+	// Los comentarios los quita antes inline.Document.Body.
+	var links *markdown.Document
+	if err := g.renderInlineMarkdown(p, links.Source(line, markdown.Lines)); err != nil {
 		t.Fatalf("%q: %v", line, err)
 	}
 	return docxInlineSpans(g.DOCXGenerator, p.Runs())
 }
 
 var docxInlineHTMLCases = []string{
+	// Lo que un documento lee además de una presentación.
+	"uno<br>**dos<br/>tres** `<br>`",
+	"uno\\\n**dos\\\ntres** `a\\\nb`",
+	"a <!-- *x* --> **b <!-- ** --> c** `<!-- d -->`",
+	"&copy; &amp;copy; &lt;b&gt; &#42;x&#42; `&copy;`",
+	`\_a\_ \` + "`" + `x\` + "`" + ` \!x \<b> \&amp; \\*x*`,
+	"https://example.com/a_b*c, (www.example.com/x) **https://example.com/z**",
+	"<https://example.com/*a*> y <hola@example.com>",
+	"[ver https://example.com/a aquí](https://example.com/b)",
+	"[ver <https://example.com/a> aquí](https://example.com/b)",
+	"==a **b** [c](https://example.com) `d`== y ==[e](https://example.com)==",
+	"[a [b] c](https://example.com/1) y [sin [cerrar](https://example.com/2)",
+	"[a](https://example.com/`b`) y [c](https://example.com/`d` \"`e`\")",
 	// Negrita y cursiva combinadas.
 	"*Nota: el **viejo** plan ya no aplica*. Ver **anexo**.",
 	"**Nota: el *viejo* plan** y **otra cosa**",
@@ -409,6 +337,7 @@ var docxInlineHTMLCases = []string{
 	// Imágenes.
 	"**![a](https://x.com/i.png)** ![*a* `b` **c**](https://x.com/i.png)",
 	"![a **b](https://x.com/i.png) c**",
+	"![x](&#106;avascript:a) *y* [z](javascript&colon;a) ![w *v*](javascript&colon;a)",
 	"![[x](https://x.com)](https://y.com) ![x ~~y](https://x.com/i~~.png) z",
 	"Ver ![~~](http://a.com/~~`) y `x",
 	"![a `](http://a.com/i.png) y **c` ~~d~~ `e**",
@@ -458,7 +387,7 @@ func TestDOCXInlineKeepsLinks(t *testing.T) {
 
 // Una imagen bloqueada queda registrada como no disponible, con o sin alt.
 func TestDOCXInlineBlockedImageIsRecorded(t *testing.T) {
-	for _, line := range []string{"![a](javascript:x)", "![](javascript:x)", "![a **b**](javascript:x)"} {
+	for _, line := range []string{"![a](javascript:x)", "![](javascript:x)", "![a **b**](javascript:x)", "![a](&#106;avascript:x)", "![a](javascript&colon;x)"} {
 		g := newInlineTestGenerator(t)
 		renderInlineSpans(t, g, line)
 		if got := g.unavailable.items; len(got) != 1 {
@@ -475,6 +404,8 @@ var docxInlineHTMLTokens = []string{
 	"![", "](https://x.com/i.png)", "{width=30%}", "[k]{.kbd}", "[l](https://z.com)", "![alt](https://x.com/i.png)", "`c`", "`*`", "`](https://w.com)`",
 	"a", "b", "c", "uno", "dos", "_", " ", " ", " ", " ", " ", ".", "ñ", "😀", "\u00a0", "<b>", "&", `"`, "(", ")",
 	`\*`, `\~`, `\=`, `\\`, "2*3", "a_b",
+	"<br>", "\\\n", "<!-- *c* -->", "&nbsp;", "&amp;", "&copy;", "&nada;", `\_`, `\[`, `\]`, "\\`", `\!`, `\.`,
+	"https://x.com/a_b*c", "www.x.com", "<https://x.com/*a>", "<a@x.com>", "$$", `\(`, `\)`, "](https://x.com/`a`)", "[x [y] z", "[ ",
 }
 
 // randomInlineTokens junta pedazos al azar: casi todo son delimitadores sin
@@ -494,7 +425,8 @@ func randomInlineTree(r *rand.Rand, depth int) string {
 		{"**", "**"}, {"*", "*"}, {"***", "***"}, {"~~", "~~"}, {"==", "=="}, {"[", "](https://x.com)"}, {"[", "](https://x.com)"},
 		{"[", "]{.kbd}"}, {"[", "]{.underline}"}, {"[", "]{lang=fr}"}, {"![", "](https://x.com/i.png)"}, {"`", "`"},
 	}
-	words := []string{"uno", "dos tres", "viejo_plan", "`c*d`", "`**kwargs`", "2*3", "ñandú", "a & b", `\*`, "*", "`](https://w.com)`"}
+	words := []string{"uno", "dos tres", "viejo_plan", "`c*d`", "`**kwargs`", "2*3", "ñandú", "a & b", `\*`, "*", "`](https://w.com)`",
+		"uno<br>dos", "uno\\\ndos", "a<!-- c -->b", "&nbsp;", "&lt;b&gt;", `\_x\_`, `\[no\]`, "https://x.com/a_b", "<a@x.com>", "$$a\\_b$$"}
 	var b strings.Builder
 	for n := 1 + r.Intn(3); n > 0; n-- {
 		if depth == 0 || r.Intn(3) == 0 {
@@ -519,11 +451,11 @@ func TestDOCXInlineMatchesHTMLGenerated(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			g := newInlineTestGenerator(t)
 			r := rand.New(rand.NewSource(390))
-			total, compared, nested, byParts, failed := 10000, 0, 0, 0, 0
+			total, compared, nested, failed := 10000, 0, 0, 0
 			for i := 0; i < total; i++ {
 				// El HTML recorta la línea; el DOCX la recibe ya recortada.
 				line := strings.TrimSpace(gen(r))
-				if docxInlineKnownDifference(line) {
+				if docxInlineKnownDifference.MatchString(line) {
 					continue
 				}
 				want, ok := wantInlineSpans(line)
@@ -531,31 +463,117 @@ func TestDOCXInlineMatchesHTMLGenerated(t *testing.T) {
 					continue
 				}
 				compared++
-				if whole, ok := htmlInlineSpans(line); ok && !slices.Equal(whole, want) {
-					// El HTML solo se aparta si hay un delimitador en una
-					// etiqueta.
-					byParts++
-					units, _ := inlineTestUnits(line)
-					if !slices.ContainsFunc(units, func(u []int) bool { return strings.ContainsAny(line[u[2]:u[3]], "*~=") }) {
-						t.Errorf("%q\n por partes %v\n HTML %v", line, want, whole)
-					}
-				}
 				if slices.ContainsFunc(want, func(s inlineSpan) bool {
 					return s.bold && s.italic || s.dest != "" && (s.bold || s.italic || s.code || s.strike)
 				}) {
 					nested++
 				}
-				if got := renderInlineSpans(t, g, line); !slices.Equal(got, want) {
+				if got := trimInlineSpans(renderInlineSpans(t, g, line)); !slices.Equal(got, trimInlineSpans(want)) {
 					if failed++; failed <= 10 {
 						t.Errorf("%q\n DOCX %v\n want %v", line, got, want)
 					}
 				}
 			}
-			t.Logf("%d líneas comparadas, %d con formatos anidados, %d en las que el HTML cruza un link, %d distintas", compared, nested, byParts, failed)
+			t.Logf("%d líneas comparadas, %d con formatos anidados, %d distintas", compared, nested, failed)
 			if compared < total*6/10 || nested < total*8/100 {
 				t.Errorf("de %d líneas comparó %d, %d con formatos anidados", total, compared, nested)
 			}
 		})
+	}
+}
+
+// Bytes que no son UTF-8, controles y U+FFFF, entre marcas: ninguno se confunde
+// con lo que el lector anota, y no se pierde texto.
+func TestDOCXInlineInvalidBytes(t *testing.T) {
+	odd := []string{
+		"\xff", "\xff", "\xfe\xff", "\xff\xff\xff", "\xc3", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\x00", "\x01", "\x1b", "\x7f", "\uffff", "\ufffe", "\ufffd", "\ue000",
+		"](https://x.com/\xff)", "](https://x.com/\xff\x00a)", "![x](javascript:a)", "![\xff](javascript:\xff)", "[\xff](javascript:a)", "https://x.com/\xff",
+	}
+	g := newInlineTestGenerator(t)
+	check := func(line string) {
+		defer func() {
+			if e := recover(); e != nil {
+				t.Errorf("%q: panic: %v", line, e)
+			}
+		}()
+		want, ok := wantInlineSpans(line)
+		if !ok || docxInlineKnownDifference.MatchString(line) {
+			renderInlineSpans(t, g, line)
+			return
+		}
+		if got := trimInlineSpans(renderInlineSpans(t, g, line)); !slices.Equal(got, trimInlineSpans(want)) {
+			t.Errorf("%q\n DOCX %v\n want %v", line, got, want)
+		}
+	}
+	check("![x](javascript:a) [y](http://e.com/\xff)")
+	check("![x](javascript:a) ab [y](http://e.com/\xff\xff\xff) **n\xff** *z*")
+	r := rand.New(rand.NewSource(255))
+	for i := 0; i < 10000 && !t.Failed(); i++ {
+		var b strings.Builder
+		for n := 2 + r.Intn(12); n > 0; n-- {
+			from := docxInlineHTMLTokens
+			if r.Intn(2) == 0 {
+				from = odd
+			}
+			b.WriteString(from[r.Intn(len(from))])
+		}
+		check(strings.TrimSpace(b.String()))
+	}
+}
+
+// El valor de una {{variable}} no forma código ni un salto con lo que lo rodea.
+func TestDOCXInlineVariableValues(t *testing.T) {
+	vars := map[string]interface{}{"a": "5` de pared", "b": "`npm install`", "c": "``x", "d": `C:\`, "e": "a\\`", "f": "uno\\\ndos", "g": "*g*"}
+	g := newInlineTestGenerator(t)
+	r := rand.New(rand.NewSource(281))
+	pieces := []string{"{{a}}", "{{b}}", "{{c}}", "{{d}}", "{{e}}", "{{f}}", "{{g}}", "`", "`", "``", `\`, "`{{a}}`", "`x &amp; y`", "**", "*", " ", " ", "uno", "&copy;", "[", "](https://x.com)", "<br>"}
+	for i := 0; i < 5000 && !t.Failed(); i++ {
+		var b strings.Builder
+		for n := 2 + r.Intn(9); n > 0; n-- {
+			b.WriteString(pieces[r.Intn(len(pieces))])
+		}
+		line := strings.TrimSpace(b.String())
+		want, ok := htmlSpans(variablesInlineHTML(line, vars))
+		if !ok {
+			continue
+		}
+		got := renderInlineSpans(t, g, docxProseVariables(line, vars, docxLayoutLines))
+		if got, want := trimInlineSpans(got), trimInlineSpans(want); !slices.Equal(got, want) {
+			t.Errorf("%q\n DOCX %v\n want %v", line, got, want)
+		}
+	}
+}
+
+// Las marcas de un valor no salen en ninguna parte del DOCX: ni en el texto, ni
+// en la dirección de una liga o de una imagen, ni en el título del documento.
+func TestDOCXVariableMarksNotWritten(t *testing.T) {
+	src := "---\nvariables:\n  ruta: |\n    guia\n  t: \"a`b\"\n---\n\n# Doc {{t}} {{ruta}}\n\n## Ver <https://e.com/{{ruta}}>\n\n" +
+		"Uno <https://e.com/{{ruta}}> y <https://e.com/{{t}}> y [liga](https://f.com/{{t}}) y [otra](<https://g.com/{{ruta}}>).\n\n" +
+		"Texto ![](foto-{{t}}.png \"{{t}}\") fin.\n\n- <https://e.com/{{t}}>\n\n" +
+		"| <https://e.com/{{t}}> |\n|---|\n| [a <https://e.com/{{t}}>](https://e.com) |\n"
+	dir := t.TempDir()
+	writePNGs(t, dir, "foto-a`b.png")
+	doc := parseDocLang(t, src)
+	if got := titleText(outputTitle(doc, "")); got != "Doc a`b guia" {
+		t.Errorf("título %q", got)
+	}
+	parts := docxXMLParts(t, doc, GeneratorOptions{AssetRoot: dir, SourceDir: dir})
+	for name, content := range parts {
+		for _, r := range content {
+			if r >= 0xF0000 {
+				t.Errorf("%s lleva la marca %U", name, r)
+				break
+			}
+		}
+	}
+	if got := parts["word/document.xml"]; !strings.Contains(got, "<w:drawing>") || !strings.Contains(got, `descr="a`+"`"+`b"`) {
+		t.Errorf("falta la imagen o su descripción: %s", got)
+	}
+	rels := parts["word/_rels/document.xml.rels"]
+	for _, want := range []string{"https://e.com/guia", "https://e.com/a`b", "https://f.com/a`b", "https://g.com/guia"} {
+		if !strings.Contains(rels, want) {
+			t.Errorf("falta la dirección %s en %s", want, rels)
+		}
 	}
 }
 
@@ -673,11 +691,10 @@ func TestDOCXInlineQuotesGenerated(t *testing.T) {
 }
 
 // Los formatos anidados salen igual en cada lugar donde el DOCX escribe
-// Markdown en línea. El encabezado sale del HTML que arma el parser y no lleva
-// hipervínculos.
+// Markdown en línea.
 func TestDOCXInlineNestedSurfaces(t *testing.T) {
 	const line = "*Nota: el **viejo** plan*. ***ambos*** y **a *b* c** en [**la** `guía`](https://x.com) ~~***no***~~"
-	spans, ok := htmlInlineSpans(line)
+	spans, ok := wantInlineSpans(line)
 	if !ok {
 		t.Fatal(line)
 	}
@@ -695,7 +712,7 @@ func TestDOCXInlineNestedSurfaces(t *testing.T) {
 		"cita":             {source: "> " + line, italic: true, links: 3},
 		"lista en cita":    {source: "> - " + line, italic: true, links: 3},
 		"bloque":           {source: ":::info Aviso\n" + line + "\n:::", links: 3},
-		"encabezado":       {source: "## " + line, bold: true},
+		"encabezado":       {source: "## " + line, bold: true, links: 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var want []docxDelimiterRun
