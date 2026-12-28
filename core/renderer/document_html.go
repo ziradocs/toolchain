@@ -2032,7 +2032,8 @@ func generateInitScripts(opts DocumentHTMLOptions, cspNonce string) string {
                     const lat = parseFloat(marker.dataset.lat);
                     const lng = parseFloat(marker.dataset.lng);
                     const label = marker.dataset.label || '';
-                    const value = parseFloat(marker.dataset.value || '0');
+                    // Sin data-value no hay valor; un 0 escrito sí lo es.
+                    const value = parseFloat(marker.dataset.value);
                     const size = marker.dataset.size || 'medium';
                     const details = marker.dataset.details || '';
 
@@ -2072,7 +2073,7 @@ func generateInitScripts(opts DocumentHTMLOptions, cspNonce string) string {
                         popupContainer.appendChild(document.createElement('br'));
                         popupContainer.appendChild(document.createTextNode(details));
                     }
-                    if (value > 0) {
+                    if (!Number.isNaN(value)) {
                         popupContainer.appendChild(document.createElement('br'));
                         popupContainer.appendChild(document.createTextNode('Value: ' + value));
                     }

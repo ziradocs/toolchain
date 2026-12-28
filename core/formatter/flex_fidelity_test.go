@@ -992,3 +992,41 @@ func TestFlexToStrict_TypedBlockFenceShapesRefusedByName(t *testing.T) {
 		})
 	}
 }
+
+// Un marcador que vale 0 perdía su línea `value: 0` al formatear, y quedaba
+// como uno sin valor. Las dos formas de escribirlo en una lámina la conservan.
+func TestFormatStrict_MapKeepsAMarkerValueOfZero(t *testing.T) {
+	for name, body := range map[string]string{
+		"yaml":   "markers:\n  - lat: 1\n    lng: 2\n    label: \"A\"\n    value: 0\n  - lat: 3\n    lng: 4\n    label: \"B\"\n  - lat: 5\n    lng: 6\n    label: \"C\"\n    value: many",
+		"inline": "marker: 1, 2, \"A\", \"\", \"\", 0\nmarker: 3, 4, \"B\"\nmarker: 5, 6, \"C\", \"\", \"\", many",
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := "---\ntitle: T\n---\n\nSLIDE content\n# A\n\n<<map>>\n" + body + "\n<</map>>\n"
+			for pass := 1; pass <= 2; pass++ {
+				p, diags := parser.New(util.NewNoop()).Parse(src, "t.slidelang")
+				for _, d := range diags {
+					if d.IsError() {
+						t.Fatalf("pass %d does not parse: %s\n%s", pass, d.String(), src)
+					}
+				}
+				markers := firstOfType[*ast.MapElement](t, p).Markers
+				if len(markers) != 3 {
+					t.Fatalf("pass %d: %d markers, want 3\n%s", pass, len(markers), src)
+				}
+				for i, want := range []bool{true, false, false} {
+					if markers[i].HasValue() != want || markers[i].Value != 0 {
+						t.Errorf("pass %d: marker %s has a value: %v, want %v", pass, markers[i].Label, markers[i].HasValue(), want)
+					}
+				}
+				out, err := FormatStrict(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := strings.Count(out, "value: 0"); got != 1 {
+					t.Errorf("pass %d: value: 0 written %d times, want 1\n%s", pass, got, out)
+				}
+				src = out
+			}
+		})
+	}
+}

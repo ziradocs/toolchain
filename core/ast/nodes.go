@@ -1090,6 +1090,48 @@ type MapMarker struct {
 	Color   string  `json:"color,omitempty"`
 	Size    string  `json:"size,omitempty"`
 	Details string  `json:"details,omitempty"`
+	// ValueSet distingue un valor 0 escrito por el autor de un marcador sin
+	// valor. No viaja en el JSON: ahí lo dice la presencia de "value".
+	ValueSet bool `json:"-"`
+}
+
+// HasValue dice si el marcador tiene un valor, aunque sea 0. Un Value
+// distinto de 0 cuenta aunque ValueSet no esté puesto, para quien construye
+// el marcador a mano.
+func (m MapMarker) HasValue() bool { return m.ValueSet || m.Value != 0 }
+
+// mapMarkerJSON es la forma del marcador en el JSON: la misma de siempre,
+// con el valor como puntero para que omitempty no se lleve un 0.
+type mapMarkerJSON struct {
+	Lat     float64  `json:"lat"`
+	Lng     float64  `json:"lng"`
+	Label   string   `json:"label"`
+	Value   *float64 `json:"value,omitempty"`
+	Color   string   `json:"color,omitempty"`
+	Size    string   `json:"size,omitempty"`
+	Details string   `json:"details,omitempty"`
+}
+
+// MarshalJSON escribe "value" siempre que el marcador tenga uno.
+func (m MapMarker) MarshalJSON() ([]byte, error) {
+	out := mapMarkerJSON{Lat: m.Lat, Lng: m.Lng, Label: m.Label, Color: m.Color, Size: m.Size, Details: m.Details}
+	if m.HasValue() {
+		out.Value = &m.Value
+	}
+	return json.Marshal(out)
+}
+
+// UnmarshalJSON recuerda si "value" venía escrito.
+func (m *MapMarker) UnmarshalJSON(data []byte) error {
+	var in mapMarkerJSON
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	*m = MapMarker{Lat: in.Lat, Lng: in.Lng, Label: in.Label, Color: in.Color, Size: in.Size, Details: in.Details}
+	if in.Value != nil {
+		m.Value, m.ValueSet = *in.Value, true
+	}
+	return nil
 }
 
 // MapCoordinate representa coordenadas del mapa

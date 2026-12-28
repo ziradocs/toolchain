@@ -71,3 +71,20 @@ func TestRenderMapBrowser_MarkerLabelDetails_NewlinesNormalized(t *testing.T) {
 		t.Errorf("expected newline collapsed and tab converted to space in label, got:\n%q", html)
 	}
 }
+
+// Un 0 escrito y un negativo llevan data-value; un marcador sin valor, no.
+func TestMapMarker_DataValueTellsZeroFromNone(t *testing.T) {
+	for _, tc := range []struct {
+		marker ast.MapMarker
+		want   string
+	}{
+		{ast.MapMarker{Label: "A", ValueSet: true}, ` data-value="0.000000"`},
+		{ast.MapMarker{Label: "A", Value: -3}, ` data-value="-3.000000"`},
+		{ast.MapMarker{Label: "A"}, ""},
+	} {
+		out := renderMapBrowser(&ast.MapElement{MapType: "city", Markers: []ast.MapMarker{tc.marker}}, nil)
+		if got := strings.Contains(out, "data-value"); got != (tc.want != "") || !strings.Contains(out, tc.want) {
+			t.Errorf("%+v: got %s, want %q", tc.marker, out, tc.want)
+		}
+	}
+}

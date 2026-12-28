@@ -2765,7 +2765,7 @@ func renderMapBrowser(elem *ast.MapElement, variables map[string]interface{}) st
 		fmt.Fprintf(&html, `<div class="map-marker" data-lat="%f" data-lng="%f" data-label="%s"`,
 			marker.Lat, marker.Lng, label)
 
-		if marker.Value > 0 {
+		if marker.HasValue() {
 			fmt.Fprintf(&html, ` data-value="%f"`, marker.Value)
 		}
 		if marker.Color != "" {

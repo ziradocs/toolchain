@@ -1864,7 +1864,7 @@ func formatMap(e *ast.MapElement) (string, error) {
 				}
 				fmt.Fprintf(&b, "    label: %s\n", quote(m.Label))
 			}
-			if m.Value != 0 {
+			if m.HasValue() {
 				fmt.Fprintf(&b, "    value: %s\n", formatFloat(m.Value))
 			}
 			if m.Color != "" {
