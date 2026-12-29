@@ -271,6 +271,25 @@ func chromeRowCells(t *testing.T, part string) (cells []string, rest string) {
 	return cells, chromeText(strings.Replace(part, rows[0], "", 1))
 }
 
+// chromeColumns devuelve el ancho de cada columna de la fila de una parte.
+func chromeColumns(part string) (cols []int, total int) {
+	for _, m := range regexp.MustCompile(`<w:gridCol w:w="(\d+)"`).FindAllStringSubmatch(part, -1) {
+		n, _ := strconv.Atoi(m[1])
+		cols, total = append(cols, n), total+n
+	}
+	return cols, total
+}
+
+// chromeRowWidth es lo que debe medir esa fila: el texto del cuerpo más el
+// margen de la última celda.
+func chromeRowWidth(document string) int {
+	attr := func(tag, name string) int {
+		n, _ := strconv.Atoi(regexp.MustCompile(`<w:` + tag + ` [^>]*` + name + `="(\d+)"`).FindStringSubmatch(document)[1])
+		return n
+	}
+	return attr("pgSz", "w:w") - attr("pgMar", "w:left") - attr("pgMar", "w:right") + docxBoxCellMargin
+}
+
 func TestDOCX_HouseStyle(t *testing.T) {
 	doc := parseInline(t, coverSource)
 	doc.FrontMatter.Title = "Informe & <anexos> {{author}} {{current}}"
@@ -294,12 +313,15 @@ func TestDOCX_HouseStyle(t *testing.T) {
 		t.Errorf("footer %q %q", got, rest)
 	}
 	// La primera celda va a ras del texto del cuerpo por su sangría; la última,
-	// porque sale lo que mide su margen (el total, en _Notice). Con sangría
-	// también a la derecha, Word recorta en pantalla la última letra.
+	// porque sale lo que mide su margen. Con sangría también a la derecha, Word
+	// recorta en pantalla la última letra.
 	for _, part := range []string{headers[0], footers[0]} {
 		cells := xmlCellRe.FindAllString(part, -1)
 		if first, last := cells[0], cells[len(cells)-1]; !strings.Contains(first, `<w:ind w:left="-108">`) || strings.Contains(last, "<w:ind") {
 			t.Errorf("the row is not flush with the body: %s", part)
+		}
+		if cols, total := chromeColumns(part); total < chromeRowWidth(parts["word/document.xml"])-20 || total > chromeRowWidth(parts["word/document.xml"])+20 {
+			t.Errorf("columns %v add up to %d, want %d", cols, total, chromeRowWidth(parts["word/document.xml"]))
 		}
 	}
 	// Las líneas van en un párrafo fuera de la tabla, del ancho del texto.
@@ -418,20 +440,11 @@ func TestDOCX_HouseStyle_Notice(t *testing.T) {
 	// Un aviso largo junto al número se queda con lo que el número no usa, y
 	// la fila mide lo que el texto del cuerpo en cada papel, más el margen de
 	// la última celda.
-	for size, width := range map[string]int{"A4": 11906, "Letter": 12240} {
+	for _, size := range []string{"A4", "Letter"} {
 		parts, _ = houseDOCX(t, parseInline(t, coverSource), `{"footer":{"notice":"`+long+`","page_numbers":{"enabled":true}}}`, GeneratorOptions{Page: &ast.PageConfig{Size: size}})
-		var cols []int
-		for _, m := range regexp.MustCompile(`<w:gridCol w:w="(\d+)"`).FindAllStringSubmatch(sectionHeaders(t, parts, "footer")[0], -1) {
-			n, _ := strconv.Atoi(m[1])
-			cols = append(cols, n)
-		}
-		margin := regexp.MustCompile(`<w:pgMar [^>]*>`).FindString(parts["word/document.xml"])
-		side := func(name string) int {
-			n, _ := strconv.Atoi(regexp.MustCompile(name + `="(\d+)"`).FindStringSubmatch(margin)[1])
-			return n
-		}
-		want := width - side("w:left") - side("w:right") + docxBoxCellMargin
-		if len(cols) != 2 || cols[0] < 3*cols[1] || cols[0]+cols[1] < want-20 || cols[0]+cols[1] > want+20 {
+		cols, total := chromeColumns(sectionHeaders(t, parts, "footer")[0])
+		want := chromeRowWidth(parts["word/document.xml"])
+		if len(cols) != 2 || cols[0] < 3*cols[1] || total < want-20 || total > want+20 {
 			t.Errorf("%s: columns %v, want %d in total and most of it for the notice", size, cols, want)
 		}
 	}
