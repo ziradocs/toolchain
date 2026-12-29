@@ -386,6 +386,12 @@ func (g *DOCXGenerator) renderChromeRow(target docxChromeTarget, r chromeRow) er
 			return err
 		}
 		width := max(int(col.width*1440), docxBoxCellMargin*2+1)
+		if i == len(cols)-1 {
+			// La última celda sale del margen de la hoja lo que mide el suyo:
+			// así su texto llega a ras del cuerpo y no a la orilla de la
+			// celda, donde Word recorta en pantalla la última letra.
+			width += docxBoxCellMargin
+		}
 		total += width
 		if err := cell.SetWidth(width); err != nil {
 			return fmt.Errorf("invalid header cell width: %w", err)
@@ -397,17 +403,13 @@ func (g *DOCXGenerator) renderChromeRow(target docxChromeTarget, r chromeRow) er
 		if err != nil {
 			return err
 		}
-		// La primera y la última columna van a ras del texto del cuerpo, no
-		// metidas el margen de la celda.
+		// La primera columna va a ras del texto del cuerpo, no metida el
+		// margen de la celda.
+		if i > 0 {
+			continue
+		}
 		for _, p := range paragraphs {
-			var indent domain.Indentation
-			if i == 0 {
-				indent.Left = -docxBoxCellMargin
-			}
-			if i == len(cols)-1 {
-				indent.Right = -docxBoxCellMargin
-			}
-			if err := p.SetIndent(indent); err != nil {
+			if err := p.SetIndent(domain.Indentation{Left: -docxBoxCellMargin}); err != nil {
 				return fmt.Errorf("invalid header indent: %w", err)
 			}
 		}

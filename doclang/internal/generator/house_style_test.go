@@ -293,10 +293,12 @@ func TestDOCX_HouseStyle(t *testing.T) {
 	if got := strings.Join(cells, "|"); got != "Aviso de la casa|Faro Norte|Página [PAGE] de [NUMPAGES]" || rest != "" {
 		t.Errorf("footer %q %q", got, rest)
 	}
-	// La primera y la última celda van a ras del texto del cuerpo.
+	// La primera celda va a ras del texto del cuerpo por su sangría; la última,
+	// porque sale lo que mide su margen (el total, en _Notice). Con sangría
+	// también a la derecha, Word recorta en pantalla la última letra.
 	for _, part := range []string{headers[0], footers[0]} {
 		cells := xmlCellRe.FindAllString(part, -1)
-		if first, last := cells[0], cells[len(cells)-1]; !strings.Contains(first, `<w:ind w:left="-108">`) || !strings.Contains(last, `<w:ind w:right="-108">`) {
+		if first, last := cells[0], cells[len(cells)-1]; !strings.Contains(first, `<w:ind w:left="-108">`) || strings.Contains(last, "<w:ind") {
 			t.Errorf("the row is not flush with the body: %s", part)
 		}
 	}
@@ -414,7 +416,8 @@ func TestDOCX_HouseStyle_Notice(t *testing.T) {
 		t.Errorf("long left text: %q, below %q", cells, rest)
 	}
 	// Un aviso largo junto al número se queda con lo que el número no usa, y
-	// la fila mide lo que el texto del cuerpo en cada papel.
+	// la fila mide lo que el texto del cuerpo en cada papel, más el margen de
+	// la última celda.
 	for size, width := range map[string]int{"A4": 11906, "Letter": 12240} {
 		parts, _ = houseDOCX(t, parseInline(t, coverSource), `{"footer":{"notice":"`+long+`","page_numbers":{"enabled":true}}}`, GeneratorOptions{Page: &ast.PageConfig{Size: size}})
 		var cols []int
@@ -427,7 +430,7 @@ func TestDOCX_HouseStyle_Notice(t *testing.T) {
 			n, _ := strconv.Atoi(regexp.MustCompile(name + `="(\d+)"`).FindStringSubmatch(margin)[1])
 			return n
 		}
-		want := width - side("w:left") - side("w:right")
+		want := width - side("w:left") - side("w:right") + docxBoxCellMargin
 		if len(cols) != 2 || cols[0] < 3*cols[1] || cols[0]+cols[1] < want-20 || cols[0]+cols[1] > want+20 {
 			t.Errorf("%s: columns %v, want %d in total and most of it for the notice", size, cols, want)
 		}
