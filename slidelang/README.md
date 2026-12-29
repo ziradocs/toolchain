@@ -9,7 +9,7 @@ itself see the [user documentation](../docs/user/) and the [formal spec](../core
 ## Install
 
 ```bash
-go install go.ziradocs.com/slidelang/cmd/slidelang@latest
+go install go.ziradocs.com/slidelang/v2/cmd/slidelang@latest
 ```
 
 Or build from a checkout of this repo:

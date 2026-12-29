@@ -8,9 +8,20 @@ Markdown generators, the document themes, and the CLI itself. For the language i
 
 ## Install
 
+With Homebrew:
+
 ```bash
-go install go.ziradocs.com/doclang/cmd/doclang@latest
+brew install ziradocs/tap/doclang
 ```
+
+With Go:
+
+```bash
+go install go.ziradocs.com/doclang/v2/cmd/doclang@latest
+```
+
+Or download an archive for Linux, macOS or Windows (amd64 and arm64) from
+[Releases](https://github.com/ziradocs/toolchain/releases).
 
 Or build from a checkout of this repo:
 
@@ -76,10 +87,8 @@ doclang build report.doclang --lint-only          # diagnostics only, no output
 
 ¹ The flag's own zero value is `false`, but any document that has a frontmatter block gets
 `--toc`/`--numbering` defaulted to `true` unless the flag itself is passed explicitly (in
-either direction) — pass `--toc=false`/`--numbering=false` to opt out. `numbering:` in
-frontmatter can also opt out per-document; `toc:` in frontmatter is not yet parsed (see
-[Known-ignored keys](../llm-kit/reference/frontmatter.md#known-ignored-keys-do-not-rely-on-these)),
-so today the CLI flag is the only way to control TOC generation per build.
+either direction) — pass `--toc=false`/`--numbering=false` to opt out. A document can also opt
+out on its own with `toc: false` or `numbering: false` in its frontmatter.
 
 ² `--title` goes where a frontmatter `title:` goes, and nowhere else: in HTML the `<title>`
 and the page-view header; in PDF the document title and the running header; in DOCX the
@@ -128,8 +137,8 @@ flag. Without the flag a document with no page size is A4, as always. It sets th
 unaffected, and the source and its diagnostics don't change.
 
 Format caveats worth knowing up front: **DOCX** now honours `--toc`, `--numbering` and
-`--page-breaks` (previously it emitted a TOC unconditionally and ignored the other two), but
-does not yet emit cell shading. A link with a scheme (`https:`, `mailto:`) is a Word hyperlink,
+`--page-breaks` (previously it emitted a TOC unconditionally and ignored the other two). A link
+with a scheme (`https:`, `mailto:`) is a Word hyperlink,
 and a link to `#anchor` is an internal hyperlink to the bookmark of the heading whose HTML id is
 `anchor` (the id derived from its title, with `-2`, `-3`… when that derived id repeats, or a
 strict `SECTION`'s `id:`). A relative link, or an
