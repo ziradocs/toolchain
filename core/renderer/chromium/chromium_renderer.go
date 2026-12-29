@@ -1163,11 +1163,9 @@ func (r *ChromiumRenderer) RenderChartToPNGWithSurface(ctx context.Context, char
 }
 
 // RenderChartToPNGAtScale dibuja el chart en un contenedor de width x height
-// px CSS y lo captura a scale px por px CSS. Es para una config escrita a mano
-// (modo JSON), cuyos tamaños de letra y de línea están pensados para la
-// pantalla: pedir directamente una imagen de 2400 px, como hace el DOCX con
-// las configs que arma GenerateChartConfigForExport, deja la letra de 12 px
-// de Chart.js en unos 2 puntos sobre la página.
+// px CSS y lo captura a scale px por px CSS. Los tamaños de letra y de
+// línea de Chart.js están en px CSS: pedir directamente una imagen de 2400 px
+// para la página de un DOCX deja la letra de 12 px en unos 2 puntos.
 func (r *ChromiumRenderer) RenderChartToPNGAtScale(ctx context.Context, chartConfig string, width, height int, scale float64) ([]byte, error) {
 	if width <= 0 || height <= 0 || !(scale > 0) || math.IsInf(scale, 0) {
 		return nil, fmt.Errorf("chart rendering failed: invalid size %dx%d at scale %g", width, height, scale)

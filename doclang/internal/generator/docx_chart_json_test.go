@@ -186,8 +186,8 @@ func TestChartOptionsTitle_JSON(t *testing.T) {
 
 func TestDOCXChartScale(t *testing.T) {
 	for _, tc := range []struct{ w, h int }{{1, 1}, {300, 200}, {800, 600}, {600, 2400}} {
-		if got := docxChartScale(tc.w, tc.h); got != docxJSONChartScale {
-			t.Errorf("docxChartScale(%d, %d) = %g, want %d", tc.w, tc.h, got, docxJSONChartScale)
+		if got := docxChartScale(tc.w, tc.h); got != docxChartPixelRatio {
+			t.Errorf("docxChartScale(%d, %d) = %g, want %d", tc.w, tc.h, got, docxChartPixelRatio)
 		}
 	}
 	for _, tc := range []struct{ w, h int }{{20000, 100}, {20000, 20000}, {100, 1000000}} {
