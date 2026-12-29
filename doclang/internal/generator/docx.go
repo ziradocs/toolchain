@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -3769,6 +3770,128 @@ func (g *DOCXGenerator) renderMathNumberAndCaption(doc domain.Document, elem *as
 	return nil
 }
 
+// docxChartWidthIn es el ancho de una gráfica en la página, en pulgadas.
+const docxChartWidthIn = 6.5
+
+// Una gráfica que no es JSON se dibuja en un lienzo de docxChartCanvasWidth x
+// docxChartCanvasHeight px CSS y se agranda docxChartPixelRatio veces: una
+// imagen de 2400x1500. El ancho del lienzo es el del PDF (ChartDimensions), y
+// de él depende la letra: los tamaños de Chart.js y del dibujo nativo son
+// fijos, y en un lienzo de 2400 px las cifras medían unos 3 puntos en la página.
+const (
+	docxChartCanvasWidth  = 800
+	docxChartCanvasHeight = 500
+	docxChartPixelRatio   = 3
+)
+
+// Una gráfica JSON se captura también a docxChartPixelRatio px por px CSS (288
+// por pulgada a su tamaño natural), menos si su contenedor es tan grande que la
+// imagen pasaría de docxJSONChartMaxSidePx de lado o de docxJSONChartMaxPixels.
+const (
+	docxJSONChartMaxSidePx = 16000
+	docxJSONChartMaxPixels = 24e6
+)
+
+// scaledChartRenderer es RenderChartToPNGAtScale de core. Se pide por interfaz
+// por la misma razón que fittedMathRenderer: este módulo compila también
+// contra el core publicado. Con un core que no lo tiene, la imagen se captura
+// a 1 px por px CSS, menos nítida y sin los topes de docxChartScale.
+type scaledChartRenderer interface {
+	RenderChartToPNGAtScale(ctx context.Context, chartConfig string, width, height int, scale float64) ([]byte, error)
+}
+
+// scaledNativeChart es NativeChartFetcher.RenderPNGAtScale de core, por
+// interfaz por la misma razón que scaledChartRenderer.
+type scaledNativeChart interface {
+	RenderPNGAtScale(elem *ast.ChartElement, width, height int, scale float64) (data []byte, ok bool, err error)
+}
+
+// renderNativeChart dibuja elem sin Chromium. ok es false si no tiene dibujo
+// nativo.
+func (g *DOCXGenerator) renderNativeChart(elem *ast.ChartElement) (data []byte, ok bool, err error) {
+	if r, scaled := any(renderer.NewNativeChartFetcher()).(scaledNativeChart); scaled {
+		data, ok, err = r.RenderPNGAtScale(elem, docxChartCanvasWidth, docxChartCanvasHeight, docxChartPixelRatio)
+		if !ok || err == nil {
+			return data, ok, err
+		}
+		g.logger.Debug("DOCX", "Scaled native chart failed, drawing it on a large canvas: %v", err)
+	}
+	// El core publicado no acomoda las barras que no caben: con él se queda el
+	// lienzo grande de siempre, de letra chica.
+	return renderer.RenderChartNativePNG(elem, docxChartCanvasWidth*docxChartPixelRatio, docxChartCanvasHeight*docxChartPixelRatio)
+}
+
+// renderChartJS dibuja con Chart.js una gráfica que no es JSON.
+func (g *DOCXGenerator) renderChartJS(elem *ast.ChartElement) ([]byte, error) {
+	config := renderer.GenerateChartConfigForExport(elem)
+	if r, ok := any(g.chromiumRenderer).(scaledChartRenderer); ok {
+		return r.RenderChartToPNGAtScale(g.runCtx(), config, docxChartCanvasWidth, docxChartCanvasHeight, docxChartPixelRatio)
+	}
+	return g.chromiumRenderer.RenderChartToPNG(g.runCtx(), config, docxChartCanvasWidth, docxChartCanvasHeight)
+}
+
+// renderJSONChart dibuja con Chart.js una gráfica en modo JSON y devuelve la
+// imagen y su tamaño en la página.
+//
+// Va con la config del autor, como en el HTML y el PDF, y en el contenedor y
+// con el tamaño del PDF (ChartDimensions), hasta docxChartWidthIn. Antes también pasaba por
+// GenerateChartConfigForExport, que arma la config desde Data/Series: en modo
+// JSON van vacíos, y la gráfica salía con los ejes y sin datos.
+func (g *DOCXGenerator) renderJSONChart(elem *ast.ChartElement) ([]byte, domain.ImageSize, error) {
+	config, _, err := docxChartJSON(elem)
+	if err != nil {
+		return nil, domain.ImageSize{}, fmt.Errorf("invalid chart JSON: %w", err)
+	}
+	// Re-serializado y no RawJSON tal cual: json.Marshal escapa "</script>",
+	// y la config va dentro de un <script>.
+	encoded, err := json.Marshal(config)
+	if err != nil {
+		return nil, domain.ImageSize{}, fmt.Errorf("invalid chart JSON: %w", err)
+	}
+
+	width, height := renderer.ChartDimensions(elem)
+	scale := 1.0
+	var data []byte
+	if r, ok := any(g.chromiumRenderer).(scaledChartRenderer); ok {
+		scale = docxChartScale(width, height)
+		data, err = r.RenderChartToPNGAtScale(g.runCtx(), string(encoded), width, height, scale)
+	} else {
+		data, err = g.chromiumRenderer.RenderChartToPNG(g.runCtx(), string(encoded), width, height)
+	}
+	if err != nil {
+		return nil, domain.ImageSize{}, err
+	}
+
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, domain.ImageSize{}, fmt.Errorf("cannot read image dimensions: %w", err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 {
+		return nil, domain.ImageSize{}, fmt.Errorf("image has no pixels (%dx%d)", cfg.Width, cfg.Height)
+	}
+	// El ancho de las demás gráficas como máximo, y que el alto que pida el
+	// autor no se salga de la página.
+	w, h := fitInBox(float64(cfg.Width)/scale/cssPxPerInch, float64(cfg.Height)/scale/cssPxPerInch, docxChartWidthIn, 0)
+	return data, imageSizeFromInches(g.fitFigure(w, h, elem.Title != "")), nil
+}
+
+// docxChartScale son los px por px CSS con los que se captura una gráfica JSON
+// en un contenedor de width x height.
+func docxChartScale(width, height int) float64 {
+	w, h := float64(width), float64(height)
+	return min(docxChartPixelRatio, docxJSONChartMaxSidePx/max(w, h), math.Sqrt(docxJSONChartMaxPixels/(w*h)))
+}
+
+// docxChartJSON es renderer.ResolveChartJSONMode sin su panic con un cuerpo
+// `null`, que el core publicado todavía tiene. config es nil, sin error, si la
+// gráfica no está en modo JSON.
+func docxChartJSON(elem *ast.ChartElement) (config map[string]interface{}, chartType string, err error) {
+	if elem.IsJSONMode && string(bytes.TrimSpace(elem.RawJSON)) == "null" {
+		return nil, "", errors.New("chart JSON is null, expected a Chart.js config object")
+	}
+	return renderer.ResolveChartJSONMode(elem)
+}
+
 func (g *DOCXGenerator) renderChart(doc domain.Document, elem *ast.ChartElement) error {
 	// Intenta el render nativo (go-analyze/charts, sin Chromium) primero —
 	// mismo criterio que chromium.ChartFetcher.renderFunc (chart_fetcher.go)
@@ -3778,9 +3901,12 @@ func (g *DOCXGenerator) renderChart(doc domain.Document, elem *ast.ChartElement)
 	// Chrome del pipeline") — sin este intento, ese camino dejaría
 	// g.chromiumRenderer en nil y el chart desaparecería en silencio.
 	var pngBytes []byte
+	// El tamaño en la página: lo fija renderJSONChart; en las demás gráficas
+	// sale de la proporción de la imagen, más abajo.
+	var imageSize domain.ImageSize
 	// La imagen va sin título: sale abajo, como leyenda.
 	bare := renderer.ChartWithoutTitle(elem)
-	if data, ok, err := renderer.RenderChartNativePNG(bare, 2400, 1500); ok && err == nil {
+	if data, ok, err := g.renderNativeChart(bare); ok && err == nil {
 		g.logger.Info("DOCX", "Rendering chart (%s) natively (no Chromium)...", elem.ChartType)
 		pngBytes = data
 	} else {
@@ -3793,12 +3919,13 @@ func (g *DOCXGenerator) renderChart(doc domain.Document, elem *ast.ChartElement)
 
 		g.logger.Info("DOCX", "Rendering Chart.js chart (%s)...", elem.ChartType)
 
-		// Generar configuración de Chart.js optimizada para exportación a PNG
-		chartConfig := renderer.GenerateChartConfigForExport(bare)
-
-		// Renderizar a PNG usando ChromiumRenderer con alta resolución para mejor calidad en Word
-		// 2400x1500 pixels = buena calidad para impresión y pantalla
-		chromiumBytes, chromiumErr := g.chromiumRenderer.RenderChartToPNG(g.runCtx(), chartConfig, 2400, 1500)
+		var chromiumBytes []byte
+		var chromiumErr error
+		if elem.IsJSONMode && len(elem.RawJSON) > 0 {
+			chromiumBytes, imageSize, chromiumErr = g.renderJSONChart(elem)
+		} else {
+			chromiumBytes, chromiumErr = g.renderChartJS(bare)
+		}
 		if chromiumErr != nil {
 			g.logger.Warn("DOCX: Failed to render chart: %v", chromiumErr)
 			return g.renderUnavailableCaptioned(doc, docxUnavailableChart, fieldVariables(elem.Title, g.variables))
@@ -3831,17 +3958,19 @@ func (g *DOCXGenerator) renderChart(doc domain.Document, elem *ast.ChartElement)
 	// fijo (4.1", la proporción 1.6:1 del contenedor de captura), pero core
 	// recorta la captura al canvas: un chart que Chart.js dibuja a 2:1 sale
 	// de 2400x1200 y a 4.1" quedaba estirado.
-	imageSize, err := widthOnlyImageSize(pngPath, 6.5)
-	if err != nil {
-		g.logger.Warn("DOCX: Failed to read chart image size: %v", err)
-		return g.renderUnavailableCaptioned(doc, docxUnavailableChart, fieldVariables(elem.Title, g.variables))
+	if imageSize == (domain.ImageSize{}) {
+		imageSize, err = widthOnlyImageSize(pngPath, docxChartWidthIn)
+		if err != nil {
+			g.logger.Warn("DOCX: Failed to read chart image size: %v", err)
+			return g.renderUnavailableCaptioned(doc, docxUnavailableChart, fieldVariables(elem.Title, g.variables))
+		}
 	}
 	img, err := p.AddImageWithSize(pngPath, imageSize)
 	if err != nil {
 		g.logger.Warn("DOCX: Failed to insert chart image: %v", err)
 		return g.renderUnavailableCaptioned(doc, docxUnavailableChart, fieldVariables(elem.Title, g.variables))
 	}
-	setDOCXImageDescription(img, firstNonBlank(fieldVariables(elem.Title, g.variables), chartOptionsTitle(elem), g.docxFigureAlt(docxUnavailableChart, elem.ChartType)))
+	setDOCXImageDescription(img, firstNonBlank(fieldVariables(elem.Title, g.variables), chartOptionsTitle(elem), g.docxFigureAlt(docxUnavailableChart, docxChartType(elem))))
 
 	if img == nil {
 		g.logger.Warn("DOCX: ⚠️  Image object is nil after insertion")

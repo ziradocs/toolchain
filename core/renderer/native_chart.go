@@ -40,7 +40,7 @@ var nativeChartSupportedTypes = map[string]bool{
 // sin volver a dibujarlo, así que un cambio de cómo se dibuja (el eje de
 // barras desde cero, p. ej.) no llegaba a un outputDir con builds
 // anteriores. Se sube con cada cambio que altere los píxeles de una gráfica.
-const NativeChartRenderVersion = "2"
+const NativeChartRenderVersion = "3"
 
 // SupportsNativeChartRendering indica si elem puede rasterizarse sin
 // Chromium bajo el contrato ESTRICTO pre-#148: cualquier elem.Options no
@@ -125,13 +125,23 @@ func RenderChartNativePNGWithColors(elem *ast.ChartElement, width, height int, c
 // firma a uno ya existente rompe ese build entre el merge de este PR y el
 // PR de slidelang que lo consuma. Todo aditivo.
 func RenderChartNativePNGWithTheme(elem *ast.ChartElement, width, height int, categoricalColors []string, themeColors ChartThemeColors) (data []byte, ok bool, err error) {
+	if nativeCanvasTimes(elem, width) > 1 {
+		return drawNativeChartScaled(elem, width, height, 1, categoricalColors, themeColors)
+	}
+	return drawNativeChart(elem, width, height, charts.ChartOutputPNG, categoricalColors, themeColors)
+}
+
+// drawNativeChart es el cuerpo de RenderChartNativePNGWithTheme con el formato
+// de salida de go-analyze/charts como parámetro: PNG, o SVG para
+// drawNativeChartScaled.
+func drawNativeChart(elem *ast.ChartElement, width, height int, format string, categoricalColors []string, themeColors ChartThemeColors) (data []byte, ok bool, err error) {
 	if !SupportsNativeChartRenderingWithOptions(elem) {
 		return nil, false, nil
 	}
 	ov := extractNativeChartOverrides(elem.Options)
 
 	p := charts.NewPainter(charts.PainterOptions{
-		OutputFormat: charts.ChartOutputPNG,
+		OutputFormat: format,
 		Width:        width,
 		Height:       height,
 	})
@@ -154,7 +164,8 @@ func RenderChartNativePNGWithTheme(elem *ast.ChartElement, width, height int, ca
 			opt := charts.NewBarChartOptionWithData(values)
 			opt.Theme = theme
 			applyTitleOverrides(&opt.Title, elem.Title, ov)
-			opt.CategoryAxis.Labels = categoryLabels
+			tightenNativeBars(&opt, values, width)
+			fitNativeCategoryLabels(p, &opt.CategoryAxis, categoryLabels, names, opt.Title.Text, values, width, height, true)
 			opt.Legend.SeriesNames = names
 			applyLegendOverrides(&opt.Legend, ov)
 			if len(opt.ValueAxis) > 0 {
@@ -165,7 +176,7 @@ func RenderChartNativePNGWithTheme(elem *ast.ChartElement, width, height int, ca
 			opt := charts.NewLineChartOptionWithData(values)
 			opt.Theme = theme
 			applyTitleOverrides(&opt.Title, elem.Title, ov)
-			opt.XAxis.Labels = categoryLabels
+			fitNativeCategoryLabels(p, &opt.XAxis, categoryLabels, names, opt.Title.Text, values, width, height, false)
 			opt.Legend.SeriesNames = names
 			applyLegendOverrides(&opt.Legend, ov)
 			if len(opt.YAxis) > 0 {

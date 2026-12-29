@@ -492,6 +492,8 @@ func TestApplyChartThemeColors_ExplicitRadialByIDPrefix(t *testing.T) {
 	elem.Options = map[string]interface{}{
 		"scales": map[string]interface{}{
 			"rSecundaria": map[string]interface{}{"beginAtZero": true},
+			// Un radar no trae x en su config: la declara el autor.
+			"x": map[string]interface{}{"display": false},
 		},
 	}
 	cfg := decodeConfig(t, GenerateChartConfigWithTheme(elem, true, nil, ChartThemeColors{Grid: "#111111"}))

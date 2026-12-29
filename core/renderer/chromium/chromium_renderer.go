@@ -315,9 +315,14 @@ func buildChartHTML(chartConfig string, width, height int, surface string) strin
         try {
             const ctx = document.getElementById('myChart').getContext('2d');
             const config = %s;
+            // Es una foto: sin animación. Un config JSON con una más larga
+            // que la espera de abajo salía a medio dibujar, con valores
+            // falsos o sin datos.
+            config.options = config.options ?? {};
+            if (typeof config.options === 'object') config.options.animation = false;
             const chart = new Chart(ctx, config);
 
-            // Esperar a que la animación termine completamente
+            // Margen para que el canvas quede pintado
             setTimeout(() => {
                 document.getElementById('renderComplete').setAttribute('data-ready', 'true');
                 window.__renderReady = true;
@@ -1154,6 +1159,23 @@ func (r *ChromiumRenderer) RenderChartToPNG(ctx context.Context, chartConfig str
 // y lo que se ve es el body de la página, así que tiene que entrar por el
 // HTML.
 func (r *ChromiumRenderer) RenderChartToPNGWithSurface(ctx context.Context, chartConfig string, width, height int, surface string) ([]byte, error) {
+	return r.renderChartToPNG(ctx, chartConfig, width, height, surface, 0)
+}
+
+// RenderChartToPNGAtScale dibuja el chart en un contenedor de width x height
+// px CSS y lo captura a scale px por px CSS. Los tamaños de letra y de
+// línea de Chart.js están en px CSS: pedir directamente una imagen de 2400 px
+// para la página de un DOCX deja la letra de 12 px en unos 2 puntos.
+func (r *ChromiumRenderer) RenderChartToPNGAtScale(ctx context.Context, chartConfig string, width, height int, scale float64) ([]byte, error) {
+	if width <= 0 || height <= 0 || !(scale > 0) || math.IsInf(scale, 0) {
+		return nil, fmt.Errorf("chart rendering failed: invalid size %dx%d at scale %g", width, height, scale)
+	}
+	return r.renderChartToPNG(ctx, chartConfig, width, height, "", scale)
+}
+
+// renderChartToPNG es el cuerpo común de los RenderChartToPNG*. scale 0 no
+// toca las métricas del tab: la captura de siempre, a 1 px por px CSS.
+func (r *ChromiumRenderer) renderChartToPNG(ctx context.Context, chartConfig string, width, height int, surface string, scale float64) ([]byte, error) {
 	r.logger.Info("CHART", "Rendering chart to PNG...")
 
 	html := buildChartHTML(chartConfig, width, height, surface)
@@ -1169,11 +1191,17 @@ func (r *ChromiumRenderer) RenderChartToPNGWithSurface(ctx context.Context, char
 	runCtx, cancel := r.newCaptureContext(ctx, captureTimeout)
 	defer cancel()
 
+	metrics := chromedp.Steps()
+	if scale > 0 {
+		metrics = setDeviceMetricsOverride(int64(width), int64(height), scale)
+	}
+
 	// Renderizar con Chromium - esperar a que el renderizado esté completo.
 	// Se inyecta el HTML vía about:blank + Page.setDocumentContent en vez
 	// de escribir un archivo temporal y navegar a file://
 	// (docs/SECURITY_AUDIT_2026-07.md, AL-5/#78).
 	err := chromedp.Do(runCtx,
+		metrics,
 		navigateAndSetContent(html),
 		waitRenderState(renderStateJS),
 		chromedp.Sleep(200*time.Millisecond), // Buffer adicional

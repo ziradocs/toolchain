@@ -1468,6 +1468,12 @@ func ResolveChartJSONMode(elem *ast.ChartElement) (config map[string]interface{}
 	if err := json.Unmarshal(elem.RawJSON, &config); err != nil {
 		return nil, "", err
 	}
+	if config == nil {
+		// `null` parsea sin error y deja el mapa en nil: escribirle "type"
+		// abajo era un panic. No es un objeto, así que es el mismo caso que
+		// un arreglo o un número.
+		return nil, "", errors.New("chart JSON is null, expected a Chart.js config object")
+	}
 
 	chartType, _ = config["type"].(string)
 	if chartType == "" && elem.ChartType != "" {
@@ -2258,15 +2264,22 @@ func GenerateChartConfigWithTheme(elem *ast.ChartElement, forExport bool, catego
 	// Si es para export, agregar configuración optimizada para PNG/PDF
 	if forExport {
 		applyExportOptimizations(options)
-		if chartType == "treemap" {
-			// applyExportOptimizations arma scales.x/scales.y con
-			// grid.display:true, pensado para los tipos cartesianos. El
-			// controlador de treemap declara sus propios ejes ocultos, así
-			// que dejar ese bloque puesto le pinta una rejilla y unos ticks
-			// encima al treemap. Se quita acá y no dentro de la función
-			// porque las escalas son lo ÚNICO que no aplica: el padding, la
-			// leyenda y el título grandes sí se quieren igual.
+		// applyExportOptimizations arma scales.x/scales.y con
+		// grid.display:true, pensado para los tipos cartesianos. En un tipo
+		// que no dibuja sobre ellos, Chart.js los pinta igual: una rejilla y
+		// unos ticks encima del treemap, del pastel o del radar. Se quitan
+		// acá y no dentro de la función porque las escalas son lo ÚNICO que
+		// no aplica: el padding, la leyenda y el título grandes sí se
+		// quieren igual.
+		if !usesCartesianAxes(config, chartType) {
 			delete(options, "scales")
+			if radial := radialScaleIDs(config, chartType); len(radial) > 0 {
+				scales := make(map[string]interface{}, len(radial))
+				for id := range radial {
+					scales[id] = radialExportScale()
+				}
+				options["scales"] = scales
+			}
 		}
 	}
 
@@ -2298,7 +2311,6 @@ func GenerateChartConfigWithTheme(elem *ast.ChartElement, forExport bool, catego
 	return string(jsonBytes)
 }
 
-// applyExportOptimizations aplica configuración optimizada para exportación a PNG/PDF
 // radialChartTypes son los tipos que NO dibujan sobre ejes cartesianos sino
 // sobre una escala radial "r". Espeja CHART_SCALE_DIMENSIONS de charts.js
 // (PR #228) para que el export y el navegador coincidan.
@@ -2434,10 +2446,9 @@ func applyChartThemeColors(config map[string]interface{}, chartType string, them
 	// y ahí no hay ninguna que pintar.
 	if scales, ok := options["scales"].(map[string]interface{}); ok {
 		radialIDs := radialScaleIDs(config, chartType)
-		// La escala radial no la crea applyExportOptimizations (solo arma
-		// x/y). Sin materializarla, radar/polarArea —que SIEMPRE pasan por
-		// Chromium, porque no tienen rasterizador nativo— quedaban con x/y
-		// temátizados que no se ven y su escala real sin tocar.
+		// Una gráfica solo radial ya trae su "r" (radialExportScale). Falta la
+		// de una mixta, con datasets sobre x/y y otros radiales: sin
+		// materializarla se quedaba sin tematizar.
 		//
 		// La materialización usa SOLO los ids que piden los datasets: una
 		// escala con nombre propio declarada por el autor no suprime la que
@@ -2529,6 +2540,47 @@ func applyTreemapLabelColor(config map[string]interface{}, chartType, label stri
 	}
 }
 
+// nonCartesianChartTypes son los tipos sin ejes x/y: los radiales, que usan
+// "r", y los que no usan ninguna escala visible.
+var nonCartesianChartTypes = map[string]bool{
+	"radar": true, "polarArea": true, "pie": true, "doughnut": true, "treemap": true,
+}
+
+// usesCartesianAxes dice si algún dataset del config se dibuja sobre x/y. Mira
+// el type de cada dataset, no solo el global, por la misma razón que
+// radialScaleIDs: un combo puede llevar datasets de otro tipo.
+func usesCartesianAxes(config map[string]interface{}, chartType string) bool {
+	datasets, _ := datasetsOf(config)
+	if len(datasets) == 0 {
+		return !nonCartesianChartTypes[chartType]
+	}
+	for _, dataset := range datasets {
+		effective := chartType
+		if own, ok := dataset["type"].(string); ok && own != "" {
+			effective = own
+		}
+		if !nonCartesianChartTypes[effective] {
+			return true
+		}
+	}
+	return false
+}
+
+// radialExportScale es la escala "r" de un export, con la letra y la rejilla
+// que applyExportOptimizations les pone a x/y. beginAtZero no se toca: queda
+// el default de Chart.js para el tipo, como en el navegador.
+func radialExportScale() map[string]interface{} {
+	font := func() map[string]interface{} {
+		return map[string]interface{}{"size": 18, "weight": "normal"}
+	}
+	return map[string]interface{}{
+		"ticks":       map[string]interface{}{"font": font()},
+		"pointLabels": map[string]interface{}{"font": font()},
+		"grid":        map[string]interface{}{"lineWidth": 1.5},
+	}
+}
+
+// applyExportOptimizations aplica configuración optimizada para exportación a PNG/PDF
 func applyExportOptimizations(options map[string]interface{}) {
 	// Layout padding
 	options["layout"] = map[string]interface{}{
