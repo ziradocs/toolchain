@@ -87,10 +87,8 @@ doclang build report.doclang --lint-only          # diagnostics only, no output
 
 ¹ The flag's own zero value is `false`, but any document that has a frontmatter block gets
 `--toc`/`--numbering` defaulted to `true` unless the flag itself is passed explicitly (in
-either direction) — pass `--toc=false`/`--numbering=false` to opt out. `numbering:` in
-frontmatter can also opt out per-document; `toc:` in frontmatter is not yet parsed (see
-[Known-ignored keys](../llm-kit/reference/frontmatter.md#known-ignored-keys-do-not-rely-on-these)),
-so today the CLI flag is the only way to control TOC generation per build.
+either direction) — pass `--toc=false`/`--numbering=false` to opt out. A document can also opt
+out on its own with `toc: false` or `numbering: false` in its frontmatter.
 
 ² `--title` goes where a frontmatter `title:` goes, and nowhere else: in HTML the `<title>`
 and the page-view header; in PDF the document title and the running header; in DOCX the

@@ -25,6 +25,9 @@ For example, this `report.md`:
 - [x] Numbers checked
 - [ ] Sign-off
 
+> [!NOTE]
+> The ~~draft~~ ==final== figures close on Friday.
+
 ```mermaid
 flowchart LR
   Draft --> Review --> Delivery
@@ -32,11 +35,23 @@ flowchart LR
 ````
 
 The Word file gets headings, a table of contents, a table with a header row and aligned columns,
-checkboxes, and the Mermaid diagram drawn as an image. Code blocks, internal links, block math
-(`$$`), local images and A4 or Letter paper (`--default-page-size`) work too.
+checkboxes, the note with its label, struck-through and highlighted text, and the Mermaid diagram
+drawn as an image. These work too:
 
-**Not supported today:** footnotes (`[^1]`), inline math (`$x$`) and using your company's Word
-file as a template.
+- Nested lists, quotes and code blocks.
+- Links to the web and to a heading, reference links (`[text][1]`) and bare URLs.
+- Line breaks: two trailing spaces, a `\` at the end of the line, or `<br>`, also inside a table cell.
+- Block math (`$$`) and local images.
+- A4 or Letter paper (`--default-page-size`).
+
+HTML comments are left out of the document.
+
+**Not supported today:**
+
+- Footnotes (`[^1]`) and inline math (`$x$`): they come out as text.
+- HTML other than `<br>`, `<sub>`, `<sup>`, `<kbd>`, `<u>` and `<mark>`: the tags are printed as written.
+- Images on the web: they are not downloaded.
+- Using your company's Word file as a template.
 
 ## Install
 
