@@ -498,7 +498,7 @@ argument semantics of their own:
 
 | Directive | Forms | Parsed as |
 |---|---|---|
-| `@notes` | `@notes "text"`, or `@notes:` / `@notes` followed by lines of text | Presenter notes. The multi-line form collects following lines until a blank line, another `@`, a `#` heading, or `---` (in strict, also a `SLIDE` or `SECTION` at column 0). Indentation does not end it: in strict, indent the notes under `@notes` and leave a blank line before the next element, or that element is read as notes text, with `DIRECTIVE005` |
+| `@notes` | `@notes "text"`, or `@notes:` / `@notes` followed by lines of text | Presenter notes. In the one-line form a pair of quotes around the text is dropped; text that itself begins and ends with a quote needs a second pair (`@notes ""One" and "two""`) or the multi-line form. The multi-line form collects following lines until a blank line, another `@`, a `#` heading, or `---` (in strict, also a `SLIDE` or `SECTION` at column 0). Indentation does not end it: in strict, indent the notes under `@notes` and leave a blank line before the next element, or that element is read as notes text, with `DIRECTIVE005` |
 | `@timer` | `@timer 300` or `@timer duration=300 warning=60` | Countdown in seconds (bare number → `duration`) |
 | `@transition` | `@transition type="fade" duration="1000ms"` | key=value only |
 | `@highlight` | `@highlight yellow` or `@highlight color="yellow"` | Bare value → `color` |

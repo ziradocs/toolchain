@@ -1981,7 +1981,7 @@ func formatNotes(content string) (text string, multiline bool, err error) {
 	if notesBodySafe(content) {
 		return "@notes\n" + indent(content, 2), true, nil
 	}
-	if !strings.ContainsAny(content, "\r\n") && !strings.HasPrefix(content, `"`) && !strings.HasSuffix(content, `"`) {
+	if !strings.ContainsAny(content, "\r\n") {
 		return "@notes \"" + content + "\"", false, nil
 	}
 	return "", false, newUnsupported("directive", "the body of @notes has lines strict cannot read back (empty, padded, or starting with @, --- or #)")

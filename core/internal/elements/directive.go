@@ -150,8 +150,10 @@ func (p *DirectiveParser) parseDirective(content string) (string, map[string]int
 	switch name {
 	case "notes":
 		// @notes "Remember to mention budget impact"
-		if strings.HasPrefix(paramString, "\"") && strings.HasSuffix(paramString, "\"") {
-			parameters["content"] = strings.Trim(paramString, "\"")
+		// Las comillas que envuelven el texto son un par; las que siguen son
+		// del texto (`@notes ""One" and "two""`).
+		if len(paramString) > 1 && strings.HasPrefix(paramString, "\"") && strings.HasSuffix(paramString, "\"") {
+			parameters["content"] = paramString[1 : len(paramString)-1]
 		} else {
 			parameters["content"] = paramString
 		}

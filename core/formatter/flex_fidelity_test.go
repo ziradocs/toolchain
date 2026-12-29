@@ -418,6 +418,8 @@ func TestFormatNotes(t *testing.T) {
 		{"hash start, two lines", "a\n# b", "", false, true},
 		{"empty line inside", "a\n\nb", "", false, true},
 		{"padded line", " a", `@notes " a"`, false, false},
+		{"quotes at both ends", `"One" and "two"`, "@notes\n  \"One\" and \"two\"", true, false},
+		{"padded line that ends with a quote", ` say "hi"`, `@notes " say "hi""`, false, false},
 	}
 	for _, tt := range tests {
 		got, multiline, err := formatNotes(tt.content)

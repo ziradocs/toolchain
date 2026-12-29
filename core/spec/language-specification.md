@@ -2013,6 +2013,12 @@ Directives control slide and element behavior:
 | `@transition` | `@transition type="fade"` | Slide transition |
 | `@timer` | `@timer: seconds` | Slide timing |
 
+In one-line notes, quotes around the text are optional: one pair is dropped
+when the text begins and ends with `"`. Any other quote is part of the text, so
+notes that themselves begin and end with a quote need a second pair
+(`@notes ""One" and "two""`) or the multi-line form, whose lines keep their
+quotes.
+
 `@notes:` or `@notes` alone on its line opens multi-line notes: the lines
 that follow it, trimmed, up to a blank line (after the first note), a line
 that starts with `@`, `---` or `#`, or the end of the container. Indentation
