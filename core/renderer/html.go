@@ -1468,6 +1468,12 @@ func ResolveChartJSONMode(elem *ast.ChartElement) (config map[string]interface{}
 	if err := json.Unmarshal(elem.RawJSON, &config); err != nil {
 		return nil, "", err
 	}
+	if config == nil {
+		// `null` parsea sin error y deja el mapa en nil: escribirle "type"
+		// abajo era un panic. No es un objeto, así que es el mismo caso que
+		// un arreglo o un número.
+		return nil, "", errors.New("chart JSON is null, expected a Chart.js config object")
+	}
 
 	chartType, _ = config["type"].(string)
 	if chartType == "" && elem.ChartType != "" {

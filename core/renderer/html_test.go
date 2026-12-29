@@ -365,6 +365,19 @@ func TestResolveChartJSONMode(t *testing.T) {
 		}
 	})
 
+	t.Run("null returns an error instead of a panic", func(t *testing.T) {
+		chart := ast.NewChartElement(pos, "bar")
+		chart.IsJSONMode = true
+		chart.RawJSON = json.RawMessage(`null`)
+		config, _, err := ResolveChartJSONMode(chart)
+		if err == nil || config != nil {
+			t.Fatalf("got (%v, err=%v), want (nil, non-nil error)", config, err)
+		}
+		if html := RenderElementToHTML(chart, nil, nil); !strings.Contains(html, `class="chart-config">{}<`) {
+			t.Errorf("a null config must degrade to {}: %s", html)
+		}
+	})
+
 	t.Run("type present in JSON is preserved as-is", func(t *testing.T) {
 		chart := ast.NewChartElement(pos, "bar")
 		chart.IsJSONMode = true

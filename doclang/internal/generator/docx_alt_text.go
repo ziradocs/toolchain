@@ -4,6 +4,7 @@
 package generator
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/mmonterroca/docxgo/v2/domain"
@@ -88,10 +89,38 @@ func (g *DOCXGenerator) docxMathAlt(elem *ast.MathElement) string {
 }
 
 // chartOptionsTitle es options.plugins.title.text de una gráfica, el título
-// que Chart.js dibuja cuando el autor no usó el campo title; "" si no hay.
+// que Chart.js dibuja cuando el autor no usó el campo title; "" si no hay. En
+// modo JSON las options van dentro del JSON.
 func chartOptionsTitle(elem *ast.ChartElement) string {
-	plugins, _ := elem.Options["plugins"].(map[string]interface{})
+	options := elem.Options
+	if config, _, err := docxChartJSON(elem); err == nil && config != nil {
+		options, _ = config["options"].(map[string]interface{})
+	}
+	plugins, _ := options["plugins"].(map[string]interface{})
 	title, _ := plugins["title"].(map[string]interface{})
-	text, _ := title["text"].(string)
-	return text
+	switch text := title["text"].(type) {
+	case string:
+		return text
+	case float64:
+		return strconv.FormatFloat(text, 'f', -1, 64)
+	case []interface{}:
+		// Chart.js acepta un arreglo: un renglón por elemento.
+		var lines []string
+		for _, line := range text {
+			if s, ok := line.(string); ok {
+				lines = append(lines, s)
+			}
+		}
+		return strings.Join(lines, " ")
+	}
+	return ""
+}
+
+// docxChartType es el tipo con el que se dibuja la gráfica: el del JSON si lo
+// trae, si no el de la etiqueta.
+func docxChartType(elem *ast.ChartElement) string {
+	if _, chartType, err := docxChartJSON(elem); err == nil && chartType != "" {
+		return chartType
+	}
+	return elem.ChartType
 }
