@@ -732,8 +732,68 @@ turns into `inc/x.doclang` but which fails if opened as written.
 | `--include-root` | *(`--base-dir`, else input file's dir)* | Directory `@include` paths resolve from and are confined to, at every nesting level (a nested `@include` resolves from this root, not from the file that contains it). Absolute paths and `..` escapes are rejected. Relative images *inside* an included file (block and inline `![alt](src)`) do resolve from that file's own directory, still confined to `--asset-root`; where the output keeps a relative `src` (browser and `offline-assets` HTML), it is rewritten relative to `--base-dir`, like an image written in the top-level file. |
 | `--asset-root` | *(`--base-dir`, else input file's dir)* | Same confinement for local image sources. Relative sources resolve from `--base-dir` (by default, the input file's directory); the root only bounds what can be read (e.g. `--asset-root ..` allows `../shared/b.png`). |
 | `--allow-remote-images` | off | Lets PDF and `--render-mode offline-*` HTML show `http(s)` images from the document. Off by default: those outputs are rendered on the machine that builds them, so a remote image in an untrusted document would make it fetch that URL. Without the flag such images are left as a marker with a warning, and the page's CSP only allows `data:` and same-origin images. Browser-mode HTML is unaffected (the reader's browser loads the image), and DOCX never downloads images. |
-| `--fail-on-unavailable` | off | Exit with an error, and write no output, if anything would be left as a "not available" marker: an image that is missing, outside `--asset-root` or remote and not fetched, or a diagram, chart, map, equation or media item that could not be drawn (no Chromium, no network, a server error). The message lists each item with its line and type. A previous output with the same name is removed; with `--render-mode offline-assets` files already written under `assets/` stay. Browser-mode HTML resolves almost nothing at build time, so almost nothing can be missing there. A header logo that is missing or can't be used counts wherever an enabled header would draw it: DOCX, PDF and HTML page-view. A map whose tiles mostly failed to download counts as not available. Not valid with `--format markdown`. |
+| `--fail-on-unavailable` | off | Exit with an error, and write no output, if anything would be left as a "not available" marker: an image that is missing, outside `--asset-root` or remote and not fetched, or a diagram, chart, map, equation or media item that could not be drawn (no Chromium, no network, a server error). The message lists each item with its line and type. A previous output with the same name is removed; with `--render-mode offline-assets` files already written under `assets/` stay. Browser-mode HTML resolves almost nothing at build time, so almost nothing can be missing there. A header logo that is missing or can't be used counts wherever an enabled header would draw it: DOCX, PDF and HTML page-view; the logo of `--house-style` doesn't count, it is only a warning. A map whose tiles mostly failed to download counts as not available. Not valid with `--format markdown`. |
+| `--house-style` | — | PDF and DOCX only: JSON file with the page header and footer of an organization, combined with the document's own. See [House style](#house-style). |
 | `--max-size` | 10 MB | Input size cap. Also settable via `DOCLANG_MAX_SIZE`. |
+
+### House style
+
+`--house-style <file.json>` gives PDF and DOCX the page header and footer of an organization
+without editing the document. `--format html` and `markdown` reject it.
+
+```json
+{
+  "header": {
+    "logo": { "source": "logo.svg", "alt": "Example Inc.", "height": "10mm", "position": "left" },
+    "text": { "left": "", "center": "", "right": "{{title}}" },
+    "border": { "enabled": true, "color": "#CBD5E1", "width": "1px", "style": "solid", "position": "bottom" }
+  },
+  "footer": {
+    "text": { "left": "", "center": "", "right": "" },
+    "notice": "Confidential. Do not share outside Example Inc.",
+    "page_numbers": { "enabled": true, "format": "Page {{current}} of {{total}}", "position": "right" },
+    "border": { "enabled": true, "position": "top" }
+  }
+}
+```
+
+Every key is optional except `logo.source` inside a `logo`. The keys mean the same as in the
+`header:` and `footer:` front matter; `notice` exists only here. As there, `page_numbers` and
+`border` need `"enabled": true` to be drawn. An unknown or repeated key, a value of the wrong
+type or that isn't understood, and a file that can't be read or is over 64 KB are errors, and
+nothing is written.
+
+It is combined with what the document declares, section by section:
+
+| Key | Rule |
+|---|---|
+| `logo`, `notice` | On every page, even if the document or the section declares another logo or `enabled: false`. |
+| `text` | The document's three zones if it declares text in any of them; otherwise the organization's three. |
+| `page_numbers` | The document's if it declares the key (`enabled: false` included); otherwise the organization's. |
+| `border` | The document's if it declares the key; otherwise the organization's. |
+
+- With `enabled: false` in the document, texts and page number are left out, and the border is
+  drawn only if there is a logo or a notice for it. Only a written `enabled: false` does this:
+  with a house style, a `header:` or `footer:` of the document without the key, also in
+  `layout_defaults`, is an enabled one. Without a house style it is a disabled one, as always.
+- A house style without a `logo` keeps the document's. Without `header` or `footer`, that part of
+  the document is as it was.
+- The `notice` is on the left of the footer; if a text or the page number is there, it goes on its
+  own line below.
+- The header and the footer are as wide as the text of the body, and in DOCX their three zones
+  always share one row.
+- There are at least 13pt between them and the body: a page margin without that room grows, one
+  that has it stays.
+- `{{title}}` in the organization's texts is the title of the output: `--title`, else the front
+  matter's, else the first heading or the file name. It is not expanded again if it contains
+  `{{...}}`. The document's other variables work too, and one the document doesn't define is
+  printed as written.
+- The JSON file can be anywhere, but `logo.source` follows the rules of the document's images: it
+  is relative to the document (or `--base-dir`), not to the JSON file, and has to be inside
+  `--asset-root`. If it can't be used there is a warning, also with `--fail-on-unavailable` (it
+  isn't content of the document), and an enabled header of the document draws its own logo.
+- A text of the organization, or its `notice`, that doesn't fit in 6 lines is cut, with a warning.
+  The document's texts are cut only in PDF: in DOCX they are always complete.
 
 ### Interactive elements
 

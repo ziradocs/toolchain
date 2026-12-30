@@ -71,7 +71,10 @@ func isSVGImageSource(source string) bool {
 // según renderer.FindDocumentLinks, que corre las mismas pasadas del renderer
 // (salta code spans y escapes). Código, math, mermaid, plantuml, media,
 // charts y mapas no se miran. Una imagen remota no cuenta.
-func HasSVGImages(doc *ast.AST) bool {
+func HasSVGImages(doc *ast.AST) bool { return hasSVGImages(doc, nil) }
+
+// hasSVGImages es HasSVGImages con el encabezado de --house-style.
+func hasSVGImages(doc *ast.AST, house *houseChrome) bool {
 	if doc == nil {
 		return false
 	}
@@ -80,7 +83,7 @@ func HasSVGImages(doc *ast.AST) bool {
 	if doc.FrontMatter != nil {
 		variables = doc.FrontMatter.BuildVariables()
 	}
-	if hasSVGHeaderLogo(doc, variables) {
+	if hasSVGHeaderLogo(doc, variables, house) {
 		return true
 	}
 	// FindDocumentLinks trabaja por línea; solo se le pasan las líneas que

@@ -130,6 +130,15 @@ type DOCXGenerator struct {
 	// bordes de párrafo escrito (w:space y w:between), porque docxgo no lo
 	// escribe (ver docx_borders.go).
 	borderFixes map[string]docxBorderFix
+	// chromeBorderFixes es lo mismo para el encabezado y el pie. Va aparte
+	// porque la clave es el dibujo del borde, y una línea de ahí puede ser
+	// igual a la regla bajo h1, que lleva otro aire.
+	chromeBorderFixes map[string]docxBorderFix
+	// house es el encabezado y el pie de --house-style, y chromeVariables
+	// las variables con que se leen el encabezado y el pie (ver
+	// houseChrome.withTitle).
+	house           *houseChrome
+	chromeVariables map[string]interface{}
 }
 
 // runCtx es el contexto de la generación en curso, o Background fuera de
@@ -253,6 +262,8 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	// Listas nativas (docx_lists.go): un numbering.xml por documento.
 	g.numbering = &docxNumbering{}
 	g.variables = astDoc.FrontMatter.BuildVariables()
+	g.house = newHouseChrome(opts.HouseStyle)
+	g.chromeVariables = g.house.withTitle(g.variables, outputTitle(astDoc, opts.Title))
 
 	// Crear directorio temporal para imágenes renderizadas
 	tempDir, err := os.MkdirTemp("", "doclang-docx-*")
@@ -298,7 +309,7 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 
 	// Crear documento con docxgo v2
 	doc := docx.NewDocument()
-	g.borderFixes = nil
+	g.borderFixes, g.chromeBorderFixes = nil, nil
 	if err := g.applyPageGeometry(doc); err != nil {
 		return err
 	}
@@ -365,7 +376,7 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	// de la primera sección, que es también la del título y el índice. A
 	// diferencia de HTML/PDF, DOCX nunca tuvo chrome propio, así que
 	// opts.HeaderFooter == nil no necesita ningún fallback legado.
-	chromes, chromeOf := planChromes(astDoc, opts.HeaderFooter, chromeSettings{variables: g.variables, logoAlt: true}, g.loadHeaderLogo)
+	chromes, chromeOf := planChromes(astDoc, opts.HeaderFooter, chromeSettings{variables: g.chromeVariables, logoAlt: true, house: g.house, warn: g.logger.Warn}, g.loadHeaderLogo)
 	firstSection, err := doc.DefaultSection()
 	if err != nil {
 		return fmt.Errorf("failed to get default section: %w", err)
@@ -675,27 +686,48 @@ type docxParagraphAdder interface {
 // escribe nada — a diferencia de HTML/PDF, DOCX nunca tuvo chrome propio, así
 // que no hay ningún fallback legado que preservar acá.
 //
-// Se traducen Text, PageNumbers y Logo (renderLogoHeader). Border/Height/
-// Background no tienen equivalente en la superficie que expone domain.Section
-// (PageSize/Margins/Orientation/Columns/Header/Footer, ver
+// Se traducen Text, PageNumbers, Logo y Border. Height/Background no tienen
+// equivalente en la superficie que expone domain.Section (PageSize/Margins/
+// Orientation/Columns/Header/Footer, ver
 // github.com/mmonterroca/docxgo/v2/domain/section.go), así que se omiten en
 // vez de fingir soportarlos. El alto del encabezado lo pone su contenido: uno
 // más alto que el margen empuja al cuerpo.
+//
+// Los textos de un encabezado sin logo van en un párrafo por zona, como
+// siempre. Van en una fila (renderChromeRow) si hay logo, si el pie lleva
+// textos y número, y con --house-style.
 func (g *DOCXGenerator) renderHeaderFooter(section domain.Section, chrome docxChrome, variables map[string]interface{}) error {
+	if err := g.renderHeaderFooterContent(section, chrome, variables); err != nil || g.house == nil {
+		return err
+	}
+	return spaceChromeFromBody(section, chrome)
+}
+
+func (g *DOCXGenerator) renderHeaderFooterContent(section domain.Section, chrome docxChrome, variables map[string]interface{}) error {
 	if chrome.Header != nil && chrome.Header.Enabled {
 		header, err := section.Header(domain.HeaderDefault)
 		if err != nil {
 			return fmt.Errorf("failed to get header: %w", err)
 		}
+		row := chromeRow{texts: drawnTexts(chrome.Header.Text, variables), rule: chrome.headerRule}
+		if g.house != nil && !chrome.houseHeaderText {
+			row.whole = [3]bool{true, true, true}
+		}
 		if chrome.logo != nil {
-			if err := g.renderLogoHeader(header, chrome.Header, chrome.logo, variables); err != nil {
-				return fmt.Errorf("failed to render header logo: %w", err)
+			row.logo, row.logoZone, row.logoAlt = chrome.logo, zoneIndex(chrome.Header.Logo.Position, zoneLeft), headerLogoAlt(chrome.Header.Logo, variables)
+		}
+		if row.logo != nil || g.house != nil && row.texts != [3]string{} {
+			if err := g.renderChromeRow(header, row); err != nil {
+				return fmt.Errorf("failed to render header: %w", err)
 			}
 		} else {
 			if err := renderHeaderFooterZones(header, chrome.Header.Text, variables); err != nil {
 				return fmt.Errorf("failed to render header text: %w", err)
 			}
 			g.setRunsFont(header.Paragraphs(), domain.StyleIDHeader)
+			if err := g.ruleChromeParagraphs(header, chrome.headerRule, domain.StyleIDHeader); err != nil {
+				return fmt.Errorf("failed to render header border: %w", err)
+			}
 		}
 	}
 
@@ -703,6 +735,22 @@ func (g *DOCXGenerator) renderHeaderFooter(section domain.Section, chrome docxCh
 		footer, err := section.Footer(domain.FooterDefault)
 		if err != nil {
 			return fmt.Errorf("failed to get footer: %w", err)
+		}
+		row := chromeRow{
+			footer: true, texts: drawnTexts(chrome.Footer.Text, variables), rule: chrome.footerRule, noticeAtLeft: chrome.noticeAtLeft,
+			number: pageNumberFormat(chrome.Footer.PageNumbers, variables), notice: strings.TrimSpace(renderer.ProcessVariables(chrome.notice, variables)),
+		}
+		if !chrome.houseFooterText {
+			row.whole = [3]bool{!row.noticeAtLeft, true, true}
+		}
+		if row.number != "" {
+			row.numberZone, row.numberStyle = zoneIndex(chrome.Footer.PageNumbers.Position, zoneRight), chrome.Footer.PageNumbers.Style
+		}
+		if row.texts != [3]string{} && (row.number != "" || g.house != nil) || row.notice != "" {
+			if err := g.renderChromeRow(footer, row); err != nil {
+				return fmt.Errorf("failed to render footer: %w", err)
+			}
+			return nil
 		}
 		if err := renderHeaderFooterZones(footer, chrome.Footer.Text, variables); err != nil {
 			return fmt.Errorf("failed to render footer text: %w", err)
@@ -713,6 +761,9 @@ func (g *DOCXGenerator) renderHeaderFooter(section domain.Section, chrome docxCh
 			}
 		}
 		g.setRunsFont(footer.Paragraphs(), domain.StyleIDFooter)
+		if err := g.ruleChromeParagraphs(footer, chrome.footerRule, domain.StyleIDFooter); err != nil {
+			return fmt.Errorf("failed to render footer border: %w", err)
+		}
 	}
 
 	return nil
@@ -831,8 +882,8 @@ func (g *DOCXGenerator) renderWatermark(section domain.Section, cfg *ast.Waterma
 // como su propio párrafo alineado. docxgo no expone una API de tab stops
 // (ver domain/paragraph.go) — sin eso no hay forma de poner las tres zonas
 // en una sola línea como hacen HTML/PDF, así que cada una ocupa su propia
-// línea; limitación documentada del backend DOCX, no un recorte de este PR.
-// Un encabezado con logo sí las pone en una fila (ver renderLogoHeader).
+// línea. Un encabezado con logo y un pie con número sí las ponen en una fila,
+// con una tabla (ver renderChromeRow).
 func renderHeaderFooterZones(target docxParagraphAdder, text *ast.HeaderFooterText, variables map[string]interface{}) error {
 	if text == nil {
 		return nil
@@ -912,6 +963,12 @@ func renderFooterPageNumbers(footer domain.Footer, config *ast.PageNumbersConfig
 		return err
 	}
 
+	return addPageNumberRuns(para, format, config.Style, skipFieldUpdate)
+}
+
+// addPageNumberRuns agrega a para la numeración: un run por tramo de format,
+// ya sin variables del documento, con {{current}} y {{total}} como campos.
+func addPageNumberRuns(para domain.Paragraph, format, style string, skipFieldUpdate bool) error {
 	for _, part := range splitPageNumberFormat(format) {
 		run, err := para.AddRun()
 		if err != nil {
@@ -931,7 +988,7 @@ func renderFooterPageNumbers(footer domain.Footer, config *ast.PageNumbersConfig
 				return err
 			}
 		}
-		switch config.Style {
+		switch style {
 		case "bold":
 			_ = run.SetBold(true)
 		case "caption":
@@ -5170,7 +5227,7 @@ func WalkElements(astDoc *ast.AST, visit func(ast.Element) bool) {
 func (g *DOCXGenerator) needsChromiumRendering(astDoc *ast.AST) bool {
 	// Un SVG local, en cualquier lugar del documento, se rasteriza con
 	// Chromium (rasterizeSVGImage).
-	if HasSVGImages(astDoc) {
+	if hasSVGImages(astDoc, newHouseChrome(g.opts.HouseStyle)) {
 		return true
 	}
 	needs := false
@@ -5210,7 +5267,7 @@ func (g *DOCXGenerator) needsChromiumRendering(astDoc *ast.AST) bool {
 func (g *DOCXGenerator) canRenderWithoutChromium(astDoc *ast.AST) bool {
 	// Un SVG local, en cualquier lugar del documento, se rasteriza con
 	// Chromium (rasterizeSVGImage).
-	if HasSVGImages(astDoc) {
+	if hasSVGImages(astDoc, newHouseChrome(g.opts.HouseStyle)) {
 		return false
 	}
 	native := true

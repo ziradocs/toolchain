@@ -186,9 +186,21 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 	// headerFooterConfigured en core/renderer/document_html.go); sin config,
 	// cae al fallback legado gateado por ShowHeaders/ShowFooters.
 	contentWidth := pdfOpts.PaperWidth - pdfOpts.MarginLeft - pdfOpts.MarginRight
-	settings := chromeSettings{variables: variables, legacyHeader: opts.ShowHeaders, legacyFooter: opts.ShowFooters}
+	house := newHouseChrome(opts.HouseStyle)
+	// Con --house-style el encabezado y el pie van a ras del texto del cuerpo,
+	// como en el DOCX. Sin la opción siguen en los márgenes de la hoja.
+	insetL, insetR := 0.0, 0.0
+	if house != nil {
+		pad := themePrintPadding(opts.ThemeVariables, themePrintBodyPt(opts.ThemeVariables), contentWidth)
+		if contentWidth-pad[1]-pad[3] >= 1 {
+			insetR, insetL = pad[1], pad[3]
+			contentWidth -= insetL + insetR
+		}
+	}
+	chromeVariables := house.withTitle(variables, title)
+	settings := chromeSettings{variables: chromeVariables, legacyHeader: opts.ShowHeaders, legacyFooter: opts.ShowFooters, house: house, warn: p.logger.Warn}
 	plans, planOf := planChromes(doc, opts.HeaderFooter, settings, func(logo *ast.LogoConfig) *pdfHeaderLogo {
-		return loadPDFHeaderLogo(logo, variables, contentWidth, ctx, opts, unavailable, p.logger)
+		return loadPDFHeaderLogo(logo, chromeVariables, contentWidth, ctx, opts, unavailable, p.logger, house.isLogo(logo))
 	})
 	showHeaderOf := func(c chromePlan[pdfHeaderLogo]) bool {
 		if c.Header != nil {
@@ -203,13 +215,14 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 		return opts.ShowFooters
 	}
 	showChrome := false
-	// Con un logo, o con secciones de encabezado distinto, el encabezado y el
-	// pie van en cajas de margen de CSS (pdf_margin_boxes.go). Sin nada de
-	// eso, en el HeaderTemplate/FooterTemplate de Chromium, como siempre.
-	marginBoxes := len(plans) > 1
+	// Con un logo, una línea o --house-style, o con secciones de encabezado
+	// distinto, el encabezado y el pie van en cajas de margen de CSS
+	// (pdf_margin_boxes.go). Sin nada de eso, en el HeaderTemplate/
+	// FooterTemplate de Chromium, como siempre.
+	marginBoxes := len(plans) > 1 || house != nil
 	for _, c := range plans {
 		showChrome = showChrome || showHeaderOf(c) || showFooterOf(c)
-		marginBoxes = marginBoxes || c.logo != nil
+		marginBoxes = marginBoxes || c.logo != nil || c.headerRule.drawn() || c.footerRule.drawn()
 	}
 
 	// Con header/footer, Chromium imprime su texto en el margen, que un tema
@@ -224,10 +237,21 @@ func (p *PDFGenerator) Generate(doc *ast.AST, outputFile string, opts GeneratorO
 		pages := make([]pdfPageChrome, len(plans))
 		for i, c := range plans {
 			if showHeaderOf(c) {
-				pages[i].header = pdfHeaderZones(c.Header, c.logo, title, variables)
+				pages[i].header = pdfHeaderZones(c.Header, c.logo, title, chromeVariables)
+				pages[i].header.rule = c.headerRule
 			}
 			if showFooterOf(c) {
-				pages[i].footer = pdfFooterZones(c.Footer, variables)
+				pages[i].footer = pdfFooterZones(c.Footer, chromeVariables)
+				pages[i].footer.rule, pages[i].footer.noticeAtLeft = c.footerRule, c.noticeAtLeft
+				pages[i].footer.notice = strings.TrimSpace(renderer.ProcessVariables(c.notice, chromeVariables))
+			}
+		}
+		for i := range pages {
+			for _, z := range []*pdfZones{&pages[i].header, &pages[i].footer} {
+				z.insetL, z.insetR = insetL, insetR
+				if house != nil {
+					z.bodyGap, z.house = houseBodyGapPt/72.0, true
+				}
 			}
 		}
 		renderOpts.CustomCSS = pdfMarginBoxesCSS(pages, pdfOpts, chromeColor, p.logger)
@@ -338,9 +362,9 @@ func buildPDFFooterTemplate(footer *ast.FooterConfig, variables map[string]inter
 // buildPDFFooterTemplate) son responsables de no dejar pasar ese "" hasta
 // PDFOptions cuando DisplayHeaderFooter es true (ver pdfBlankChromeTemplate).
 //
-// El logo no pasa por acá: un documento con logo, o con encabezados distintos
-// por sección, no usa este template sino cajas de margen (ver
-// pdf_margin_boxes.go).
+// El logo y las líneas no pasan por acá: un documento con ellos, o con
+// encabezados distintos por sección, no usa este template sino cajas de margen
+// (ver pdf_margin_boxes.go).
 //
 // StartFrom/ExcludeTitleSlides/ExcludeClosingSlides de PageNumbersConfig NO
 // se evalúan en el PDF, por ninguno de los dos caminos. Para quitar la

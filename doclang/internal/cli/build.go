@@ -14,6 +14,7 @@ import (
 	"go.ziradocs.com/core/v2/diagnostics"
 	"go.ziradocs.com/core/v2/linter"
 	"go.ziradocs.com/core/v2/util"
+	"go.ziradocs.com/doclang/v2/internal/generator"
 	"go.ziradocs.com/doclang/v2/internal/pipeline"
 )
 
@@ -38,6 +39,7 @@ func NewBuildCommand(customRules []linter.Rule, rulePacks []linter.RulePack, ext
 		title              string // --title: el título del documento, diga lo que diga la fuente
 		defaultLang        string // --default-lang: idioma de un documento que no declara lang:
 		defaultPageSize    string // --default-page-size: papel de un documento sin page.size válido
+		houseStylePath     string // --house-style: JSON con el encabezado y el pie de la organización
 		logLevel           string
 		renderMode         string   // Global: "browser", "offline-assets", "offline-inline" (applies to all: PlantUML, Mermaid, Charts, Maps)
 		imageFormat        string   // "png" or "webp" (for offline modes)
@@ -101,6 +103,9 @@ Examples:
   # Letter paper for a file that declares no page size
   doclang build notes.md --format docx --default-page-size Letter
 
+  # Logo, header and footer of an organization on every page
+  doclang build report.md --format docx --house-style acme.json
+
   # Temporary copy of docs/guide.md: images and @include resolve from docs/
   doclang build /tmp/guide-unsaved.md --base-dir docs --format docx`,
 		Args: cobra.ExactArgs(1),
@@ -131,6 +136,22 @@ Examples:
 			pageSize, err := pipeline.ValidateDefaultPageSize(defaultPageSize)
 			if err != nil {
 				return fmt.Errorf("--default-page-size: %w", err)
+			}
+			// --house-style, igual: el archivo se lee y se valida también con
+			// --lint-only. El formato no, porque con --lint-only nadie lo elige.
+			var houseStyle *generator.HouseStyle
+			if cmd.Flags().Changed("house-style") {
+				if houseStylePath == "" {
+					return fmt.Errorf("--house-style: the path of the JSON file is empty")
+				}
+				if !lintOnly {
+					if err := pipeline.ValidateHouseStyleFormat(format); err != nil {
+						return err
+					}
+				}
+				if houseStyle, err = generator.ReadHouseStyle(houseStylePath); err != nil {
+					return fmt.Errorf("--house-style: %w", err)
+				}
 			}
 
 			// Validate input file
@@ -248,6 +269,7 @@ Examples:
 				SkipFieldUpdateOnOpen: !updateFieldsOnOpen,
 				EmbedFonts:            embedFonts,
 				DefaultPageSize:       pageSize,
+				HouseStyle:            houseStyle,
 				Title:                 title,
 				RenderMode:            renderMode,
 				ImageFormat:           imageFormat,
@@ -294,6 +316,11 @@ Examples:
 	cmd.Flags().StringVar(&defaultPageSize, "default-page-size", "", "PDF and DOCX only: paper size of a document that declares no page size in its front matter: A4 or Letter (case-insensitive). "+
 		"A recognized page: size in the front matter (page: Letter, page: {size: Letter}) wins over it; an unrecognized one falls back to this value with a warning. "+
 		"Without it such a document is A4, as always. Has no effect on html or markdown")
+	cmd.Flags().StringVar(&houseStylePath, "house-style", "", "PDF and DOCX only: JSON file with the page header and footer of an organization, combined with the document's own in every section. "+
+		"Its logo and its notice are on every page, even where the document declares another logo or a disabled header. "+
+		"Its texts, page numbers and borders are used where the document declares none. "+
+		"The logo follows the rules of the document's images (relative to the document, inside --asset-root), but a missing one is only a warning, also with --fail-on-unavailable. "+
+		"The JSON file itself can be anywhere. An unknown key, a wrong type or an unreadable file is an error. Not valid with --format html or markdown (see the README for the keys)")
 	cmd.Flags().StringVar(&logLevel, "log-level", "info", "Log level (debug, info, warn, error)")
 
 	// Rendering mode (applies globally to all interactive elements)
