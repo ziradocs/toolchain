@@ -58,17 +58,23 @@ func DocumentTitle(doc *ast.AST, sourcePath string) string {
 	if declaredTitle(doc.FrontMatter) {
 		return doc.FrontMatter.Title
 	}
-	for _, block := range doc.ContentBlocks {
-		if block.BlockType == "title" && block.Heading != "" {
-			if title := titleHeadingText(doc, block.Heading); strings.TrimSpace(title) != "" {
-				return title
-			}
-			break
-		}
+	if title := titleHeadingText(doc, firstHeading(doc)); strings.TrimSpace(title) != "" {
+		return title
 	}
 	if sourcePath != "" {
 		base := filepath.Base(sourcePath)
 		return strings.TrimSuffix(base, filepath.Ext(base))
+	}
+	return ""
+}
+
+// firstHeading es el primer `#` del nivel superior de doc, como se escribió, o
+// "" si no hay (ver DocumentTitle).
+func firstHeading(doc *ast.AST) string {
+	for _, block := range doc.ContentBlocks {
+		if block.BlockType == "title" && block.Heading != "" {
+			return block.Heading
+		}
 	}
 	return ""
 }

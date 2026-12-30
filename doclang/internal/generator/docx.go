@@ -361,6 +361,11 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	// HTML y el PDF, para que los tres repartan igual.
 	sectionAnchors := renderer.DocumentSectionAnchors(astDoc, true)
 	titlePlan := planDocumentTitle(astDoc, opts.Numbering, sectionAnchors, g.variables)
+	// La portada de --house-style decide su título (ver planCover).
+	cover := planCover(opts.HouseStyle, astDoc, opts.Numbering)
+	if cover != nil {
+		titlePlan = cover.plan
+	}
 
 	// El cuerpo, sin comentarios ni definiciones de ligas y con las ligas por
 	// referencia resueltas, como en el HTML.
@@ -368,7 +373,11 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	astDoc = g.links.Body(astDoc, renderer.HeadingHTML)
 
 	// Renderizar frontmatter (título del documento)
-	if err := g.renderFrontMatter(doc, astDoc.FrontMatter, titlePlan); err != nil {
+	if cover != nil {
+		if err := g.renderCover(doc, cover, cover.ownPage(opts.TOC)); err != nil {
+			return fmt.Errorf("error rendering cover: %w", err)
+		}
+	} else if err := g.renderFrontMatter(doc, astDoc.FrontMatter, titlePlan); err != nil {
 		return fmt.Errorf("error rendering frontmatter: %w", err)
 	}
 
@@ -392,8 +401,45 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	g.tocBreakAfter = false
 	if opts.TOC {
 		tocEntries := docxTOCEntriesToDepth(g.collectHeadings(astDoc, opts.Numbering), docxTOCDepth(opts.TOCDepth))
+		if cover != nil && len(tocEntries) > 0 {
+			if err := g.endCover(doc, 0, true); err != nil {
+				return fmt.Errorf("error adding page break: %w", err)
+			}
+		}
 		if err := g.renderTOC(doc, tocEntries, g.lang, g.style.TOCBreakAfter && len(astDoc.ContentBlocks) > 0); err != nil {
 			return fmt.Errorf("error rendering TOC: %w", err)
+		}
+	}
+
+	// Lo que sigue de la portada empieza hoja una sola vez, o va debajo si no
+	// tiene la suya (ver ownPage). Las secciones que no dibujan nada (la
+	// primera, si su encabezado se elevó y no traía más) se saltan con sus
+	// saltos: cada uno daría una hoja en blanco.
+	first := 0
+	if cover != nil {
+		first = cover.first
+		more, indexed := first < len(astDoc.ContentBlocks), len(g.tocEntries) > 0
+		newChrome := more && chromeOf[first] != chromeOf[0]
+		var err error
+		switch {
+		case newChrome:
+			// La sección de Word nueva ya empieza hoja.
+			g.tocBreakAfter = false
+			if !indexed {
+				err = g.endCover(doc, 0, false)
+			}
+			if err == nil {
+				err = g.startChromeSection(doc, chromes[chromeOf[first]], opts.Watermark)
+			}
+		case !indexed && more && !cover.ownPage(opts.TOC):
+			err = g.endCover(doc, g.coverBodySpace(cover.heading), false)
+		case !indexed:
+			err = g.endCover(doc, 0, more)
+		case !g.tocBreakAfter && opts.PageBreaks && more && first > 0:
+			err = g.endCover(doc, 0, true)
+		}
+		if err != nil {
+			return fmt.Errorf("error ending the cover: %w", err)
 		}
 	}
 
@@ -416,6 +462,12 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 		if i == titlePlan.hoistedBlock {
 			// El encabezado ya salió arriba, en el lugar del título.
 			title = ""
+		}
+		if i < first {
+			if numbered {
+				sectionNum++
+			}
+			continue
 		}
 		if err := g.renderSection(doc, block, title, num, sectionAnchors[i], i == len(astDoc.ContentBlocks)-1); err != nil {
 			return fmt.Errorf("error rendering section: %w", err)
@@ -587,36 +639,8 @@ func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatt
 		return nil
 	}
 
-	// Título principal
-	switch {
-	case plan.hoistedBlock >= 0:
-		// Sigue siendo el Heading1 de su sección (el panel de navegación y
-		// el TOC lo leen), con el tamaño y el peso del título.
-		// Sin la regla de h1: en el HTML el título elevado la pierde
-		// (.doc-title-block .doc-title).
-		if _, err := g.renderHeadingParagraph(doc, plan.headingText, plan.headingAnchor, g.style.TitleSize, cssTitleLineHeight, g.style.TitleBold, 0, g.parseTwips(g.style.H1SpaceAfter)/2); err != nil {
-			return err
-		}
-	case plan.omitTitle:
-		// El mismo texto sale más abajo como Heading1 de su sección.
-	case declaredTitle(fm):
-		// Un title: de puros espacios no se pinta: sería un párrafo en
-		// blanco (ver declaredTitle).
-		p, err := doc.AddParagraph()
-		if err != nil {
-			return err
-		}
-		if err := p.SetSpacingAfter(g.parseTwips(g.style.H1SpaceAfter) / 2); err != nil {
-			return fmt.Errorf("invalid spacing after: %w", err)
-		}
-		if err := g.setHeadingLineSpacing(p, cssTitleLineHeight, g.style.TitleSize); err != nil {
-			return err
-		}
-		// Markdown en línea y {{variables}}, como el <p class="doc-title">
-		// del HTML.
-		if err := g.renderHeadingSource(p, titleSource(fm.Title, g.links, g.variables), g.style.TitleSize, g.style.H1Color, g.style.TitleBold); err != nil {
-			return err
-		}
+	if err := g.renderDocumentTitle(doc, fm, plan, 0, g.parseTwips(g.style.H1SpaceAfter)/2); err != nil {
+		return err
 	}
 
 	// Autor y fecha en una línea, sin {{variables}} ni Markdown, como en el
@@ -658,6 +682,47 @@ func (g *DOCXGenerator) renderFrontMatter(doc domain.Document, fm *ast.FrontMatt
 		}
 	}
 
+	return nil
+}
+
+// renderDocumentTitle escribe el título, o el encabezado elevado a su lugar,
+// con before y after twips de aire.
+func (g *DOCXGenerator) renderDocumentTitle(doc domain.Document, fm *ast.FrontMatterNode, plan documentTitlePlan, before, after int) error {
+	switch {
+	case plan.hoistedBlock >= 0:
+		// Sigue siendo el Heading1 de su sección (el panel de navegación y
+		// el TOC lo leen), con el tamaño y el peso del título.
+		// Sin la regla de h1: en el HTML el título elevado la pierde
+		// (.doc-title-block .doc-title).
+		if _, err := g.renderHeadingParagraph(doc, plan.headingText, plan.headingAnchor, g.style.TitleSize, cssTitleLineHeight, g.style.TitleBold, before, after); err != nil {
+			return err
+		}
+	case plan.omitTitle:
+		// El mismo texto sale más abajo como Heading1 de su sección.
+	case declaredTitle(fm):
+		// Un title: de puros espacios no se pinta: sería un párrafo en
+		// blanco (ver declaredTitle).
+		p, err := doc.AddParagraph()
+		if err != nil {
+			return err
+		}
+		if before > 0 {
+			if err := p.SetSpacingBefore(before); err != nil {
+				return fmt.Errorf("invalid spacing before: %w", err)
+			}
+		}
+		if err := p.SetSpacingAfter(after); err != nil {
+			return fmt.Errorf("invalid spacing after: %w", err)
+		}
+		if err := g.setHeadingLineSpacing(p, cssTitleLineHeight, g.style.TitleSize); err != nil {
+			return err
+		}
+		// Markdown en línea y {{variables}}, como el <p class="doc-title">
+		// del HTML.
+		if err := g.renderHeadingSource(p, titleSource(fm.Title, g.links, g.variables), g.style.TitleSize, g.style.H1Color, g.style.TitleBold); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -933,10 +998,10 @@ func renderHeaderFooterZones(target docxParagraphAdder, text *ast.HeaderFooterTe
 // variables resuelve las variables del documento del autor dentro de
 // Format (p. ej. `{{company}}`) ANTES de tokenizar — code review sobre
 // este PR: Format es texto de front matter como cualquier otro, así que
-// debe pasar por el mismo ProcessVariables que renderHeaderFooterZones ya
-// aplica a header.text/footer.text. splitPageNumberFormat solo tokeniza
-// literalmente "{{current}}"/"{{total}}", que ProcessVariables deja
-// intactos porque no son claves del mapa de variables del documento.
+// debe sustituir variables igual que renderHeaderFooterZones con
+// header.text/footer.text. splitPageNumberFormat solo tokeniza
+// literalmente "{{current}}"/"{{total}}", que numberFormatText deja
+// intactos aunque el documento tenga variables con esos nombres.
 //
 // skipFieldUpdate escribe PAGE y NUMPAGES sin w:dirty para que Word abra sin
 // el aviso de actualizar campos (ver GeneratorOptions.SkipFieldUpdateOnOpen).
@@ -946,7 +1011,7 @@ func renderFooterPageNumbers(footer domain.Footer, config *ast.PageNumbersConfig
 	if format == "" {
 		format = "{{current}} / {{total}}"
 	}
-	format = renderer.ProcessVariables(format, variables)
+	format = numberFormatText(format, variables)
 
 	para, err := footer.AddParagraph()
 	if err != nil {
@@ -2778,17 +2843,8 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 	if err := table.SetWidth(domain.TableWidth{Type: domain.WidthDXA, Value: total}); err != nil {
 		return fmt.Errorf("invalid table width: %w", err)
 	}
-	border := domain.BorderStyle{Style: domain.BorderSingle, Width: 4, Color: g.parseColor(g.style.TableBorderColor)}
-	// La regla que cierra la tabla (--doclang-table-bottom-rule) es su borde
-	// de abajo, del grueso de la regla del encabezado.
-	bottom := border
-	if g.style.TableBottomRule != "" {
-		bottom = domain.BorderStyle{Style: domain.BorderSingle, Width: 12, Color: g.parseColor(g.style.TableBottomRule)}
-	}
-	if err := table.SetBorders(domain.TableLevelBorders{
-		Top: border, Left: border, Bottom: bottom, Right: border, InsideH: border, InsideV: border,
-	}); err != nil {
-		return fmt.Errorf("invalid table borders: %w", err)
+	if err := g.setTableBorders(table); err != nil {
+		return err
 	}
 
 	// Header row
@@ -2892,6 +2948,23 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 	}
 	g.lastTableSpacer = spacer
 
+	return nil
+}
+
+// setTableBorders pone los bordes finos del tema. La regla que cierra la tabla
+// (--doclang-table-bottom-rule) es su borde de abajo, del grueso de la regla
+// del encabezado.
+func (g *DOCXGenerator) setTableBorders(table domain.Table) error {
+	border := domain.BorderStyle{Style: domain.BorderSingle, Width: 4, Color: g.parseColor(g.style.TableBorderColor)}
+	bottom := border
+	if g.style.TableBottomRule != "" {
+		bottom = domain.BorderStyle{Style: domain.BorderSingle, Width: 12, Color: g.parseColor(g.style.TableBottomRule)}
+	}
+	if err := table.SetBorders(domain.TableLevelBorders{
+		Top: border, Left: border, Bottom: bottom, Right: border, InsideH: border, InsideV: border,
+	}); err != nil {
+		return fmt.Errorf("invalid table borders: %w", err)
+	}
 	return nil
 }
 

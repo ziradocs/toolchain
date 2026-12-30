@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"strings"
 	"unicode"
@@ -18,16 +19,18 @@ import (
 	"go.ziradocs.com/core/v2/renderer"
 )
 
-// Encabezado y pie de una organización (--house-style): se combinan con los
-// del documento sin tocar su fuente ni su AST. Solo para PDF y DOCX, que
-// comparten la combinación en planChromes.
+// Encabezado, pie y portada de una organización (--house-style): se combinan
+// con el documento sin tocar su fuente ni su AST. Solo para PDF y DOCX, que
+// comparten la combinación en planChromes y la portada en planCover.
 
 // HouseStyle es el JSON de --house-style. El logo y el aviso salen en todas
 // las hojas, declare lo que declare el documento; lo demás es lo que se usa
-// cuando el documento no lo declara (ver houseChrome).
+// cuando el documento no lo declara (ver houseChrome). La portada solo sale en
+// un documento que le da datos (ver planCover).
 type HouseStyle struct {
 	Header *HouseHeader `json:"header"`
 	Footer *HouseFooter `json:"footer"`
+	Cover  *HouseCover  `json:"cover"`
 }
 
 // HouseHeader es el encabezado de la organización.
@@ -53,6 +56,29 @@ type HousePageNumbers struct {
 	Format   string `json:"format"`
 	Position string `json:"position"`
 }
+
+// HouseCover es la portada de la organización. Sus textos llevan {{variables}}
+// del documento y se escriben como texto plano, sin Markdown. Border es la
+// línea bajo el título; su Position no aplica. Page dice si va en su propia
+// hoja: own (también vacío) siempre, y auto solo si el índice está prendido;
+// apagado, el contenido sigue debajo.
+type HouseCover struct {
+	Page     string            `json:"page"`
+	Eyebrow  string            `json:"eyebrow"`
+	Subtitle string            `json:"subtitle"`
+	Fields   []HouseCoverField `json:"fields"`
+	Summary  string            `json:"summary"`
+	Border   *ast.BorderConfig `json:"border"`
+}
+
+// HouseCoverField es un renglón de la tabla de datos de la portada.
+type HouseCoverField struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+}
+
+// houseCoverMaxFields es el tope de renglones: más que eso no es una portada.
+const houseCoverMaxFields = 20
 
 // houseStyleMaxBytes es el tope del archivo: son una docena de textos cortos.
 const houseStyleMaxBytes = 64 * 1024
@@ -119,10 +145,11 @@ func ParseHouseStyle(data []byte) (*HouseStyle, error) {
 }
 
 // houseShape es lo que se acepta en un lugar del JSON: un objeto con estos
-// fields o, sin ellos, un valor de tipo kind.
+// fields, un arreglo de items o, sin ninguno de los dos, un valor de tipo kind.
 type houseShape struct {
 	kind   string
 	fields map[string]houseShape
+	items  *houseShape
 }
 
 var houseStyleShape = func() houseShape {
@@ -132,6 +159,7 @@ var houseStyleShape = func() houseShape {
 	}
 	zones := object(map[string]houseShape{"left": text, "center": text, "right": text})
 	border := object(map[string]houseShape{"enabled": boolean, "color": text, "width": text, "style": text, "position": text})
+	field := object(map[string]houseShape{"label": text, "value": text})
 	return object(map[string]houseShape{
 		"header": object(map[string]houseShape{
 			"logo":   object(map[string]houseShape{"source": text, "alt": text, "height": text, "position": text}),
@@ -143,6 +171,14 @@ var houseStyleShape = func() houseShape {
 			"notice":       text,
 			"page_numbers": object(map[string]houseShape{"enabled": boolean, "format": text, "position": text}),
 			"border":       border,
+		}),
+		"cover": object(map[string]houseShape{
+			"page":     text,
+			"eyebrow":  text,
+			"subtitle": text,
+			"fields":   {kind: "an array", items: &field},
+			"summary":  text,
+			"border":   object(map[string]houseShape{"enabled": boolean, "color": text, "width": text, "style": text}),
 		}),
 	})
 }()
@@ -173,6 +209,15 @@ func checkHouseShape(d *json.Decoder, shape houseShape, path string) error {
 		}
 		return fmt.Errorf("%s: expected %s, got %s", path, shape.kind, got)
 	}
+	if shape.items != nil {
+		for i := 0; d.More(); i++ {
+			if err := checkHouseShape(d, *shape.items, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+				return err
+			}
+		}
+		_, err = d.Token()
+		return err
+	}
 	if shape.fields == nil {
 		return nil
 	}
@@ -200,17 +245,20 @@ func checkHouseShape(d *json.Decoder, shape houseShape, path string) error {
 	return err
 }
 
-// clean deja cada texto en una línea: un salto o un carácter de control se
-// cambia por un espacio, como en --title (en un w:t sería XML inválido).
+// oneLine deja s en una línea: un salto o un carácter de control se cambia por
+// un espacio, como en --title (en un w:t sería XML inválido).
+func oneLine(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, s))
+}
+
+// clean deja cada texto en una línea (oneLine).
 func (s *HouseStyle) clean() {
-	line := func(p *string) {
-		*p = strings.TrimSpace(strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
-				return ' '
-			}
-			return r
-		}, *p))
-	}
+	line := func(p *string) { *p = oneLine(*p) }
 	zones := func(t *ast.HeaderFooterText) {
 		if t != nil {
 			line(&t.Left)
@@ -229,6 +277,15 @@ func (s *HouseStyle) clean() {
 		line(&f.Notice)
 		if f.PageNumbers != nil {
 			line(&f.PageNumbers.Format)
+		}
+	}
+	if c := s.Cover; c != nil {
+		line(&c.Eyebrow)
+		line(&c.Subtitle)
+		line(&c.Summary)
+		for i := range c.Fields {
+			line(&c.Fields[i].Label)
+			line(&c.Fields[i].Value)
 		}
 	}
 }
@@ -286,6 +343,15 @@ func (s *HouseStyle) validate() error {
 		if err := border("footer.border", f.Border); err != nil {
 			return err
 		}
+	}
+	if c := s.Cover; c != nil {
+		if err := oneOf("cover.page", c.Page, "own", "auto"); err != nil {
+			return err
+		}
+		if err := c.validate(); err != nil {
+			return err
+		}
+		return border("cover.border", c.Border)
 	}
 	return nil
 }
@@ -487,13 +553,23 @@ func (h *houseChrome) footer(own *ast.FooterConfig, s chromeSettings) (footer *a
 	return out, "", true
 }
 
+// numberFormatText es format con las {{variables}} del documento. En el formato
+// de la numeración {{current}} y {{total}} son siempre los contadores, aunque el
+// documento tenga variables con esos nombres. No modifica variables.
+func numberFormatText(format string, variables map[string]interface{}) string {
+	variables = maps.Clone(variables)
+	delete(variables, "current")
+	delete(variables, "total")
+	return renderer.ProcessVariables(format, variables)
+}
+
 // pageNumberFormat es el formato de la numeración con sus {{variables}},
 // salvo {{current}} y {{total}}; "" si no hay o queda en blanco.
 func pageNumberFormat(n *ast.PageNumbersConfig, variables map[string]interface{}) string {
 	if n == nil || !n.Enabled {
 		return ""
 	}
-	format := renderer.ProcessVariables(firstNonBlank(n.Format, pdfDefaultNumberFormat), variables)
+	format := numberFormatText(firstNonBlank(n.Format, pdfDefaultNumberFormat), variables)
 	if strings.TrimSpace(format) == "" {
 		return ""
 	}

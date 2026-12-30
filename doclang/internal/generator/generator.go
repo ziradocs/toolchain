@@ -95,7 +95,7 @@ type GeneratorOptions struct {
 	// also read each section's header_footer_override. Markdown has no notion of a
 	// page, so it only passes the raw front matter through on round-trip.
 	HeaderFooter *ast.HeaderFooterConfig
-	// HouseStyle es el encabezado y el pie de la organización
+	// HouseStyle es el encabezado, el pie y la portada de la organización
 	// (--house-style), que se combinan con HeaderFooter en cada sección. nil
 	// deja los del documento. Solo afecta a PDF y DOCX. Ver house_style.go.
 	HouseStyle *HouseStyle

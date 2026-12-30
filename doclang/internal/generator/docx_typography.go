@@ -368,12 +368,18 @@ func applyThemeTypography(s *DOCXStyle, vars map[string]string, logger util.Logg
 	if _, set := vars["--doclang-toc-break-after"]; set {
 		s.TOCBreakAfter = false
 		if v, ok := themeCSSValue(vars, "--doclang-toc-break-after"); ok {
-			switch strings.ToLower(v) {
-			case "page", "always", "left", "right", "recto", "verso":
-				s.TOCBreakAfter = true
-			}
+			s.TOCBreakAfter = cssForcesPage(v)
 		}
 	}
+}
+
+// cssForcesPage dice si v, un break-after de CSS, empieza una hoja nueva.
+func cssForcesPage(v string) bool {
+	switch strings.ToLower(v) {
+	case "page", "always", "left", "right", "recto", "verso":
+		return true
+	}
+	return false
 }
 
 // resolveDOCXPageSize es el papel del DOCX en twips: page.size, o

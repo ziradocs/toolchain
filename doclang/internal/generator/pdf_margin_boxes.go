@@ -212,7 +212,7 @@ func pdfFooterZones(footer *ast.FooterConfig, variables map[string]interface{}) 
 		if z.number == "" {
 			z.number = pdfDefaultNumberFormat
 		}
-		z.number = renderer.ProcessVariables(z.number, variables)
+		z.number = numberFormatText(z.number, variables)
 		z.numberZone, z.numberStyle = zoneIndex(n.Position, zoneRight), n.Style
 	}
 	return z

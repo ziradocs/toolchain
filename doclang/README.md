@@ -733,12 +733,12 @@ turns into `inc/x.doclang` but which fails if opened as written.
 | `--asset-root` | *(`--base-dir`, else input file's dir)* | Same confinement for local image sources. Relative sources resolve from `--base-dir` (by default, the input file's directory); the root only bounds what can be read (e.g. `--asset-root ..` allows `../shared/b.png`). |
 | `--allow-remote-images` | off | Lets PDF and `--render-mode offline-*` HTML show `http(s)` images from the document. Off by default: those outputs are rendered on the machine that builds them, so a remote image in an untrusted document would make it fetch that URL. Without the flag such images are left as a marker with a warning, and the page's CSP only allows `data:` and same-origin images. Browser-mode HTML is unaffected (the reader's browser loads the image), and DOCX never downloads images. |
 | `--fail-on-unavailable` | off | Exit with an error, and write no output, if anything would be left as a "not available" marker: an image that is missing, outside `--asset-root` or remote and not fetched, or a diagram, chart, map, equation or media item that could not be drawn (no Chromium, no network, a server error). The message lists each item with its line and type. A previous output with the same name is removed; with `--render-mode offline-assets` files already written under `assets/` stay. Browser-mode HTML resolves almost nothing at build time, so almost nothing can be missing there. A header logo that is missing or can't be used counts wherever an enabled header would draw it: DOCX, PDF and HTML page-view; the logo of `--house-style` doesn't count, it is only a warning. A map whose tiles mostly failed to download counts as not available. Not valid with `--format markdown`. |
-| `--house-style` | — | PDF and DOCX only: JSON file with the page header and footer of an organization, combined with the document's own. See [House style](#house-style). |
+| `--house-style` | — | PDF and DOCX only: JSON file with the page header, footer and cover of an organization, combined with the document's own. See [House style](#house-style). |
 | `--max-size` | 10 MB | Input size cap. Also settable via `DOCLANG_MAX_SIZE`. |
 
 ### House style
 
-`--house-style <file.json>` gives PDF and DOCX the page header and footer of an organization
+`--house-style <file.json>` gives PDF and DOCX the page header, footer and cover of an organization
 without editing the document. `--format html` and `markdown` reject it.
 
 ```json
@@ -753,11 +753,23 @@ without editing the document. `--format html` and `markdown` reject it.
     "notice": "Confidential. Do not share outside Example Inc.",
     "page_numbers": { "enabled": true, "format": "Page {{current}} of {{total}}", "position": "right" },
     "border": { "enabled": true, "position": "top" }
+  },
+  "cover": {
+    "page": "own",
+    "eyebrow": "{{kind}}",
+    "subtitle": "{{subtitle}}",
+    "fields": [
+      { "label": "Client", "value": "{{client}}" },
+      { "label": "Date", "value": "{{date}}" }
+    ],
+    "summary": "{{summary}}",
+    "border": { "enabled": true, "color": "#CBD5E1", "width": "1px", "style": "solid" }
   }
 }
 ```
 
-Every key is optional except `logo.source` inside a `logo`. The keys mean the same as in the
+Every key is optional except `logo.source` inside a `logo`, and `label` and `value` in a field of
+the [cover](#cover). The keys of `header` and `footer` mean the same as in the
 `header:` and `footer:` front matter; `notice` exists only here. As there, `page_numbers` and
 `border` need `"enabled": true` to be drawn. An unknown or repeated key, a value of the wrong
 type or that isn't understood, and a file that can't be read or is over 64 KB are errors, and
@@ -794,6 +806,43 @@ It is combined with what the document declares, section by section:
   isn't content of the document), and an enabled header of the document draws its own logo.
 - A text of the organization, or its `notice`, that doesn't fit in 6 lines is cut, with a warning.
   The document's texts are cut only in PDF: in DOCX they are always complete.
+
+#### Cover
+
+`cover` draws, before the table of contents, `eyebrow`, the title, `subtitle`, a line (`border`), a
+table with the `fields` (up to 20) and `summary`. Its page has the header and the footer of the
+first section, with what `layout_defaults.title` says for it. The document gives the data in its front matter:
+
+```yaml
+title: Network renewal
+date: January 12, 2027
+variables:
+  kind: Proposal
+  client: Example Client
+```
+
+- **When there is one.** Only if the document gives a value, in its `variables:`, to at least one
+  variable that the cover uses. `title`, `author`, `date` and `theme` don't count. Otherwise the
+  output is the same as without the key, and a document without front matter never has a cover.
+- **Missing data.** A text or a field that uses a variable without a value (missing, blank, a list
+  or a map) is left out, with no warning: `Version {{version}}` too. One without variables is drawn
+  whenever there is a cover.
+- The texts are plain text: Markdown and HTML in them, or in the values, are printed as written, a
+  value that contains `{{...}}` isn't expanded, and line breaks become spaces. In the file, double
+  braces that aren't a variable, like `{{ client }}` or `{{client}`, are an error. `{{title}}` is the
+  title of the document: `--title`, else the front matter's, else the first `#`. Without any of them
+  it has no value; unlike in the header, the file name doesn't count.
+- **Title.** The one the document has without a cover, and the same first `#` moves up. If there is
+  content before that heading, the title is on the cover and the heading stays in its place.
+  Without a `title:`, the cover uses the first `#`; the file name is never drawn.
+- The line with the author and the date has only what the cover doesn't already say through
+  `{{author}}` or `{{date}}`.
+- **Page.** With `"page": "own"`, the default, the cover has a page of its own. With `"auto"` it
+  has one only if the table of contents is on, even if no heading goes in it. If it is off
+  (`toc: false` in the front matter, or `--toc=false`) the content follows below, on the same page,
+  for short documents like a quote or a memo; a section with another header or footer still starts
+  a new page.
+- One list of `fields` can serve every kind of document: each one draws only those it has data for.
 
 ### Interactive elements
 
