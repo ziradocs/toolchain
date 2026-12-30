@@ -278,3 +278,60 @@ func TestBuild_HouseStyleEnabled(t *testing.T) {
 		checkHouseMarks(t, "pdf, "+tt.name+" body", pages[len(pages)-1], tt.body)
 	}
 }
+
+// TestBuild_HouseStyleCover: la portada sale con los datos del documento,
+// antes del índice, y toc: false quita el índice.
+func TestBuild_HouseStyleCover(t *testing.T) {
+	house := houseFile(t, `{"cover":{"eyebrow":"{{tipo}}","fields":[{"label":"Cliente","value":"{{cliente}}"},{"label":"Título","value":"{{title}}"},{"label":"Desde","value":"{{desde}}"}]}}`)
+	body := func(front string, args ...string) string {
+		dir := t.TempDir()
+		doc := filepath.Join(dir, "doc.doclang")
+		if err := os.WriteFile(doc, []byte(front+houseDoc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := NewBuildCommand(nil, nil, nil, nil, nil)
+		cmd.SetArgs(append([]string{doc, "--format", "docx", "--output", dir, "--log-level", "error"}, args...))
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		return readDOCXParts(t, filepath.Join(dir, "doc.docx"))["word/document.xml"]
+	}
+	const front = "---\nmode: flex\ntitle: Otro\nvariables:\n  cliente: Valle Alto\n  desde: 2027-01-12\n---\n\n"
+	noTOC := strings.Replace(front, "title:", "toc: false\ntitle:", 1)
+
+	out := body(front, "--house-style", house, "--title", "Informe {{cliente}}")
+	cover, rest, ok := strings.Cut(out, `<w:br w:type="page"`)
+	if !ok || !strings.Contains(cover, ">Valle Alto<") || !strings.Contains(cover, ">Informe {{cliente}}<") || !strings.Contains(cover, ">2027-01-12<") {
+		t.Errorf("cover: %s", cover)
+	}
+	if strings.Contains(cover, "TOC ") || !strings.Contains(rest, "TOC ") {
+		t.Error("the table of contents must be after the cover")
+	}
+	if out := body(noTOC, "--house-style", house); strings.Contains(out, "TOC ") || !strings.Contains(out, ">Valle Alto<") {
+		t.Error("toc: false must leave the cover without a table of contents")
+	}
+	// Con page: auto manda si el documento sale con índice: --toc le gana al
+	// front matter y, sin decir nada, un documento con front matter lo lleva.
+	auto := houseFile(t, `{"cover":{"page":"auto","eyebrow":"{{cliente}}"}}`)
+	for _, tt := range []struct {
+		front   string
+		args    []string
+		ownPage bool
+	}{
+		{front, nil, true},
+		{noTOC, nil, false},
+		{noTOC, []string{"--toc"}, true},
+		{front, []string{"--toc=false"}, false},
+	} {
+		out := body(tt.front, append(tt.args, "--house-style", auto)...)
+		if strings.Contains(out, `<w:br w:type="page"`) != tt.ownPage || strings.Contains(out, "TOC ") != tt.ownPage {
+			t.Errorf("page: auto, %v: want its own page %v", tt.args, tt.ownPage)
+		}
+	}
+	for _, front := range []string{"", "---\ntitle: Otro\n---\n\n"} {
+		if body(front, "--house-style", house) != body(front) {
+			t.Errorf("the document without data changed: %q", front)
+		}
+	}
+}

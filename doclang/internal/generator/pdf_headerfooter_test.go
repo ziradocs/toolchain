@@ -59,9 +59,8 @@ func TestBuildPDFHeaderTemplate_ZonesEscapeHTML(t *testing.T) {
 
 // TestBuildPDFFooterTemplate_PageNumbersFormat cubre la sustitución de
 // {{current}}/{{total}} por las clases especiales de Chromium (no por
-// ProcessVariables — {{current}}/{{total}} nunca son claves del mapa de
-// variables del documento, así que ProcessVariables los deja intactos
-// para este segundo paso), y que Position decide a qué zona se suma la
+// las variables del documento: numberFormatText deja {{current}}/{{total}}
+// intactos para este segundo paso), y que Position decide a qué zona se suma la
 // numeración.
 func TestBuildPDFFooterTemplate_PageNumbersFormat(t *testing.T) {
 	footer := &ast.FooterConfig{

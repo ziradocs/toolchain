@@ -351,6 +351,58 @@ func TestDOCX_HouseStyle_NumberTitle(t *testing.T) {
 	}
 }
 
+// pageCounterCases son las rutas que dibujan un número de página: con y sin la
+// casa, con y sin texto en el pie, y con la caja de márgenes del PDF o sin ella.
+var pageCounterCases = []struct{ name, house, front string }{
+	{"house", `{"header":{"text":{"right":"Suma {{total}} {{current}}"}},"footer":{"text":{"left":"Pie"},"page_numbers":{"enabled":true,"format":"Página {{current}} de {{total}}, {{cliente}}"}}}`, ""},
+	{"number alone", "", "header: {enabled: true, text: {right: 'Suma {{total}} {{current}}'}}\nfooter: {enabled: true, page_numbers: {enabled: true, format: 'Página {{current}} de {{total}}, {{cliente}}'}}\n"},
+	{"row with a border", "", "header: {enabled: true, text: {right: 'Suma {{total}} {{current}}'}}\nfooter: {enabled: true, border: {enabled: true}, text: {left: Pie}, page_numbers: {enabled: true, format: 'Página {{current}} de {{total}}, {{cliente}}'}}\n"},
+}
+
+func pageCounterDoc(t *testing.T, front string) *ast.AST {
+	t.Helper()
+	return coverDoc(t, "variables: {total: '48,000', current: hoy, cliente: Ana}\n"+strings.TrimSpace(front), "Importe {{total}} {{current}}.\n")
+}
+
+// TestDOCX_PageNumberCounters: en el formato del número {{current}} y {{total}}
+// son los contadores aunque el documento tenga variables con esos nombres; en
+// el encabezado y en el cuerpo son las variables.
+func TestDOCX_PageNumberCounters(t *testing.T) {
+	for _, tt := range pageCounterCases {
+		doc := pageCounterDoc(t, tt.front)
+		parts, _ := houseDOCX(t, doc, tt.house, GeneratorOptions{HeaderFooter: doc.FrontMatter.HeaderFooter})
+		if got := chromeText(sectionHeaders(t, parts, "footer")[0]); !strings.HasSuffix(got, "Página [PAGE] de [NUMPAGES], Ana") {
+			t.Errorf("%s: footer %q", tt.name, got)
+		}
+		if got := chromeText(sectionHeaders(t, parts, "header")[0]); got != "Suma 48,000 hoy" {
+			t.Errorf("%s: header %q", tt.name, got)
+		}
+		if got := chromeText(parts["word/document.xml"]); !strings.Contains(got, "Importe 48,000 hoy.") {
+			t.Errorf("%s: body %q", tt.name, got)
+		}
+		if doc.FrontMatter.Variables["total"] != "48,000" {
+			t.Errorf("%s: the variables of the document changed", tt.name)
+		}
+	}
+}
+
+// TestPDF_PageNumberCounters (Chromium real): lo mismo en el PDF.
+func TestPDF_PageNumberCounters(t *testing.T) {
+	for _, tt := range pageCounterCases {
+		doc := pageCounterDoc(t, tt.front)
+		opts := GeneratorOptions{HeaderFooter: doc.FrontMatter.HeaderFooter}
+		if tt.house != "" {
+			opts.HouseStyle = parseHouse(t, tt.house)
+		}
+		pages, _ := pdfPagesText(t, doc, opts)
+		for _, want := range []string{"Página 1 de 1, Ana", "Suma 48,000 hoy", "Importe 48,000 hoy."} {
+			if !strings.Contains(pages[0], want) {
+				t.Errorf("%s: no %q in %q", tt.name, want, pages[0])
+			}
+		}
+	}
+}
+
 func TestDOCX_HouseStyle_LogoAtRight(t *testing.T) {
 	parts, _ := houseDOCX(t, parseInline(t, coverSource), `{"header":{"logo":{"source":"logo.png","position":"right"},"text":{"left":"L","right":"R"}}}`, GeneratorOptions{})
 	header := sectionHeaders(t, parts, "header")[0]

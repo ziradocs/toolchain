@@ -39,7 +39,7 @@ func NewBuildCommand(customRules []linter.Rule, rulePacks []linter.RulePack, ext
 		title              string // --title: el título del documento, diga lo que diga la fuente
 		defaultLang        string // --default-lang: idioma de un documento que no declara lang:
 		defaultPageSize    string // --default-page-size: papel de un documento sin page.size válido
-		houseStylePath     string // --house-style: JSON con el encabezado y el pie de la organización
+		houseStylePath     string // --house-style: JSON con el encabezado, el pie y la portada de la organización
 		logLevel           string
 		renderMode         string   // Global: "browser", "offline-assets", "offline-inline" (applies to all: PlantUML, Mermaid, Charts, Maps)
 		imageFormat        string   // "png" or "webp" (for offline modes)
@@ -316,9 +316,10 @@ Examples:
 	cmd.Flags().StringVar(&defaultPageSize, "default-page-size", "", "PDF and DOCX only: paper size of a document that declares no page size in its front matter: A4 or Letter (case-insensitive). "+
 		"A recognized page: size in the front matter (page: Letter, page: {size: Letter}) wins over it; an unrecognized one falls back to this value with a warning. "+
 		"Without it such a document is A4, as always. Has no effect on html or markdown")
-	cmd.Flags().StringVar(&houseStylePath, "house-style", "", "PDF and DOCX only: JSON file with the page header and footer of an organization, combined with the document's own in every section. "+
+	cmd.Flags().StringVar(&houseStylePath, "house-style", "", "PDF and DOCX only: JSON file with the page header, footer and cover of an organization. The header and the footer are combined with the document's own in every section. "+
 		"Its logo and its notice are on every page, even where the document declares another logo or a disabled header. "+
 		"Its texts, page numbers and borders are used where the document declares none. "+
+		"The cover is drawn only in a document whose variables: give a value to one that the cover uses. "+
 		"The logo follows the rules of the document's images (relative to the document, inside --asset-root), but a missing one is only a warning, also with --fail-on-unavailable. "+
 		"The JSON file itself can be anywhere. An unknown key, a wrong type or an unreadable file is an error. Not valid with --format html or markdown (see the README for the keys)")
 	cmd.Flags().StringVar(&logLevel, "log-level", "info", "Log level (debug, info, warn, error)")

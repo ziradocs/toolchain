@@ -132,7 +132,8 @@ be in this list too — see below, all three are now recognized.)
   no notion of depth outside HTML/PDF.
 - Resolution order: **`--toc`/`--toc=false` CLI flag > frontmatter
   `toc.enabled` > default (`true` when frontmatter is present)** — same
-  three-level pattern as `numbering`/`theme`.
+  three-level pattern as `numbering`/`theme`. So `toc: false` removes the
+  table of contents from a document.
 - `toc.depth` (int, 1-6, default `3`) has **no CLI flag equivalent** —
   `--toc` only talks about enabled/disabled — so it always resolves from
   frontmatter, independent of whether `--toc`/`--numbering` were passed on
@@ -368,8 +369,12 @@ hit a real limit of their own backend:
   document: its logo and notice are on every page, and its texts, page numbers
   and borders are used where the document declares none. Only with this option,
   a `header:` or `footer:` without the `enabled` key counts as enabled: write
-  `enabled: false` to turn off its texts and page number. The file format and
-  the rules are in doclang's README, "House style".
+  `enabled: false` to turn off its texts and page number. It can also add a
+  cover page with a table of data, only in a document whose `variables:` give
+  a value to one of the variables the cover uses (`client: Example Client` for
+  `{{client}}`). In a file with `"page": "auto"`, `toc: false` also puts the
+  content below that table, on the same page. The file format and the rules
+  are in doclang's README, "House style".
 - **Markdown.** No page concept exists, so `header:`/`footer:`/
   `layout_defaults:` are round-tripped back into the front matter verbatim
   (so a build → re-parse cycle doesn't lose them) but nothing is rendered
