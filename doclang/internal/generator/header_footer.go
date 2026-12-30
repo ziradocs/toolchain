@@ -126,9 +126,16 @@ type chromeKey[L comparable] struct {
 // índice). load lee un logo; se llama una vez por archivo y alto, y solo con
 // los que alguna sección dibuja.
 func planChromes[L comparable](doc *ast.AST, hf *ast.HeaderFooterConfig, s chromeSettings, load func(*ast.LogoConfig) *L) (plans []chromePlan[L], of []int) {
-	loaded := map[ast.LogoConfig]*L{}
-	loadKey := func(logo *ast.LogoConfig) ast.LogoConfig {
-		return ast.LogoConfig{Source: logo.Source, Height: logo.Height}
+	// house: si falta el logo de la organización solo hay un aviso, y si falta
+	// el del documento cuenta para FailOnUnavailable. Aunque sean el mismo
+	// archivo, el fallo de uno no vale por el del otro.
+	type logoKey struct {
+		source, height string
+		house          bool
+	}
+	loaded := map[logoKey]*L{}
+	loadKey := func(logo *ast.LogoConfig) logoKey {
+		return logoKey{logo.Source, logo.Height, s.house.isLogo(logo)}
 	}
 	loadOnce := func(logo *ast.LogoConfig) *L {
 		if resolvesBlank(logo.Source, s.variables) {

@@ -504,6 +504,33 @@ func TestHouseStyle_MissingLogo(t *testing.T) {
 	}
 }
 
+// TestHouseStyle_MissingSharedLogo: si el documento pide el mismo logo que la
+// organización y falta, FailOnUnavailable detiene el build por el del documento.
+func TestHouseStyle_MissingSharedLogo(t *testing.T) {
+	root, _ := headerLogoFixture(t)
+	for _, format := range []string{"docx", "pdf"} {
+		if format == "pdf" && testing.Short() {
+			continue
+		}
+		t.Run(format, func(t *testing.T) {
+			house := parseHouse(t, strings.Replace(houseFull, "logo.png", "falta.png", 1))
+			own := logoConfig("falta.png")
+			own.Header.Logo.Height = house.Header.Logo.Height
+			opts := GeneratorOptions{
+				Format: format, AssetRoot: root, SourceDir: root, FailOnUnavailable: true, ChromiumPath: os.Getenv("ZIRADOCS_TEST_CHROMIUM_PATH"),
+				HouseStyle: house, HeaderFooter: own,
+			}
+			err := New(newTestLogger()).Generate(parseInline(t, coverSource), filepath.Join(t.TempDir(), "out."+format), opts)
+			if err != nil && strings.Contains(err.Error(), "hromium") {
+				t.Skipf("no Chromium: %v", err)
+			}
+			if err == nil || !strings.Contains(err.Error(), "falta.png") {
+				t.Errorf("error %v, want the document's logo", err)
+			}
+		})
+	}
+}
+
 // TestHouseStyle_LogoFallback: qué logo, texto y línea quedan en cada sección
 // si el de la organización no se puede usar.
 func TestHouseStyle_LogoFallback(t *testing.T) {
@@ -525,6 +552,7 @@ func TestHouseStyle_LogoFallback(t *testing.T) {
 		{"cada sección, el suyo", "falta.png", own("doc.png"), own("otro.png"), []string{"doc.png line", "otro.png line"}, "falta.png doc.png otro.png", false},
 		{"encabezado apagado", "falta.png", &ast.HeaderConfig{Logo: &ast.LogoConfig{Source: "doc.png"}}, nil, []string{"-", "-"}, "falta.png", false},
 		{"tampoco el del documento", "falta.png", own("falta2.png"), nil, []string{"-", "-"}, "falta.png falta2.png", false},
+		{"el mismo archivo que el del documento", "falta.png", own("falta.png"), nil, []string{"-", "-"}, "falta.png falta.png", false},
 		{"sin logo propio ni textos", "falta.png", nil, nil, []string{"-", "-"}, "falta.png", false},
 		{"sin logo propio, con textos", "falta.png", &ast.HeaderConfig{Enabled: true, Text: &ast.HeaderFooterText{Left: "L"}}, nil, []string{"- line", "- line"}, "falta.png", false},
 		{"el global no se dibuja", "falta.png", own("doc.png"), own("otro.png"), []string{"otro.png line", "otro.png line"}, "falta.png otro.png", true},
