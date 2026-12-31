@@ -2877,6 +2877,13 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 		if err != nil {
 			continue
 		}
+		// El encabezado pasa a la hoja siguiente con la primera fila de datos.
+		// Solo al pie de la hoja, LibreOffice no dibuja las filas que siguen.
+		if len(elem.Rows) > 0 {
+			if err := p.SetKeepNext(true); err != nil {
+				return fmt.Errorf("invalid keep with next: %w", err)
+			}
+		}
 
 		// El encabezado lleva Markdown en línea, como las celdas y como el
 		// <th> del HTML: antes "**Nombre**" salía con los asteriscos. La
@@ -2904,7 +2911,12 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 		if err != nil {
 			continue
 		}
-		_ = dataRow.SetCantSplit(true)
+		// La primera fila sí puede partirse: con el encabezado y esa fila al
+		// pie de la hoja y las dos indivisibles, LibreOffice no dibuja las
+		// filas que siguen.
+		if i > 0 || headerRows == 0 {
+			_ = dataRow.SetCantSplit(true)
+		}
 		striped := g.style.TableStripeEnabled && g.style.TableStripeBg != "" && i%2 == 1
 
 		for j := 0; j < numCols; j++ {

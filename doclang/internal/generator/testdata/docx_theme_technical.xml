@@ -131,6 +131,7 @@
           </w:tcPr>
           <w:p>
             <w:pPr>
+              <w:keepNext></w:keepNext>
               <w:spacing w:before="80" w:after="80"></w:spacing>
               <w:ind w:left="60" w:right="60"></w:ind>
             </w:pPr>
@@ -155,6 +156,7 @@
           </w:tcPr>
           <w:p>
             <w:pPr>
+              <w:keepNext></w:keepNext>
               <w:spacing w:before="80" w:after="80"></w:spacing>
               <w:ind w:left="60" w:right="60"></w:ind>
               <w:jc w:val="center"></w:jc>
@@ -180,6 +182,7 @@
           </w:tcPr>
           <w:p>
             <w:pPr>
+              <w:keepNext></w:keepNext>
               <w:spacing w:before="80" w:after="80"></w:spacing>
               <w:ind w:left="60" w:right="60"></w:ind>
               <w:jc w:val="right"></w:jc>
@@ -196,9 +199,6 @@
         </w:tc>
       </w:tr>
       <w:tr>
-        <w:trPr>
-          <w:cantSplit></w:cantSplit>
-        </w:trPr>
         <w:tc>
           <w:tcPr>
             <w:tcW w:type="dxa" w:w="3772"></w:tcW>
