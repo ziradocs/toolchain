@@ -57,6 +57,14 @@ CI (`.github/workflows/schema-drift.yml`) runs this regeneration on every PR tha
 
 The package's `MAJOR.MINOR` tracks `schemaVersion`'s `MAJOR.MINOR` 1:1 (CI fails if they drift — see `schema-drift.yml`). `PATCH` is free to diverge for packaging-only releases (e.g. fixing `package.json` metadata) that don't touch the generated types.
 
+### 2.28.0
+
+- **Opt-in**: hard line breaks in presentations. With `hard-breaks-v1` declared in
+  the source, a `<br>` in `TextElement.content` (not `isRawHTML`) or
+  `PointItem.content` is a line break, `\<br>` is that text, and `contentHTML`
+  carries the `<br>`. No field is added. The capability is emitted only when there
+  is a `<br>` to read; without it a `<br>` is text, as before.
+
 ### 2.27.0
 
 - **Opt-in**: `MathElement.image`, an already-rendered image of the equation

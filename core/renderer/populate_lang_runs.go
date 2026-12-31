@@ -96,6 +96,7 @@ func PopulateLangRunsWithOptions(doc *ast.AST, variables map[string]interface{},
 	if opts.LiteralCode {
 		variables = withLiteralCode(withDocument(variables, inline.Read(doc)))
 	}
+	variables = withHardBreaks(variables, doc)
 	for i := range doc.ContentBlocks {
 		populateContentBlockLangRuns(&doc.ContentBlocks[i], variables)
 	}
@@ -136,7 +137,11 @@ func populateElementLangRuns(element ast.Element, variables map[string]interface
 			// El mismo HTML que se emite, con las {{variables}} ya resueltas.
 			content = HeadingContentHTML(elem, variables)
 		}
-		elem.LangRuns, elem.DiscardedLangRuns = extractLangRuns(content, elem.IsRawHTML, variables)
+		if !elem.IsRawHTML {
+			elem.LangRuns, elem.DiscardedLangRuns = paragraphLangRuns(content, variables)
+			break
+		}
+		elem.LangRuns, elem.DiscardedLangRuns = extractLangRuns(content, true, variables)
 	case *ast.HeadingElement:
 		// Se deriva del HTML del encabezado, igual que su forma legada, para
 		// que las dos formas reporten exactamente los mismos runs.
@@ -173,7 +178,7 @@ func populateElementLangRuns(element ast.Element, variables map[string]interface
 	case *ast.SpecialBlockElement:
 		elem.LangRuns, elem.DiscardedLangRuns = extractLangRunsFromMarkdownIn(elem.Content, variables, layoutLists)
 		for _, nested := range elem.Elements {
-			populateElementLangRuns(nested, variables)
+			populateElementLangRuns(nested, withoutHardBreaks(variables))
 		}
 
 	case *ast.GridElement:
@@ -192,7 +197,7 @@ func populateColumnLangRuns(col *ast.ColumnElement, variables map[string]interfa
 }
 
 func populatePointItemLangRuns(item *ast.PointItem, variables map[string]interface{}) {
-	item.LangRuns, item.DiscardedLangRuns = extractLangRuns(item.Content, false, variables)
+	item.LangRuns, item.DiscardedLangRuns = paragraphLangRuns(item.Content, variables)
 	for i := range item.SubPoints {
 		populatePointItemLangRuns(&item.SubPoints[i], variables)
 	}

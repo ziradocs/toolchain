@@ -133,7 +133,13 @@ import "go.ziradocs.com/core/v2/diagnostics"
 // draws the image instead of typesetting the LaTeX. It has no source syntax:
 // it is set by an external filter that pre-renders equations. An equation
 // without image emits no image and keeps the lower version.
-const SchemaVersion = "2.27.0"
+// 2.28.0: hard line breaks in presentations (hard-breaks-v1). It adds no
+// field: when the source declares the capability, a `<br>` in the content of a
+// TextElement (not isRawHTML) or a PointItem is a line break instead of text,
+// `\<br>` is the literal text, and contentHTML carries the <br>. Without the
+// declaration, or with no `<br>` to read, the document keeps the lower
+// version and its meaning.
+const SchemaVersion = "2.28.0"
 
 const PreviousSchemaVersion = "2.13.0"
 const LegacySchemaVersion = "2.14.0"
@@ -163,6 +169,8 @@ const ImageTitleSchemaVersion = "2.26.0"
 const ImageTitleCapability = "image-title-v1"
 const MathImageSchemaVersion = "2.27.0"
 const MathImageCapability = "math-image-v1"
+const HardBreaksSchemaVersion = "2.28.0"
+const HardBreaksCapability = "hard-breaks-v1"
 const MaxListStart int64 = 9007199254740991
 
 // Node representa un nodo base en el AST

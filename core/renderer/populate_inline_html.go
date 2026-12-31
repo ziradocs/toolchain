@@ -76,6 +76,7 @@ func PopulateInlineHTMLWithOptions(doc *ast.AST, variables map[string]interface{
 	if opts.LiteralCode {
 		variables = withLiteralCode(withDocument(variables, inline.Read(doc)))
 	}
+	variables = withHardBreaks(variables, doc)
 	blockLine := BlockTitleHTML
 	if opts.PlainBlockTitles && !isDocument(variables) {
 		blockLine = proseLineVariablesSecure
@@ -161,7 +162,7 @@ func populateContentBlockHTML(block *ast.ContentBlock, variables map[string]inte
 		if t, ok := elem.(*ast.TextElement); ok && !t.IsRawHTML {
 			if paragraphs := footnote.Paragraphs(t.Content); paragraphs != nil {
 				for i := range paragraphs {
-					paragraphs[i] = ProcessTextWithVariablesAndMarkdownSecure(paragraphs[i], variables)
+					paragraphs[i] = paragraphHTML(paragraphs[i], variables)
 				}
 				t.ContentHTML = strings.Join(paragraphs, "<br><br>")
 			}
@@ -189,7 +190,7 @@ func populateElementHTML(element ast.Element, variables map[string]interface{}) 
 		if elem.IsRawHTML {
 			elem.ContentHTML = HeadingContentHTML(elem, variables)
 		} else {
-			elem.ContentHTML = ProcessTextWithVariablesAndMarkdownSecure(elem.Content, variables)
+			elem.ContentHTML = paragraphHTML(elem.Content, variables)
 		}
 
 	case *ast.HeadingElement:
@@ -260,7 +261,7 @@ func populateElementHTML(element ast.Element, variables map[string]interface{}) 
 		elem.TitleHTML = ProcessTextWithVariablesAndMarkdownSecure(elem.Title, variables)
 		elem.ContentHTML = ProcessTextWithVariablesAndMarkdownSecure(elem.Content, variables)
 		for _, nested := range elem.Elements {
-			populateElementHTML(nested, variables)
+			populateElementHTML(nested, withoutHardBreaks(variables))
 		}
 
 	case *ast.GridElement:
@@ -320,7 +321,7 @@ func populateColumnHTML(col *ast.ColumnElement, variables map[string]interface{}
 }
 
 func populatePointItemHTML(item *ast.PointItem, variables map[string]interface{}) {
-	item.ContentHTML = ProcessTextWithVariablesAndMarkdownSecure(item.Content, variables)
+	item.ContentHTML = paragraphHTML(item.Content, variables)
 	for i := range item.SubPoints {
 		populatePointItemHTML(&item.SubPoints[i], variables)
 	}

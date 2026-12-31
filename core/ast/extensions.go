@@ -40,6 +40,7 @@ var extensions = []extension{
 	{TableAlignCapability, TableAlignSchemaVersion, UsesTableAlign},
 	{ImageTitleCapability, ImageTitleSchemaVersion, UsesImageTitle},
 	{MathImageCapability, MathImageSchemaVersion, UsesMathImage},
+	{HardBreaksCapability, HardBreaksSchemaVersion, UsesHardBreaks},
 }
 
 // UsesMathImage reporta si alguna fórmula lleva un render ya hecho.
@@ -289,6 +290,7 @@ func describeUsed(caps []string) string {
 		TableAlignCapability:      "table column alignment",
 		ImageTitleCapability:      "image titles",
 		MathImageCapability:       "pre-rendered equations",
+		HardBreaksCapability:      "hard line breaks",
 	}
 	parts := make([]string, len(caps))
 	for i, c := range caps {

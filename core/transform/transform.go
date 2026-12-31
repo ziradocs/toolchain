@@ -70,6 +70,7 @@ func RunBuiltins(doc *ast.AST, builtins []Transform) (*ast.AST, error) {
 		hadHeadings := ast.UsesTypedHeadings(doc)
 		hadStarts := ast.UsesListStart(doc)
 		hadMathSource := ast.UsesMathSource(doc)
+		hadHardBreaks := ast.UsesHardBreaks(doc)
 		var err error
 		doc, err = t(doc)
 		if err != nil {
@@ -86,6 +87,9 @@ func RunBuiltins(doc *ast.AST, builtins []Transform) (*ast.AST, error) {
 		}
 		if hadMathSource && !ast.UsesMathSource(doc) && hasMathElement(doc) {
 			return nil, fmt.Errorf("built-in transform #%d removed math-source-v1", i)
+		}
+		if hadHardBreaks && !ast.UsesHardBreaks(doc) && ast.HasHardBreakSyntax(doc) {
+			return nil, fmt.Errorf("built-in transform #%d removed hard-breaks-v1", i)
 		}
 		if hadHeadings && !ast.UsesTypedHeadings(doc) {
 			return nil, fmt.Errorf("built-in transform #%d removed typed headings", i)
@@ -173,6 +177,9 @@ func RunFilters(doc *ast.AST, filterPaths []string, timeout time.Duration) (*ast
 		if mathSourceLost(before, doc) {
 			return nil, fmt.Errorf("filter %q: math-source-v1 was removed while equations remain", path)
 		}
+		if hardBreaksLost(before, doc) {
+			return nil, fmt.Errorf("filter %q: hard-breaks-v1 was removed while <br> line breaks remain", path)
+		}
 		if ast.UsesListStart(before) {
 			after, err := ast.ListStartFingerprints(doc)
 			if err != nil || !ast.UsesListStart(doc) || !reflect.DeepEqual(startFingerprints, after) {
@@ -205,6 +212,13 @@ func RunFilters(doc *ast.AST, filterPaths []string, timeout time.Duration) (*ast
 // PruneUnusedCapabilities la quita si la dejó declarada.
 func mathSourceLost(before, after *ast.AST) bool {
 	return ast.UsesMathSource(before) && !ast.UsesMathSource(after) && hasMathElement(after)
+}
+
+// hardBreaksLost reporta si after perdió hard-breaks-v1 mientras todavía le
+// quedan `<br>` en párrafos o puntos: sin la capability volverían a ser texto
+// y se verían escritos en la lámina.
+func hardBreaksLost(before, after *ast.AST) bool {
+	return ast.UsesHardBreaks(before) && !ast.UsesHardBreaks(after) && ast.HasHardBreakSyntax(after)
 }
 
 // hasMathElement reporta si doc tiene alguna fórmula, a cualquier
