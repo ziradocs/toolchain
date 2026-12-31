@@ -410,7 +410,7 @@ func pptxEmitRange(line string, from, to int, kids []*pptxNode, base pptxInlineS
 					var token pptxInlineSegment
 					token, known = pptxSpanTokenStyle[class]
 					style.underline = style.underline || token.underline
-					style.code = style.code || token.code
+					style.kbd = style.kbd || token.kbd
 					if token.color != nil {
 						style.color = token.color
 					}

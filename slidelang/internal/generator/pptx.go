@@ -134,6 +134,10 @@ func (g *Generator) generatePPTX(astNode *ast.AST, outputDir string, opts Genera
 	}
 	g.logger.Info("PPTX", "Building PPTX presentation...")
 
+	deck := *g
+	deck.breaks = renderer.NewHardBreaks(astNode)
+	g = &deck
+
 	p := pptx.New()
 
 	// kroki es el directorio temporal (creado LAZY, solo si de verdad
@@ -171,7 +175,7 @@ func (g *Generator) generatePPTX(astNode *ast.AST, outputDir string, opts Genera
 	for i := range astNode.ContentBlocks {
 		// Las {{variables}} se sustituyen antes de medir y escribir el
 		// texto, campo por campo como el HTML (ver pptx_variables.go).
-		block := pptxBlockWithVariables(&astNode.ContentBlocks[i], variables)
+		block := pptxBlockWithVariables(pptxMarkHardBreaks(&astNode.ContentBlocks[i], g.breaks), variables)
 		g.pptxAddSlide(p, block, opts, variables, kroki, rich, watermark, hasWatermark)
 	}
 
@@ -472,20 +476,20 @@ var pptxImageAttrs = regexp.MustCompile(`^\{(?:\s*[A-Za-z][\w-]*=(?:"[^"}]*"|[^\
 
 // pptxImageOnlyParagraph devuelve las imágenes de un párrafo que no tiene
 // nada más que imágenes inline separadas por espacios (`![a](a.png)
-// ![b](b.png)`), o nil. El PPTX no dibuja imágenes dentro de un texto, así
-// que ese párrafo sale como una imagen debajo de otra en vez de como su
+// ![b](b.png)`) o por saltos duros marcados por breaks, o nil. El PPTX no
+// dibuja imágenes dentro de un texto, así que ese párrafo sale como una imagen debajo de otra en vez de como su
 // Markdown literal. El destino (sin <...> ni título) lo da
 // renderer.FindInlineLinks, el mismo que usa el HTML.
-func pptxImageOnlyParagraph(e *ast.TextElement) []*ast.ImageElement {
+func pptxImageOnlyParagraph(e *ast.TextElement, breaks renderer.HardBreaks) []*ast.ImageElement {
 	if e.IsRawHTML {
 		return nil
 	}
-	text := strings.TrimSpace(e.Content)
+	text := pptxTrimImageGap(strings.TrimSpace(e.Content), breaks)
 	if !strings.HasPrefix(text, "![") {
 		return nil
 	}
 	count := 0
-	for rest := text; rest != ""; rest = strings.TrimLeft(rest, " \t\n") {
+	for rest := text; rest != ""; rest = pptxTrimImageGap(rest, breaks) {
 		m := pptxImageOpen.FindStringIndex(rest)
 		if m == nil {
 			return nil
@@ -505,7 +509,7 @@ func pptxImageOnlyParagraph(e *ast.TextElement) []*ast.ImageElement {
 		if !link.Image || link.Dropped {
 			continue
 		}
-		images = append(images, ast.NewImageElement(e.Position, link.Destination, link.Text))
+		images = append(images, ast.NewImageElement(e.Position, breaks.Literal(link.Destination), breaks.Text(link.Text, " ")))
 	}
 	if len(images) != count {
 		return nil
@@ -676,7 +680,7 @@ func (g *Generator) pptxAddElement(s *pptx.Slide, elem ast.Element, cursorY int,
 		// caller que llegue con el AST sin bajar.
 		return g.pptxAddTextElement(s, renderer.LegacyHeadingElement(e), cursorY)
 	case *ast.TextElement:
-		if images := pptxImageOnlyParagraph(e); images != nil {
+		if images := pptxImageOnlyParagraph(e, g.breaks); images != nil {
 			for _, img := range images {
 				cursorY = g.pptxAddImage(s, img, cursorY, opts, rich.lang)
 			}
@@ -744,10 +748,13 @@ func pptxEstimateLines(text string) int {
 // (renderInlineMarkdown) pero sobre la API fluida de pptxgo en vez de
 // domain.Run/domain.Paragraph.
 type pptxInlineSegment struct {
-	text      string
-	bold      bool
-	italic    bool
+	text   string
+	bold   bool
+	italic bool
+	// code es un code span, cuyo texto es literal; kbd, el token {.kbd}, que
+	// lleva la misma letra pero cuyo texto es prosa.
 	code      bool
+	kbd       bool
 	underline bool
 	lang      string
 	// color es el color del token de clase que produjo este segmento; nil
@@ -821,7 +828,7 @@ const pptxBodyFontSizePt = 18.0
 // intermedios y poner Bold sobre un 500 exagera más de lo que aproxima.
 var pptxSpanTokenStyle = map[string]pptxInlineSegment{
 	"underline": {underline: true},
-	"kbd":       {code: true},
+	"kbd":       {kbd: true},
 	"small":     {fontSizePt: pptxBodyFontSizePt * 0.875},
 	"large":     {fontSizePt: pptxBodyFontSizePt * 1.25},
 	"danger":    {color: &drawingml.Color{R: 0xef, G: 0x44, B: 0x44}},
@@ -1051,7 +1058,7 @@ func pptxApplySegments(para *pptx.Paragraph, segments []pptxInlineSegment, base 
 		if seg.italic || base.italic {
 			para.Italic()
 		}
-		if seg.code {
+		if seg.code || seg.kbd {
 			para.Font("Courier New")
 		}
 		if seg.underline {
@@ -1091,9 +1098,9 @@ func (g *Generator) pptxAddTextBase(s *pptx.Slide, content string, cursorY int, 
 		return cursorY
 	}
 
-	height := pptxEstimateLines(content) * pptxLineHeightEMU
+	height := pptxEstimateLines(g.breaks.Text(content, "\n")) * pptxLineHeightEMU
 	tb := s.AddTextBox(pptxMarginEMU, cursorY, pptxContentWidthEMU, height)
-	pptxApplyInlineBase(tb.AddParagraph(), content, base)
+	pptxApplySegments(tb.AddParagraph(), pptxSplitParagraph(content, g.breaks), base)
 
 	return cursorY + height + pptxParaGapEMU
 }
@@ -1777,7 +1784,7 @@ func (g *Generator) pptxAddPoints(s *pptx.Slide, e *ast.PointsElement, cursorY i
 	var count func([]ast.PointItem)
 	count = func(items []ast.PointItem) {
 		for _, item := range items {
-			totalLines += pptxEstimateLines(item.Content)
+			totalLines += pptxEstimateLines(g.breaks.Text(item.Content, "\n"))
 			count(item.SubPoints)
 		}
 	}
@@ -1850,7 +1857,7 @@ func (g *Generator) pptxAddTypedPoints(s *pptx.Slide, e *ast.PointsElement, curs
 	var count func([]ast.PointItem)
 	count = func(items []ast.PointItem) {
 		for _, item := range items {
-			totalLines += pptxEstimateLines(item.Content)
+			totalLines += pptxEstimateLines(g.breaks.Text(item.Content, "\n"))
 			count(item.SubPoints)
 		}
 	}
@@ -1913,7 +1920,7 @@ func (g *Generator) pptxAddPointParagraph(tb *pptx.TextBox, item ast.PointItem, 
 	// qué run esté activo — seguro aplicarlas antes de escribir el texto vía
 	// pptxApplyInline (que sí necesita ser el último paso: cada .Text() que
 	// llama fija cuáles runs afecta el .Bold()/.Italic() siguiente).
-	pptxApplyInline(para, item.Content)
+	pptxApplySegments(para, pptxSplitParagraph(item.Content, g.breaks), pptxInlineSegment{})
 }
 
 // pptxTableUsesCellStructure reporta si e.Cells dice algo que la vista plana

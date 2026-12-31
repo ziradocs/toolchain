@@ -407,6 +407,11 @@ type ElementData struct {
 	// template.HTML porque el contenido ya viene escapado por el core; json:"-"
 	// porque solo alimenta el template HTML, no la serialización JSON del AST.
 	PreRenderedHTML htmltemplate.HTML `json:"-"`
+
+	// BreakHTML es el HTML inline de un párrafo con saltos duros
+	// (hard-breaks-v1); el template lo escribe en lugar de Content. Vacío en
+	// un párrafo sin saltos o en un deck que no usa la capability.
+	BreakHTML htmltemplate.HTML `json:"-"`
 }
 
 // CodeBlockData representa un bloque de código en un grupo
@@ -429,7 +434,9 @@ type MapMarkerData struct {
 
 // PointItemData representa un item de lista
 type PointItemData struct {
-	Content     string
+	Content string
+	// BreakHTML es ElementData.BreakHTML para el texto del punto.
+	BreakHTML   htmltemplate.HTML
 	SubPoints   []PointItemData
 	SubListType string
 	// SubListMarker carries ast.PointItem.SubListMarker to the template.
