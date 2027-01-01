@@ -170,6 +170,7 @@ type codeGroupView struct {
 	Tabs, Labels, Code int
 	FirstGroup         string
 	Background, Color  string
+	Adjust             string
 }
 
 const codeGroupViewProbe = `(() => {
@@ -182,6 +183,7 @@ const codeGroupViewProbe = `(() => {
     FirstGroup: visible('.code-group-block code', document.querySelector('.code-group')).map(e => e.textContent.trim()).join('|'),
     Background: label.backgroundColor,
     Color: label.color,
+    Adjust: label.printColorAdjust,
   };
 })()`
 
@@ -236,6 +238,11 @@ func TestCodeGroup_ScreenTabsAndPrintedBlocks(t *testing.T) {
 		}
 		if got.Background != "rgb(253, 230, 138)" || got.Color != "rgb(18, 52, 86)" {
 			t.Errorf("%s: printed label %s on %s, want the theme's active tab colors", when, got.Color, got.Background)
+		}
+		// Sin esto, imprimir desde el navegador con los fondos apagados deja
+		// la etiqueta en gris claro sobre blanco.
+		if got.Adjust != "exact" {
+			t.Errorf("%s: printed label has print-color-adjust %q, want exact", when, got.Adjust)
 		}
 	}
 

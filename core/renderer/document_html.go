@@ -1714,6 +1714,8 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
                 font-weight: 500;
                 overflow-wrap: anywhere;
                 break-after: avoid;
+                print-color-adjust: exact;
+                -webkit-print-color-adjust: exact;
             }
 
             .toc {
