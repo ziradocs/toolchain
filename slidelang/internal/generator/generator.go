@@ -76,6 +76,9 @@ func (o GeneratorOptions) IsOffline() bool {
 type Generator struct {
 	serializer *serializer.JSONSerializer
 	logger     util.Logger
+	// breaks son los saltos duros del deck que se está escribiendo a PPTX
+	// (hard-breaks-v1). generatePPTX los pone en su propia copia.
+	breaks renderer.HardBreaks
 }
 
 func New(log util.Logger) *Generator {

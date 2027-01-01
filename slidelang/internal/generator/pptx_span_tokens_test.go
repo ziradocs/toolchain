@@ -89,7 +89,7 @@ func TestPptxSplitInline_TokenStyles(t *testing.T) {
 			}
 		}},
 		{"kbd", func(t *testing.T, s pptxInlineSegment) {
-			if !s.code {
+			if !s.kbd {
 				t.Error("no quedó en monoespaciada")
 			}
 		}},
@@ -116,7 +116,7 @@ func TestPptxSplitInline_TokenStyles(t *testing.T) {
 			if s.color == nil || s.color.R != 0x92 {
 				t.Errorf("color = %+v, se esperaba el color de texto del highlight", s.color)
 			}
-			if s.underline || s.code || s.fontSizePt != 0 {
+			if s.underline || s.code || s.kbd || s.fontSizePt != 0 {
 				t.Errorf("no debería llevar ningún otro estilo: %+v", s)
 			}
 		}},
@@ -136,7 +136,7 @@ func TestPptxSplitInline_TokenStyles(t *testing.T) {
 
 func expectPlain(t *testing.T, s pptxInlineSegment) {
 	t.Helper()
-	if s.underline || s.code || s.bold || s.italic || s.color != nil || s.fontSizePt != 0 {
+	if s.underline || s.code || s.kbd || s.bold || s.italic || s.color != nil || s.fontSizePt != 0 {
 		t.Errorf("PPTX no puede expresar este token; se esperaba texto plano, quedó %+v", s)
 	}
 }

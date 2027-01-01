@@ -4,6 +4,8 @@
 package data
 
 import (
+	htmltemplate "html/template"
+
 	"go.ziradocs.com/core/v2/ast"
 	"go.ziradocs.com/core/v2/renderer"
 )
@@ -13,13 +15,29 @@ func ConvertPointItems(items []ast.PointItem) []PointItemData {
 	return ConvertPointItemsWithVariables(items, nil)
 }
 
+// paragraphBreakHTML es el HTML de un párrafo o de un punto con saltos duros
+// (hard-breaks-v1), o "" si text no tiene ninguno y basta su Content. markdown
+// es la función con la que la plantilla pinta ese Content.
+func paragraphBreakHTML(text string, variables map[string]interface{}, breaks renderer.HardBreaks, markdown func(string) string) htmltemplate.HTML {
+	marked := breaks.Mark(text)
+	if marked == text {
+		return ""
+	}
+	return htmltemplate.HTML(breaks.HTML(markdown(ProcessVariables(marked, variables))))
+}
+
 // ConvertPointItemsWithVariables convierte items de puntos del AST a template data procesando variables
 func ConvertPointItemsWithVariables(items []ast.PointItem, variables map[string]interface{}) []PointItemData {
+	return convertPointItems(items, variables, renderer.HardBreaks{})
+}
+
+func convertPointItems(items []ast.PointItem, variables map[string]interface{}, breaks renderer.HardBreaks) []PointItemData {
 	result := make([]PointItemData, 0, len(items))
 	for _, item := range items {
 		pointData := PointItemData{
 			Content:       ProcessVariables(item.Content, variables), // Markdown se procesa en template
-			SubPoints:     ConvertPointItemsWithVariables(item.SubPoints, variables),
+			BreakHTML:     paragraphBreakHTML(item.Content, variables, breaks, renderer.ProcessInlineMarkdownSecure),
+			SubPoints:     convertPointItems(item.SubPoints, variables, breaks),
 			SubListType:   item.SubListType,
 			SubListMarker: item.SubListMarker,
 		}

@@ -333,6 +333,7 @@ func PrepareTemplateDataWithOptions(astNode *ast.AST, themeName string, opts Tem
 
 	// Obtener variables del frontmatter
 	variables := BuildVariables(astNode)
+	breaks := renderer.NewHardBreaks(astNode)
 
 	// Procesar configuración de headers y footers
 	if astNode.FrontMatter != nil && astNode.FrontMatter.HeaderFooter != nil {
@@ -455,7 +456,7 @@ func PrepareTemplateDataWithOptions(astNode *ast.AST, themeName string, opts Tem
 				element = renderer.LegacyHeadingElement(heading)
 			}
 
-			elementData := convertElement(element, i, generateElementID(element, i, j), variables, offline, renderMode, htmlLang, ctx, log, mathOfflineCache, plantumlOfflineCache)
+			elementData := convertElement(element, i, generateElementID(element, i, j), variables, breaks, offline, renderMode, htmlLang, ctx, log, mathOfflineCache, plantumlOfflineCache)
 
 			// Adjuntar las clases acumuladas de cualquier directiva
 			// modificadora que precedió a este elemento (issue #72) — se
@@ -544,7 +545,7 @@ func PrepareTemplateDataWithOptions(astNode *ast.AST, themeName string, opts Tem
 // clases de una directiva modificadora, promover un ImageBleed a capa del
 // slide): eso lo decide cada caller segun si el elemento es de primer nivel
 // o esta dentro de una columna (ver convertColumns).
-func convertElement(element ast.Element, slideIndex int, elementID string, variables map[string]interface{}, offline bool, renderMode, htmlLang string, ctx *renderer.RenderContext, log util.Logger, mathOfflineCache, plantumlOfflineCache map[string]htmltemplate.HTML) ElementData {
+func convertElement(element ast.Element, slideIndex int, elementID string, variables map[string]interface{}, breaks renderer.HardBreaks, offline bool, renderMode, htmlLang string, ctx *renderer.RenderContext, log util.Logger, mathOfflineCache, plantumlOfflineCache map[string]htmltemplate.HTML) ElementData {
 	elementData := ElementData{
 		Type: string(element.GetType()),
 		// NUEVOS CAMPOS PARA VISUALIZADOR AVANZADO
@@ -569,6 +570,7 @@ func convertElement(element ast.Element, slideIndex int, elementID string, varia
 			break
 		}
 		elementData.Content = ProcessVariables(elem.Content, variables)
+		elementData.BreakHTML = paragraphBreakHTML(elem.Content, variables, breaks, renderer.ProcessInlineMarkdownSecureMultiline)
 	case *ast.CodeElement:
 		elementData.Content = ProcessVariables(elem.Content, variables)
 		elementData.Language = elem.Language
@@ -624,7 +626,7 @@ func convertElement(element ast.Element, slideIndex int, elementID string, varia
 		elementData.ImageFocus = elem.Focus
 		elementData.ImageBleed = elem.Bleed
 	case *ast.PointsElement:
-		elementData.Items = ConvertPointItemsWithVariables(elem.Items, variables)
+		elementData.Items = convertPointItems(elem.Items, variables, breaks)
 		fillSubListKind(elementData.Items, elem.ListType)
 		elementData.ListType = elem.ListType
 		elementData.TypedList = convertedTypedPoints(elementData.Items)
@@ -793,7 +795,7 @@ func convertElement(element ast.Element, slideIndex int, elementID string, varia
 		elementData.ChecklistItems = ConvertChecklistItemsWithVariables(elem.Items, variables)
 	case *ast.GridElement:
 		elementData.Content = ProcessVariables(elem.Content, variables)
-		elementData.Columns = convertColumns(elem.Columns, slideIndex, elementID, variables, offline, renderMode, htmlLang, ctx, log, mathOfflineCache, plantumlOfflineCache)
+		elementData.Columns = convertColumns(elem.Columns, slideIndex, elementID, variables, breaks, offline, renderMode, htmlLang, ctx, log, mathOfflineCache, plantumlOfflineCache)
 	case *ast.ColumnElement:
 		elementData.Content = ProcessVariables(elem.Content, variables)
 	case *ast.DirectiveNode:
@@ -1013,7 +1015,7 @@ func nestedElementID(gridElementID string, columnIndex, nestedIndex int) string 
 // en types.go), algo sin sentido dentro del ancho acotado de una columna de
 // grid. Queda en línea, como cualquier otra imagen — decisión explícita,
 // no un descuido.
-func convertColumns(columns []ast.ColumnElement, slideIndex int, gridElementID string, variables map[string]interface{}, offline bool, renderMode, htmlLang string, ctx *renderer.RenderContext, log util.Logger, mathOfflineCache, plantumlOfflineCache map[string]htmltemplate.HTML) []ColumnData {
+func convertColumns(columns []ast.ColumnElement, slideIndex int, gridElementID string, variables map[string]interface{}, breaks renderer.HardBreaks, offline bool, renderMode, htmlLang string, ctx *renderer.RenderContext, log util.Logger, mathOfflineCache, plantumlOfflineCache map[string]htmltemplate.HTML) []ColumnData {
 	var result []ColumnData
 	for colIndex, column := range columns {
 		columnData := ColumnData{
@@ -1038,7 +1040,7 @@ func convertColumns(columns []ast.ColumnElement, slideIndex int, gridElementID s
 					nested = renderer.LegacyHeadingElement(heading)
 				}
 				nestedID := nestedElementID(gridElementID, colIndex, nestedIndex)
-				nestedData := convertElement(nested, slideIndex, nestedID, variables, offline, renderMode, htmlLang, ctx, log, mathOfflineCache, plantumlOfflineCache)
+				nestedData := convertElement(nested, slideIndex, nestedID, variables, breaks, offline, renderMode, htmlLang, ctx, log, mathOfflineCache, plantumlOfflineCache)
 				if len(pendingModifierClasses) > 0 {
 					nestedData.CSSClasses = append(nestedData.CSSClasses, pendingModifierClasses...)
 					pendingModifierClasses = nil

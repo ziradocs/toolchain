@@ -229,7 +229,7 @@ func pptxDiffExpected(page string) (out []pptxDiffChar, ok bool) {
 func pptxDiffGot(segs []pptxInlineSegment) []pptxDiffChar {
 	var out []pptxDiffChar
 	for _, s := range segs {
-		a := pptxDiffAttr{bold: s.bold, italic: s.italic, code: s.code, underline: s.underline, lang: s.lang, link: s.link}
+		a := pptxDiffAttr{bold: s.bold, italic: s.italic, code: s.code || s.kbd, underline: s.underline, lang: s.lang, link: s.link}
 		if s.color != nil {
 			a.color = "?"
 			for name, style := range pptxSpanTokenStyle {
