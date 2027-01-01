@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"go.ziradocs.com/core/v2/ast"
 )
 
 // keepNextRows son las filas de datos de la tabla tbl (desde 1) cuyas celdas
@@ -135,6 +137,13 @@ func TestDOCXKeep_NotInsideBoxes(t *testing.T) {
 	}
 	if got := keepNextRows(t, tables[0].xml); len(got) > 0 {
 		t.Errorf("rows kept inside a box: %v", got)
+	}
+	// La primera fila se puede partir: si no, LibreOffice no dibujaba la tabla
+	// en algunas posiciones de la hoja.
+	for i, row := range docxRowPattern.FindAllString(tables[0].xml, -1) {
+		if got, want := strings.Contains(row, "<w:cantSplit>"), i > 1; got != want {
+			t.Errorf("row %d: cantSplit = %v, want %v", i, got, want)
+		}
 	}
 	// Los dos vacíos son el aire de antes de cada caja (docxSpacer).
 	if got, want := keepNextTexts(doc), []string{"", "a", "b", ""}; !slices.Equal(got, want) {
@@ -268,6 +277,24 @@ func TestDOCXKeep_Limits(t *testing.T) {
 	} {
 		if got := g.keepTogether(tc.heights, tc.head, tc.tail); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Lo mismo en una tabla sin encabezado, que puede venir de un --filter.
+func TestDOCXKeep_BoxedTableWithoutHeader(t *testing.T) {
+	cells := [][]string{{"a", "b"}, {"c", "d"}, {"e", "f"}}
+	block := &ast.SpecialBlockElement{BlockType: "info", Elements: []ast.Element{&ast.TableElement{Rows: cells}}}
+	doc := buildDOCXXML(t, &ast.AST{ContentBlocks: []ast.ContentBlock{{Title: "T", Elements: []ast.Element{block, &ast.TableElement{Rows: cells}}}}}, GeneratorOptions{Theme: "professional"})
+	tables := docxDataTables(doc)
+	if len(tables) != 2 {
+		t.Fatalf("want 2 tables, got %d", len(tables))
+	}
+	for k, name := range []string{"in a callout", "in the page"} {
+		for i, row := range docxRowPattern.FindAllString(tables[k].xml, -1) {
+			if got, want := strings.Contains(row, "<w:cantSplit>"), i > 0 || k == 1; got != want {
+				t.Errorf("%s: row %d: cantSplit = %v, want %v", name, i, got, want)
+			}
 		}
 	}
 }

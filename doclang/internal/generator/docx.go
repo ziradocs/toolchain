@@ -2857,6 +2857,10 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 		return err
 	}
 
+	// Dentro de un aviso, LibreOffice no dibuja la tabla en alguna posición de
+	// la hoja si su primera fila, de encabezado o de datos, no se puede partir.
+	boxed := docxBoxHost(doc) != nil
+
 	// Header row
 	var headerRow domain.TableRow
 	if headerRows > 0 {
@@ -2865,7 +2869,7 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 			return err
 		}
 		_ = headerRow.SetRepeatAsHeader(true)
-		_ = headerRow.SetCantSplit(true)
+		_ = headerRow.SetCantSplit(!boxed)
 	}
 
 	// La fila de encabezado va alineada abajo y con una regla más marcada
@@ -2924,7 +2928,7 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 		// La primera fila sí puede partirse: con el encabezado y esa fila al
 		// pie de la hoja y las dos indivisibles, LibreOffice no dibuja las
 		// filas que siguen.
-		if i > 0 || headerRows == 0 {
+		if i > 0 || (headerRows == 0 && !boxed) {
 			_ = dataRow.SetCantSplit(true)
 		}
 		striped := g.style.TableStripeEnabled && g.style.TableStripeBg != "" && i%2 == 1
@@ -2958,7 +2962,7 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 
 	// Dentro de un aviso o una cita la tabla va en una fila de la caja, y ahí
 	// queda solo el amarre del encabezado.
-	if docxBoxHost(doc) == nil {
+	if !boxed {
 		if err := g.keepTableRows(table, headerRows, colWidths); err != nil {
 			return err
 		}
