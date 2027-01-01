@@ -288,6 +288,23 @@
                 "properties": {
                   "capabilities": {
                     "contains": {
+                      "const": "hard-breaks-v1"
+                    }
+                  }
+                },
+                "required": [
+                  "capabilities"
+                ]
+              },
+              "then": {
+                "$ref": "#/$defs/HardBreaksPresent"
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "capabilities": {
+                    "contains": {
                       "const": "nested-list-types-v1"
                     }
                   }
@@ -788,6 +805,50 @@
               "if": {
                 "properties": {
                   "schemaVersion": {
+                    "const": "2.28.0"
+                  }
+                },
+                "required": [
+                  "schemaVersion"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "capabilities": {
+                    "items": {
+                      "enum": [
+                        "table-rows-v1",
+                        "nested-list-types-v1",
+                        "typed-headings-v1",
+                        "media-figure-v1",
+                        "code-filename-v1",
+                        "quiz-poll-results-v1",
+                        "list-start-v1",
+                        "math-source-v1",
+                        "chart-content-v1",
+                        "content-markdown-v1",
+                        "table-align-v1",
+                        "image-title-v1",
+                        "math-image-v1",
+                        "hard-breaks-v1"
+                      ]
+                    },
+                    "contains": {
+                      "const": "hard-breaks-v1"
+                    },
+                    "type": "array",
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "capabilities"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "schemaVersion": {
                     "enum": [
                       "2.13.0",
                       "2.14.0"
@@ -847,7 +908,8 @@
             "2.24.0",
             "2.25.0",
             "2.26.0",
-            "2.27.0"
+            "2.27.0",
+            "2.28.0"
           ]
         },
         "capabilities": {
@@ -1784,6 +1846,90 @@
         "position",
         "endPosition",
         "columns"
+      ]
+    },
+    "HardBreaksPresent": {
+      "anyOf": [
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "text",
+                "point_item"
+              ]
+            },
+            "content": {
+              "pattern": "\u003c[bB][rR][ \\t]*/?\u003e"
+            },
+            "isRawHTML": {
+              "const": false
+            }
+          },
+          "required": [
+            "type",
+            "content"
+          ]
+        },
+        {
+          "properties": {
+            "contentBlocks": {
+              "contains": {
+                "$ref": "#/$defs/HardBreaksPresent"
+              }
+            }
+          },
+          "required": [
+            "contentBlocks"
+          ]
+        },
+        {
+          "properties": {
+            "elements": {
+              "contains": {
+                "$ref": "#/$defs/HardBreaksPresent"
+              }
+            }
+          },
+          "required": [
+            "elements"
+          ]
+        },
+        {
+          "properties": {
+            "columns": {
+              "contains": {
+                "$ref": "#/$defs/HardBreaksPresent"
+              }
+            }
+          },
+          "required": [
+            "columns"
+          ]
+        },
+        {
+          "properties": {
+            "items": {
+              "contains": {
+                "$ref": "#/$defs/HardBreaksPresent"
+              }
+            }
+          },
+          "required": [
+            "items"
+          ]
+        },
+        {
+          "properties": {
+            "subPoints": {
+              "contains": {
+                "$ref": "#/$defs/HardBreaksPresent"
+              }
+            }
+          },
+          "required": [
+            "subPoints"
+          ]
+        }
       ]
     },
     "HeaderConfig": {

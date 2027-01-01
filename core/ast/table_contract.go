@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"go.ziradocs.com/core/v2/internal/hardbreak"
 )
 
 // UsesTableRows finds opt-in tables, including tables in nested elements.
@@ -233,7 +235,7 @@ func ValidateRawTableContract(data []byte) error {
 	if err := json.Unmarshal(data, &whole); err != nil {
 		return err
 	}
-	tableCount, listCount, headingCount, mediaCount, codeFileCount, resultsCount, startCount, mathCount, chartCount, alignCount, imageTitleCount, mathImageCount := 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+	tableCount, listCount, headingCount, mediaCount, codeFileCount, resultsCount, startCount, mathCount, chartCount, alignCount, imageTitleCount, mathImageCount, hardBreakCount := 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 	var inspectElement func(any) error
 	inspectElement = func(value any) error {
 		switch v := value.(type) {
@@ -278,6 +280,11 @@ func ValidateRawTableContract(data []byte) error {
 				}
 				if !anyDeclared {
 					return fmt.Errorf("columnAlign must declare at least one alignment")
+				}
+			}
+			if isText := v["type"] == string(NodeTypeText) && v["isRawHTML"] != true; isText || v["type"] == string(NodeTypePointItem) {
+				if content, ok := v["content"].(string); ok && hardbreak.Present(content) {
+					hardBreakCount++
 				}
 			}
 			_, hasUnit := v["unit"]
@@ -446,6 +453,10 @@ func ValidateRawTableContract(data []byte) error {
 	}
 	if declared[MathSourceCapability] && mathCount == 0 {
 		return fmt.Errorf("math-source-v1 requires a MathElement")
+	}
+	// Un `<br>` sin la capability es texto, así que solo se revisa este lado.
+	if declared[HardBreaksCapability] && hardBreakCount == 0 {
+		return fmt.Errorf("hard-breaks-v1 requires a <br> in a text element or a point item")
 	}
 	if (tableCount > 0) != declared[TableRowsCapability] {
 		return fmt.Errorf("tableRows presence does not match schemaVersion/capabilities")

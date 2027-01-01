@@ -37,6 +37,9 @@ func extensionFrontMatter(doc *ast.AST, mode string) *ast.FrontMatterNode {
 	if ast.UsesContentMarkdown(doc) {
 		caps = append(caps, ast.ContentMarkdownCapability)
 	}
+	if ast.UsesHardBreaks(doc) {
+		caps = append(caps, ast.HardBreaksCapability)
+	}
 	if len(caps) == 0 {
 		return fm
 	}

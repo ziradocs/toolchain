@@ -121,8 +121,14 @@ import type { Position } from "./diagnostics";
  * draws the image instead of typesetting the LaTeX. It has no source syntax:
  * it is set by an external filter that pre-renders equations. An equation
  * without image emits no image and keeps the lower version.
+ * 2.28.0: hard line breaks in presentations (hard-breaks-v1). It adds no
+ * field: when the source declares the capability, a `<br>` in the content of a
+ * TextElement (not isRawHTML) or a PointItem is a line break instead of text,
+ * `\<br>` is the literal text, and contentHTML carries the <br>. Without the
+ * declaration, or with no `<br>` to read, the document keeps the lower
+ * version and its meaning.
  */
-export const SchemaVersion = "2.27.0";
+export const SchemaVersion = "2.28.0";
 export const PreviousSchemaVersion = "2.13.0";
 export const LegacySchemaVersion = "2.14.0";
 export const TableSchemaVersion = "2.15.0";
@@ -151,6 +157,8 @@ export const ImageTitleSchemaVersion = "2.26.0";
 export const ImageTitleCapability = "image-title-v1";
 export const MathImageSchemaVersion = "2.27.0";
 export const MathImageCapability = "math-image-v1";
+export const HardBreaksSchemaVersion = "2.28.0";
+export const HardBreaksCapability = "hard-breaks-v1";
 export const MaxListStart: number /* int64 */ = 9007199254740991;
 /**
  * Node representa un nodo base en el AST

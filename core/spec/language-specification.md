@@ -40,7 +40,9 @@ has to opt in follows one rule:
   same source would produce a different AST (typed child list types, typed
   headings), the author declares it with `ast_capabilities` in frontmatter:
   `nested-list-types-v1` and `typed-headings-v1`. Without the declaration the
-  source keeps its previous meaning.
+  source keeps its previous meaning. `hard-breaks-v1` is one of these: it makes
+  the `<br>` of a slide's paragraph or list item a line break (see
+  [Hard line breaks (presentations)](#hard-line-breaks-presentations)).
 
 ## 📋 **Formal Grammar**
 
@@ -2001,6 +2003,33 @@ backslash. `<br>` stays in `content` as written.
 
 In a presentation these lines are joined with a space, and the backslash stays,
 as before.
+
+### Hard line breaks (presentations)
+
+With frontmatter `ast_capabilities: [hard-breaks-v1]`, a `<br>` written inside a
+paragraph (`TEXT`) or a list item of a slide, at any depth and in any mode,
+breaks the line there, in the HTML, the PDF and the PPTX:
+
+```slidelang
+SLIDE content
+  title: "Offices"
+  TEXT
+    12 Main Street<br>Springfield
+  POINTS
+    - Support<br>Monday to Friday
+```
+
+- `<br/>` and `<br />` are the same, in any letter case. What follows the break is
+  still the same source line, so `<br>- x` or `<br>1. x` opens no list.
+- `\<br>` is the text `<br>`, and `\\<br>` a backslash and a break. Inside a code
+  span, and in the destination or title of a link or an image, `<br>` is text.
+- `content` keeps the `<br>` as written and `contentHTML` carries it as a
+  break; `schemaVersion` is 2.28.0. `fmt` writes it back unchanged.
+- Titles, headings, table cells, quotes, checklists, `:::` bodies and presenter
+  notes do not read it, nor does a `<br>` in the value of a `{{variable}}`.
+
+Without the declaration `<br>` is text in a presentation. See
+[Portable hard line breaks](../../docs/portable-hard-breaks.md).
 
 ### Directives
 

@@ -112,7 +112,7 @@ func main() {
 			prop.Pattern = `^[A-Za-z][A-Za-z0-9._-]{0,127}$`
 		}
 	}
-	if err := overrideProperty(root.Definitions, "AST", "schemaVersion", &jsonschema.Schema{Type: "string", Enum: []any{ast.PreviousSchemaVersion, ast.LegacySchemaVersion, ast.TableSchemaVersion, ast.NestedListSchemaVersion, ast.TypedHeadingsSchemaVersion, ast.MediaFigureSchemaVersion, ast.CodeFilenameSchemaVersion, ast.QuizPollResultsSchemaVersion, ast.ListStartSchemaVersion, ast.MathSourceSchemaVersion, ast.ChartContentSchemaVersion, ast.ContentMarkdownSchemaVersion, ast.TableAlignSchemaVersion, ast.ImageTitleSchemaVersion, ast.MathImageSchemaVersion}}); err != nil {
+	if err := overrideProperty(root.Definitions, "AST", "schemaVersion", &jsonschema.Schema{Type: "string", Enum: []any{ast.PreviousSchemaVersion, ast.LegacySchemaVersion, ast.TableSchemaVersion, ast.NestedListSchemaVersion, ast.TypedHeadingsSchemaVersion, ast.MediaFigureSchemaVersion, ast.CodeFilenameSchemaVersion, ast.QuizPollResultsSchemaVersion, ast.ListStartSchemaVersion, ast.MathSourceSchemaVersion, ast.ChartContentSchemaVersion, ast.ContentMarkdownSchemaVersion, ast.TableAlignSchemaVersion, ast.ImageTitleSchemaVersion, ast.MathImageSchemaVersion, ast.HardBreaksSchemaVersion}}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -277,6 +277,13 @@ func main() {
 		panic(err)
 	}
 	root.Definitions["MathPresent"] = &MathPresent
+	// Solo mira que haya un `<br>` escrito: que no esté dentro de código o de un
+	// destino de enlace lo revisa el decodificador, no una expresión regular.
+	var HardBreaksPresent jsonschema.Schema
+	if err := json.Unmarshal([]byte(`{"anyOf":[{"required":["type","content"],"properties":{"type":{"enum":["text","point_item"]},"content":{"pattern":"<[bB][rR][ \\t]*/?>"},"isRawHTML":{"const":false}}},{"required":["contentBlocks"],"properties":{"contentBlocks":{"contains":{"$ref":"#/$defs/HardBreaksPresent"}}}},{"required":["elements"],"properties":{"elements":{"contains":{"$ref":"#/$defs/HardBreaksPresent"}}}},{"required":["columns"],"properties":{"columns":{"contains":{"$ref":"#/$defs/HardBreaksPresent"}}}},{"required":["items"],"properties":{"items":{"contains":{"$ref":"#/$defs/HardBreaksPresent"}}}},{"required":["subPoints"],"properties":{"subPoints":{"contains":{"$ref":"#/$defs/HardBreaksPresent"}}}}]}`), &HardBreaksPresent); err != nil {
+		panic(err)
+	}
+	root.Definitions["HardBreaksPresent"] = &HardBreaksPresent
 	var ListStartTree jsonschema.Schema
 	if err := json.Unmarshal([]byte(`{"type":"object","allOf":[{"if":{"required":["start"]},"then":{"required":["type","listType"],"properties":{"type":{"const":"points"},"listType":{"const":"ordered"}}}},{"if":{"required":["subListStart"]},"then":{"required":["type","subListType","subPoints"],"properties":{"type":{"const":"point_item"},"subListType":{"const":"ordered"},"subPoints":{"type":"array","minItems":1}}}}],"properties":{"contentBlocks":{"items":{"$ref":"#/$defs/ListStartTree"}},"elements":{"items":{"$ref":"#/$defs/ListStartTree"}},"columns":{"items":{"$ref":"#/$defs/ListStartTree"}},"items":{"items":{"$ref":"#/$defs/ListStartTree"}},"subPoints":{"items":{"$ref":"#/$defs/ListStartTree"}}}}`), &ListStartTree); err != nil {
 		panic(err)
@@ -452,6 +459,7 @@ func contractGateJSON() ([]byte, error) {
 		{ast.TableAlignCapability, ast.TableAlignSchemaVersion, "TableAlignPresent"},
 		{ast.ImageTitleCapability, ast.ImageTitleSchemaVersion, "ImageTitlePresent"},
 		{ast.MathImageCapability, ast.MathImageSchemaVersion, "MathImagePresent"},
+		{ast.HardBreaksCapability, ast.HardBreaksSchemaVersion, "HardBreaksPresent"},
 	}
 	ref := func(name string) map[string]any { return map[string]any{"$ref": "#/$defs/" + name} }
 	declares := func(capability string) map[string]any {
@@ -462,7 +470,7 @@ func contractGateJSON() ([]byte, error) {
 	}
 	var all []any
 	for _, e := range exts {
-		if e.capability == ast.MathSourceCapability || e.capability == ast.ContentMarkdownCapability {
+		if e.capability == ast.MathSourceCapability || e.capability == ast.ContentMarkdownCapability || e.capability == ast.HardBreaksCapability {
 			all = append(all, map[string]any{"if": declares(e.capability), "then": ref(e.present)})
 		} else {
 			all = append(all, map[string]any{"if": declares(e.capability), "then": ref(e.present), "else": map[string]any{"not": ref(e.present)}})
