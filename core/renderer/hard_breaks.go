@@ -4,6 +4,7 @@
 package renderer
 
 import (
+	"sort"
 	"strings"
 
 	"go.ziradocs.com/core/v2/ast"
@@ -160,9 +161,11 @@ func (h HardBreaks) langRunText(content string, start, end int, codeRanges [][2]
 		return content[start:end]
 	}
 	var b strings.Builder
-	for _, r := range codeRanges {
-		if r[0] < start || r[1] > end {
-			continue
+	// Solo los del run: un párrafo puede traer miles de runs y de code spans.
+	first := sort.Search(len(codeRanges), func(i int) bool { return codeRanges[i][0] >= start })
+	for _, r := range codeRanges[first:] {
+		if r[1] > end {
+			break
 		}
 		b.WriteString(h.Text(content[start:r[0]], " "))
 		b.WriteString(h.Literal(content[r[0]:r[1]]))
