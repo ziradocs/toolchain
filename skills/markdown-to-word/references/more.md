@@ -11,7 +11,7 @@ mkdir -p build && awk -f <skill>/scripts/raise-headings.awk report.md > build/re
 doclang build build/report.md --base-dir . --format docx --output . --default-lang en --log-level warn --fail-on-unavailable
 ```
 
-`--base-dir .` keeps the images working. Use `--toc=false` for no table of contents, and `--house-style` as usual. If the script stops, the file has something it does not handle: it says which line. Do not use it when the headings already have their own numbers (`## 1. Scope`): they would get two.
+`--base-dir` is the folder of the original file (`docs` for `docs/report.md`), where images and included files are looked for. Use `--toc=false` for no table of contents, and `--house-style` as usual. If the script stops, the file has something it does not handle: it says which line. Do not use it when the headings already have their own numbers (`## 1. Scope`): they would get two.
 
 ## Header with a logo
 

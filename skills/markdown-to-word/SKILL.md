@@ -29,7 +29,7 @@ The build writes `report.docx`. Pass the language of the text (`en`, `es-MX`, `p
 
 `grep` lists what Word would show as plain text or leave out: footnotes, inline formulas, HTML tags and images from a URL. Ignore matches that are code or prices. If there are real ones, fix those lines in a copy or tell the user. An image from a URL stops the build: download it and link the local file.
 
-If the file starts with its own `---` block, add `mode: flex` to that block in a copy, `build/report.md`, plus `toc: false` and `numbering: false` unless the user wants them. Build the copy with `--base-dir .`, which keeps the images working.
+If the file starts with its own `---` block, add `mode: flex` to that block in a copy, `build/report.md`, plus `toc: false` and `numbering: false` unless the user wants them. Build the copy with `--base-dir` and the folder of the original file (`.` for `report.md`, `docs` for `docs/report.md`): images and included files are looked for there.
 
 Tell the user the command you used, so that the next build keeps the same options.
 
