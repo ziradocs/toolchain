@@ -1682,6 +1682,40 @@ func generateDocumentStyles(opts DocumentHTMLOptions, logger util.Logger) string
                 white-space: pre-wrap;
             }
 
+            /* En papel no hay pestañas: un grupo de código sale con todos
+               sus bloques, uno tras otro, y cada uno con su etiqueta arriba
+               en lugar de la barra. La etiqueta toma los colores de la
+               pestaña activa y no se separa de su código. */
+            .code-group {
+                overflow: visible;
+                box-shadow: none;
+            }
+
+            .code-group-tabs {
+                display: none;
+            }
+
+            .code-group-block {
+                display: block;
+            }
+
+            .code-group-block + .code-group-block {
+                margin-top: 1em;
+            }
+
+            .code-group-label {
+                display: block;
+                padding: 0.5em 1.2em;
+                border-radius: 8px 8px 0 0;
+                background: var(--doclang-code-tab-active-bg, #1e1e1e);
+                color: var(--doclang-code-tab-active-color, #fff);
+                border-bottom: 2px solid var(--doclang-code-tab-accent, #3498db);
+                font-size: 0.9em;
+                font-weight: 500;
+                overflow-wrap: anywhere;
+                break-after: avoid;
+            }
+
             .toc {
                 break-after: var(--doclang-toc-break-after, auto);
             }
