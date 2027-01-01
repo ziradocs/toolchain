@@ -65,7 +65,7 @@ func TestMarkResolve(t *testing.T) {
 // que sigue, y una marca sin su <br> desaparece.
 func TestResolveCountsOnlyMarkedBackslashes(t *testing.T) {
 	const m = "\U000F0001"
-	marked := strings.Replace(Mark(`V<br>V\<br>V\\<br>`, m), "V", `C:\`, -1)
+	marked := strings.ReplaceAll(Mark(`V<br>V\<br>V\\<br>`, m), "V", `C:\`)
 	if got := Resolve(marked, m, "|"); got != `C:\|C:\<br>C:\\|` {
 		t.Errorf("%q", got)
 	}

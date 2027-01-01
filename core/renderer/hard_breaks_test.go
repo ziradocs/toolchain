@@ -178,16 +178,41 @@ func TestHardBreaksInsideWhatAVariableOpens(t *testing.T) {
 }
 
 func TestHardBreaksLangRunText(t *testing.T) {
-	doc := parseHardBreaks(t, "flex", hardBreaksCaps, "# T\n\n[bon<br>jour]{lang=fr} [a<br>b]{lang=no_x}\n\n- [guten<br>Tag]{lang=de}\n")
+	doc := parseHardBreaks(t, "flex", hardBreaksCaps, "# T\n\n[bon<br>jour]{lang=fr} [a<br>b]{lang=123}\n\n- [guten<br>Tag]{lang=de}\n")
 	els := doc.ContentBlocks[0].Elements
 	text, points := els[0].(*ast.TextElement), els[1].(*ast.PointsElement)
 	if !reflect.DeepEqual(text.LangRuns, []ast.LangRun{{Text: "bon jour", Lang: "fr"}}) ||
 		!reflect.DeepEqual(points.Items[0].LangRuns, []ast.LangRun{{Text: "guten Tag", Lang: "de"}}) {
 		t.Errorf("runs = %+v, %+v", text.LangRuns, points.Items[0].LangRuns)
 	}
-	for _, r := range text.DiscardedLangRuns {
-		if strings.ContainsFunc(r.Text, func(c rune) bool { return c >= 0xF0000 }) {
-			t.Errorf("la marca se quedó en %q", r.Text)
+	if want := []ast.LangRun{{Text: "a b", Lang: "123"}}; !reflect.DeepEqual(text.DiscardedLangRuns, want) {
+		t.Errorf("descartados = %q, se esperaba %q", text.DiscardedLangRuns, want)
+	}
+}
+
+// El Text de un run dice lo mismo que el HTML cuando el código lo abre una
+// variable: ahí el <br> es texto, con sus barras.
+func TestHardBreaksLangRunTextInVariableCode(t *testing.T) {
+	const source = "[x<br>{{tick}}a<br>\\\\<br>b{{tick}}<br>y]{lang=fr} {{tick}}c<br>{{tick}} [d<br>e]{lang=de} [{{tick}}f<br>g{{tick}}]{lang=123}"
+	doc := parseHardBreaks(t, "flex", hardBreaksCaps, "# T\n\n"+source+"\n\n- "+source+"\n")
+	vars := map[string]interface{}{"tick": "`"}
+	ast.ClearRenderedHTML(doc)
+	renderer.PopulateInlineHTML(doc, vars)
+	renderer.PopulateLangRuns(doc, vars)
+	els := doc.ContentBlocks[0].Elements
+	text, point := els[0].(*ast.TextElement), els[1].(*ast.PointsElement).Items[0]
+	want := []ast.LangRun{{Text: "x `a<br>\\\\<br>b` y", Lang: "fr"}, {Text: "d e", Lang: "de"}}
+	discarded := []ast.LangRun{{Text: "`f<br>g`", Lang: "123"}}
+	if !reflect.DeepEqual(text.LangRuns, want) || !reflect.DeepEqual(point.LangRuns, want) {
+		t.Errorf("runs = %q y %q, se esperaba %q", text.LangRuns, point.LangRuns, want)
+	}
+	if !reflect.DeepEqual(text.DiscardedLangRuns, discarded) || !reflect.DeepEqual(point.DiscardedLangRuns, discarded) {
+		t.Errorf("descartados = %q y %q, se esperaba %q", text.DiscardedLangRuns, point.DiscardedLangRuns, discarded)
+	}
+	html := `<span lang="fr">x<br><code>a&lt;br&gt;\\&lt;br&gt;b</code><br>y</span>`
+	for _, got := range []string{text.ContentHTML, point.ContentHTML} {
+		if !strings.Contains(got, html) {
+			t.Errorf("html = %q, se esperaba %q", got, html)
 		}
 	}
 }

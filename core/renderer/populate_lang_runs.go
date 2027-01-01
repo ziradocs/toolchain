@@ -347,6 +347,7 @@ func extractLangRunsFromMarkdownIn(content string, variables map[string]interfac
 		}
 		return false
 	}
+	breaks, _ := variables[hardBreaksKey].(HardBreaks)
 	for _, m := range matches {
 		if crossesCode(m[0], m[1]) {
 			// Supresión correcta, no un descarte (issue #92): el pipeline HTML
@@ -359,7 +360,7 @@ func extractLangRunsFromMarkdownIn(content string, variables map[string]interfac
 		// Los escapes de delimitador (`\*`, `\=`, `\~`) se resuelven como en
 		// el HTML, que muestra `x*y` para `[x\*y]{lang=en}`; dentro de un
 		// code span la barra se queda, también como en el HTML.
-		text, tag := marks.text(content[m[2]:m[3]]), content[m[4]:m[5]]
+		text, tag := marks.text(breaks.langRunText(content, m[2], m[3], codeRanges)), content[m[4]:m[5]]
 		if isDocument(variables) {
 			if oddBackslashes(content[:m[0]]) || oddBackslashes(content[:m[3]]) {
 				continue // `\[a]{lang=en}` es texto, también en el HTML

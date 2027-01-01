@@ -146,14 +146,28 @@ func paragraphHTML(text string, variables map[string]interface{}) string {
 }
 
 // paragraphLangRuns son los LangRuns del mismo texto que paragraphHTML. El Text
-// de un run que cruza un salto lleva un espacio en su lugar.
+// de un run que cruza un salto lleva un espacio en su lugar (langRunText).
 func paragraphLangRuns(text string, variables map[string]interface{}) (runs, discarded []ast.LangRun) {
 	breaks, _ := variables[hardBreaksKey].(HardBreaks)
-	runs, discarded = extractLangRuns(breaks.Mark(text), false, variables)
-	for _, list := range [][]ast.LangRun{runs, discarded} {
-		for i := range list {
-			list[i].Text = breaks.Text(list[i].Text, " ")
-		}
+	return extractLangRuns(breaks.Mark(text), false, variables)
+}
+
+// langRunText es content[start:end] con un espacio en cada salto. Dentro de
+// codeRanges, los code spans de content en orden, el `<br>` es texto, como en
+// HTML: Mark no lo marca ahí, pero una variable puede traer los backticks.
+func (h HardBreaks) langRunText(content string, start, end int, codeRanges [][2]int) string {
+	if !h.Active() || !strings.Contains(content[start:end], h.mark) {
+		return content[start:end]
 	}
-	return runs, discarded
+	var b strings.Builder
+	for _, r := range codeRanges {
+		if r[0] < start || r[1] > end {
+			continue
+		}
+		b.WriteString(h.Text(content[start:r[0]], " "))
+		b.WriteString(h.Literal(content[r[0]:r[1]]))
+		start = r[1]
+	}
+	b.WriteString(h.Text(content[start:end], " "))
+	return b.String()
 }
