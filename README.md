@@ -146,6 +146,9 @@ linter-rule-mapped validation checklist. See the
 for a quick start, or **[`llms.txt`](llms.txt)** for the machine-readable
 entry point.
 
+For Claude Code and Codex, **[`skills/`](skills/)** has a skill that turns
+Markdown into a Word file or a PDF.
+
 ## Themes
 
 - **slidelang** (`slidelang/themes/`): `modern-blue`, `cyberpunk-neon`, `elegant-minimal`,
