@@ -55,8 +55,10 @@ func styleFingerprint(s DOCXStyle) string {
 // professional, academic y technical; page-view no la lleva), y cuando el bloque de código tomó
 // aire arriba y abajo (w:top y w:bottom del color del fondo, con w:space, en
 // los cuatro), y cuando tomó el marcador con su lenguaje (_Code1_go en su
-// primera línea, en los cuatro). Con o sin las variables del tema en las opciones (el
-// pipeline las pasa siempre).
+// primera línea, en los cuatro), y cuando una tabla corta pasó a ir en una
+// hoja, y una lista corta también (w:keepNext en las filas y los elementos de
+// la muestra, menos los últimos). Con o sin las variables del tema en las
+// opciones (el pipeline las pasa siempre).
 func TestDOCXEmbeddedThemes_Unchanged(t *testing.T) {
 	for _, name := range embeddedDOCXThemes {
 		theme := document.GetTheme(name)

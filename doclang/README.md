@@ -679,6 +679,15 @@ Rules, because these values end up in Word's XML:
   table, code or image) does not split across pages; a longer one does. An empty blockquote draws
   nothing.
 
+- **What stays on one page.** In Word, a data table with up to 10 rows or a list with up to 10 items
+  (nested ones count) moves to the next page instead of splitting, if it takes up to a third of the
+  page; in the default theme on A4, that is 8 one-line rows. A longer one splits, without leaving its
+  first or its last row or item alone when the two that stay together are short. The paragraph right
+  before a figure stays with it, as long as both fit on a page, and so does a last list item that
+  ends in a colon with the code block after it. Code blocks of up to 20 lines do not split. These
+  are Word's "keep with next" settings, so they can be changed in the document. The heights are
+  estimated. Tables and lists inside a special block or a blockquote are not covered.
+
 Sizes, line spacing, weights, margins and the heading font follow the CSS of the PDF: a variable
 the theme does not define takes the CSS fallback shown above, so DOCX and PDF agree. Sizes in `em`
 are relative to the body size, as in print. Line spacing is a minimum (Word's "at least"), so an

@@ -101,6 +101,9 @@ type DOCXGenerator struct {
 	// y blockSpacers los párrafos vacíos que cierran una sección o un grid,
 	// para compactCodeSpacers.
 	codeSpacers, blockSpacers map[domain.Paragraph]bool
+	// keep es lo que se anota del cuerpo para los cortes de hoja (ver
+	// docx_keep.go).
+	keep docxKeep
 	// unavailable junta lo que quedó como marcador (docx_unavailable.go).
 	unavailable unavailableCollector
 	// anchorLinks son los runs de links internos (#ancla) y anchorTargets
@@ -258,6 +261,7 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 	g.lastTableSpacer = nil
 	g.codeSpacers = map[domain.Paragraph]bool{}
 	g.blockSpacers = map[domain.Paragraph]bool{}
+	g.keep = newDocxKeep()
 	g.logger.Info("DOCX", "Building DOCX document...")
 	// Listas nativas (docx_lists.go): un numbering.xml por documento.
 	g.numbering = &docxNumbering{}
@@ -494,6 +498,9 @@ func (g *DOCXGenerator) Generate(astDoc *ast.AST, outputFile string, opts Genera
 		}
 	}
 
+	if err := g.keepBlocksTogether(doc); err != nil {
+		return fmt.Errorf("error keeping blocks together: %w", err)
+	}
 	if err := g.compactTrailingTableSpacer(doc); err != nil {
 		return fmt.Errorf("error formatting final table spacer: %w", err)
 	}
@@ -2216,6 +2223,7 @@ func (g *DOCXGenerator) renderParagraph(doc domain.Document, content string) err
 	if err := p.SetSpacingAfter(g.parseTwips(g.style.TextSpaceAfter)); err != nil {
 		return fmt.Errorf("invalid spacing after: %w", err)
 	}
+	g.keep.prose[p] = true
 
 	return g.renderInlineMarkdown(p, content)
 }
@@ -2565,6 +2573,7 @@ func (g *DOCXGenerator) renderCode(doc domain.Document, elem *ast.CodeElement) e
 		if err := p.SetKeepNext(true); err != nil {
 			return fmt.Errorf("invalid keepNext: %w", err)
 		}
+		g.keep.code[p] = true
 		r, err := p.AddRun()
 		if err != nil {
 			return err
@@ -2740,6 +2749,7 @@ func (g *DOCXGenerator) renderCodeLines(doc domain.Document, language, content s
 		before, after := 0, 0
 		if i == 0 {
 			g.codeMarks = append(g.codeMarks, docxCodeMark{para: p, language: language})
+			g.keep.code[p] = true
 			before = codeBlockMarginTwips
 		}
 		if i == len(lines)-1 {
@@ -2943,6 +2953,14 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 			if err != nil {
 				return err
 			}
+		}
+	}
+
+	// Dentro de un aviso o una cita la tabla va en una fila de la caja, y ahí
+	// queda solo el amarre del encabezado.
+	if docxBoxHost(doc) == nil {
+		if err := g.keepTableRows(table, headerRows, colWidths); err != nil {
+			return err
 		}
 	}
 
@@ -4811,6 +4829,7 @@ func (g *DOCXGenerator) renderCodeGroup(doc domain.Document, elem *ast.CodeGroup
 		if err != nil {
 			return err
 		}
+		g.keep.code[labelPara] = true
 		if err := labelPara.SetSpacingBefore(120); err != nil {
 			return fmt.Errorf("invalid spacing before: %w", err)
 		}
