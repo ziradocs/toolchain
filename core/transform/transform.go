@@ -94,6 +94,12 @@ func RunBuiltins(doc *ast.AST, builtins []Transform) (*ast.AST, error) {
 		if hadHeadings && !ast.UsesTypedHeadings(doc) {
 			return nil, fmt.Errorf("built-in transform #%d removed typed headings", i)
 		}
+		if !hadHardBreaks && ast.UsesHardBreaks(doc) {
+			// Un `<br>` que era texto pasó a ser un salto sin que la fuente
+			// cambie: `[ver \ref{fig:a}](u<br>v)` deja de ser un enlace cuando
+			// \ref se vuelve el suyo.
+			ast.SetTableContract(doc)
+		}
 		if issues := ast.ValidateNodeIDs(doc); len(issues) != 0 {
 			return nil, fmt.Errorf("built-in transform #%d: %s", i, issues[0].String())
 		}
