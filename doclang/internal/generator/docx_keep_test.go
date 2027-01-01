@@ -180,6 +180,7 @@ func TestDOCXKeep_List(t *testing.T) {
 		{"long with tall ends", "1. " + tall + "\n" + "2. b\n3. c\n4. d\n5. e\n6. f\n7. g\n8. h\n9. i\n10. j\n11. " + tall + "\n", []string{}},
 		{"two lists", "- uno\n- dos\n\nTexto.\n\n- tres\n- cuatro\n", []string{"uno", "tres"}},
 		{"colon before code", "1. uno\n2. dos\n3. corre esto:\n" + code, []string{"uno", "dos", "corre esto:", "ls"}},
+		{"colon before a code group", "1. uno\n2. corre esto:\n\n:::code-group\n```bash [npm]\nls\npwd\n```\n:::\n", []string{"uno", "corre esto:", "▸ npm", "ls"}},
 		{"code without colon", "1. uno\n2. dos\n3. corre esto\n" + code, []string{"uno", "dos", "ls"}},
 		{"colon before a paragraph", "1. uno\n2. dos:\n\nTexto.\n", []string{"uno"}},
 		{"long with colon before code", items(11) + "12. corre esto:\n" + code, []string{"i1", "i11", "corre esto:", "ls"}},
@@ -224,6 +225,9 @@ func TestDOCXKeep_FigureLead(t *testing.T) {
 		{"two figures", "Uno.\n\n![f](fig.png)\n\n![g](fig.png)\n", []string{"Uno."}},
 		{"figure that fills the page", "Uno.\n\n![f](alta.png)\n", []string{}},
 		{"long paragraph", long + "\n\n![f](fig.png)\n", []string{}},
+		{"heading with only an image", "Uno.\n\n## ![x](fig.png)\n\nDos.\n", []string{}},
+		{"item with only an image", "- ![x](fig.png)\n\n![f](fig.png)\n", []string{}},
+		{"tall headings", strings.Repeat("## "+long[:600]+"\n\n", 3) + "Uno.\n\n![f](fig.png)\n", []string{}},
 		{"after a table", "| a |\n|---|\n| 1 |\n\n![f](fig.png)\n", []string{"a"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -273,6 +277,8 @@ func TestDOCXKeep_Limits(t *testing.T) {
 		{"as tall as it can be with what follows", heights(3, 1000), 0, page/2 - 3000, []int{0, 1}},
 		{"one twip taller with what follows", heights(3, 1000), 0, page/2 - 2999, nil},
 		{"tallest pairs", heights(12, 1200), 0, 0, []int{0, 10}},
+		{"last pair with what follows, as tall as it can be", heights(12, 1200), 0, page*9/10 - 2400, []int{0, 10}},
+		{"last pair with what follows, one twip taller", heights(12, 1200), 0, page*9/10 - 2399, []int{0}},
 		{"pairs one twip taller", heights(12, 1201), 0, 0, nil},
 	} {
 		if got := g.keepTogether(tc.heights, tc.head, tc.tail); !slices.Equal(got, tc.want) {
@@ -281,8 +287,9 @@ func TestDOCXKeep_Limits(t *testing.T) {
 	}
 }
 
-// Lo mismo en una tabla sin encabezado, que puede venir de un --filter.
-func TestDOCXKeep_BoxedTableWithoutHeader(t *testing.T) {
+// En una tabla sin encabezado la primera fila también se puede partir, dentro
+// de un aviso o en la hoja: si no, LibreOffice perdía las que siguen.
+func TestDOCXKeep_TableWithoutHeader(t *testing.T) {
 	cells := [][]string{{"a", "b"}, {"c", "d"}, {"e", "f"}}
 	block := &ast.SpecialBlockElement{BlockType: "info", Elements: []ast.Element{&ast.TableElement{Rows: cells}}}
 	doc := buildDOCXXML(t, &ast.AST{ContentBlocks: []ast.ContentBlock{{Title: "T", Elements: []ast.Element{block, &ast.TableElement{Rows: cells}}}}}, GeneratorOptions{Theme: "professional"})
@@ -292,9 +299,54 @@ func TestDOCXKeep_BoxedTableWithoutHeader(t *testing.T) {
 	}
 	for k, name := range []string{"in a callout", "in the page"} {
 		for i, row := range docxRowPattern.FindAllString(tables[k].xml, -1) {
-			if got, want := strings.Contains(row, "<w:cantSplit>"), i > 0 || k == 1; got != want {
+			if got, want := strings.Contains(row, "<w:cantSplit>"), i > 0; got != want {
 				t.Errorf("%s: row %d: cantSplit = %v, want %v", name, i, got, want)
 			}
 		}
+	}
+}
+
+// Una fila sin celdas en la fuente va con la que sigue, como las demás: si se
+// cortaba la cadena, LibreOffice no dibujaba las filas siguientes.
+func TestDOCXKeep_TableWithEmptyRow(t *testing.T) {
+	for _, n := range []int{2, 3} { // la fila que va vacía
+		lines := strings.Split(strings.TrimSpace(keepTableSource(5, "")), "\n")
+		lines[n+1] = "|"
+		doc, _ := generateDocxFromSource(t, "# T\n\nAntes.\n\n"+strings.Join(lines, "\n")+"\n\nDespués.\n", GeneratorOptions{Theme: "professional"})
+		tables := docxDataTables(doc)
+		if len(tables) != 1 {
+			t.Fatalf("want 1 table, got %d", len(tables))
+		}
+		if got, want := keepNextRows(t, tables[0].xml), seq(1, 4); !slices.Equal(got, want) {
+			t.Errorf("row %d empty: rows kept with the next one = %v, want %v", n, got, want)
+		}
+	}
+}
+
+// Las imágenes que no caben una junto a otra suman su alto.
+func TestDOCXKeep_StackedImagesAreTall(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "i.png"), pngOfSize(t, 90, 90), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		images int
+		want   []int
+	}{{1, seq(1, 2)}, {40, nil}} {
+		src := "| a | b |\n|---|---|\n| 1 | x |\n| 2 | " + strings.Repeat("![i](i.png) ", tc.images) + "|\n| 3 | x |\n"
+		doc, _ := generateDocxFromSource(t, "# T\n\n"+src, GeneratorOptions{Theme: "professional", AssetRoot: dir, SourceDir: dir})
+		if got := keepNextRows(t, docxDataTables(doc)[0].xml); !slices.Equal(got, tc.want) {
+			t.Errorf("%d images: rows kept with the next one = %v, want %v", tc.images, got, tc.want)
+		}
+	}
+}
+
+// El nombre de archivo es el primer párrafo del bloque de código.
+func TestDOCXKeep_ListBeforeCodeWithFilename(t *testing.T) {
+	code := &ast.CodeElement{Language: "bash", Content: "ls\npwd", Filename: "correr.sh"}
+	list := &ast.PointsElement{ListType: "ordered", Items: []ast.PointItem{{Content: "uno"}, {Content: "corre esto:"}}}
+	doc := buildDOCXXML(t, &ast.AST{ContentBlocks: []ast.ContentBlock{{Title: "T", Elements: []ast.Element{list, code}}}}, GeneratorOptions{Theme: "professional"})
+	if got, want := keepNextTexts(doc), []string{"uno", "corre esto:", "correr.sh", "ls"}; !slices.Equal(got, want) {
+		t.Errorf("kept paragraphs = %q, want %q", got, want)
 	}
 }

@@ -125,7 +125,7 @@ func (g *DOCXGenerator) keepLead(blocks []domain.Block, i int) error {
 	_, item := lead.Numbering()
 	switch {
 	case docxFigure(p):
-		if (!item && !g.keep.prose[lead]) || docxParagraphEmpty(lead) || docxFigure(lead) {
+		if (!item && !g.keep.prose[lead]) || docxFigure(lead) {
 			return nil
 		}
 	case g.keep.code[p]:
@@ -239,9 +239,10 @@ func docxKeepWithNext(p domain.Paragraph) error {
 	return nil
 }
 
-// docxFigure dice si p es una figura: una imagen sin texto.
+// docxFigure dice si p es una figura: una imagen sin texto, que no es un
+// encabezado.
 func docxFigure(p domain.Paragraph) bool {
-	return len(p.Images()) > 0 && strings.TrimSpace(p.Text()) == ""
+	return len(p.Images()) > 0 && !docxHeading(p) && strings.TrimSpace(p.Text()) == ""
 }
 
 // docxHeading dice si p es un encabezado, que por su estilo va con lo que
@@ -340,13 +341,17 @@ func (g *DOCXGenerator) docxParagraphTwips(p domain.Paragraph, width int) int {
 	flush()
 
 	const emuPerTwip = 635
-	images := 0
+	images, rowWidth, rowHeight := 0, 0, 0
 	for _, img := range p.Images() {
-		images = max(images, img.Size().HeightEMU/emuPerTwip)
+		w, h := img.Size().WidthEMU/emuPerTwip, max(img.Size().HeightEMU/emuPerTwip, line)
+		if rowWidth > 0 && rowWidth+w > width { // no cabe junto a la anterior
+			images, rowWidth, rowHeight = images+rowHeight, 0, 0
+		}
+		rowWidth, rowHeight = rowWidth+w, max(rowHeight, h)
 	}
+	images += rowHeight
 	if images > 0 {
 		lines-- // la imagen hace el alto de su renglón
-		images = max(images, line)
 	}
 	return p.SpacingBefore() + p.SpacingAfter() + lines*line + images
 }

@@ -2858,7 +2858,7 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 	}
 
 	// Dentro de un aviso, LibreOffice no dibuja la tabla en alguna posición de
-	// la hoja si su primera fila, de encabezado o de datos, no se puede partir.
+	// la hoja si su encabezado no se puede partir.
 	boxed := docxBoxHost(doc) != nil
 
 	// Header row
@@ -2925,10 +2925,10 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 		if err != nil {
 			continue
 		}
-		// La primera fila sí puede partirse: con el encabezado y esa fila al
-		// pie de la hoja y las dos indivisibles, LibreOffice no dibuja las
-		// filas que siguen.
-		if i > 0 || (headerRows == 0 && !boxed) {
+		// La primera fila sí puede partirse, con encabezado o sin él: si queda
+		// al pie de la hoja y no se puede partir, LibreOffice no dibuja las
+		// filas que siguen y, dentro de un aviso, ni la tabla.
+		if i > 0 {
 			_ = dataRow.SetCantSplit(true)
 		}
 		striped := g.style.TableStripeEnabled && g.style.TableStripeBg != "" && i%2 == 1
@@ -2942,12 +2942,12 @@ func (g *DOCXGenerator) renderTable(doc domain.Document, elem *ast.TableElement)
 			if striped {
 				_ = cell.SetShading(g.parseColor(g.style.TableStripeBg))
 			}
-			if j >= len(row) {
-				continue
-			}
 
+			// Una celda que falta en la fuente también lleva su párrafo: sin
+			// él, una fila vacía no puede ir con la que sigue (ver
+			// keepTableRows) y LibreOffice no dibujaba las demás.
 			p, err := g.addTableCellParagraph(cell, elem.ColumnAlign, j, colWidths[j])
-			if err != nil {
+			if err != nil || j >= len(row) {
 				continue
 			}
 
