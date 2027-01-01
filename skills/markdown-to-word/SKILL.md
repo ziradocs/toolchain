@@ -10,14 +10,14 @@ The Markdown file is the source and `doclang` makes the Word file. Do not write 
 
 ## Before you build
 
-A build replaces the `.docx` with the name of the `.md`, and a failed build deletes it. If that `.docx` already exists and you did not make it, use another `--output` folder or ask the user.
+A build replaces the `.docx` (or the `.pdf`, with `--format pdf`) with the name of the `.md`, and a failed build deletes it. If that file already exists and you did not make it, use another `--output` folder or ask the user.
 
 ## Convert a file that already exists
 
 Do not print or rewrite the file: plain Markdown builds as it is, and its content does not have to pass through you.
 
 ```bash
-grep -nE '\[\^[^]]+\]|\$[^$ ]([^$]*[^$ ])?\$|\\[([]|</?(table|div|span|p|a|b|i|center|img|picture|video|details|summary)[ >]|!\[[^]]*\]\(https?:' report.md
+grep -niE '\[\^[^]]+\]|\$[^$ ]([^$]*[^$ ])?\$|\\[([]|</?(table|div|span|p|a|b|i|strong|em|font|h[1-6]|ul|ol|li|hr|center|img|picture|video|details|summary)[ />]|!\[[^]]*\]\(https?:' report.md
 doclang build report.md --format docx --output . --default-lang en --log-level warn --fail-on-unavailable
 ```
 
@@ -29,7 +29,9 @@ The build writes `report.docx`. Pass the language of the text (`en`, `es-MX`, `p
 
 `grep` lists what Word would show as plain text or leave out: footnotes, inline formulas, HTML tags and images from a URL. Ignore matches that are code or prices. If there are real ones, fix those lines in a copy or tell the user. An image from a URL stops the build: download it and link the local file.
 
-If the file starts with its own `---` block, build a copy with `mode: flex` added to that block, plus `toc: false` and `numbering: false` unless the user wants them.
+If the file starts with its own `---` block, add `mode: flex` to that block in a copy, `build/report.md`, plus `toc: false` and `numbering: false` unless the user wants them. Build the copy with `--base-dir .`, which keeps the images working.
+
+Tell the user the command you used, so that the next build keeps the same options.
 
 ## Write a new document
 
@@ -84,7 +86,7 @@ If there is a `.md` with the name of the `.docx`, it is the source: find the lin
 
 ## Finish
 
-If the build prints nothing, it worked. An `Error:` or `WARNING` names the line to fix. When you wrote charts, diagrams or wide tables, look at them once if the tools are there, opening only the pages that have them, all in one step: `soffice --headless --convert-to pdf report.docx && pdftoppm -r 50 -png report.pdf page`.
+If the build prints nothing, it worked. An `Error:` or `WARNING` names the line to fix. When you wrote charts, diagrams or wide tables, look at them once if the tools are there, opening only the pages that have them, all in one step: `d=$(mktemp -d) && soffice --headless --convert-to pdf --outdir "$d" report.docx && pdftoppm -r 50 -png "$d/report.pdf" "$d/page" && ls "$d"`.
 
 Tell the user where the `.docx` and the `.md` are and that later changes go in the `.md`. With a table of contents, Word asks to update the fields when it opens the file: accepting fills in its page numbers.
 
