@@ -683,7 +683,7 @@ Rules, because these values end up in Word's XML:
   (nested ones count) moves to the next page instead of splitting, if it takes up to a third of the
   page; in the default theme on A4, that is 8 one-line rows. A longer one splits. With four rows or
   items or more, it does not leave its first or its last one alone when the two that stay together
-  are short. The last item of a list, and the first row of a table, can still split between two of
+  are short. The last item of a list, and the first rows of a table, can still split between two of
   their own lines. The paragraph right before a figure stays with it, unless that paragraph is long
   (over a third of the page with its headings) or the two fill almost the whole page. The same goes
   for a last list item before a figure, or before a code block if the item ends in a colon; a list
