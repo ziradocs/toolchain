@@ -5,6 +5,7 @@ package generator
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/mmonterroca/docxgo/v2/domain"
@@ -36,11 +37,8 @@ const (
 	docxKeepMaxItems = 10
 	// docxKeepMaxPage es lo más que mide una tabla o una lista que se mantiene
 	// junta, en partes del alto de texto de la hoja. Es también, con sus
-	// encabezados, el hueco más grande que puede dejar.
+	// encabezados, el hueco más grande que deja si no presenta nada.
 	docxKeepMaxPage = 1.0 / 3
-	// docxKeepMaxChain es el tope de una lista con el bloque de código o la
-	// figura que presenta su último elemento.
-	docxKeepMaxChain = 1.0 / 2
 	// docxKeepMaxPair: en lo que sí se parte, las dos primeras filas (con el
 	// encabezado) o los dos primeros elementos van juntos, y los dos últimos
 	// también, si no pasan de esto. Un elemento de varios renglones no se ve
@@ -49,10 +47,10 @@ const (
 	// docxKeepMinSplit: con menos filas o elementos, los dos pares de arriba
 	// serían la tabla o la lista completa. Es el mismo número que usa el PDF.
 	docxKeepMinSplit = 4
-	// docxKeepMaxFigure: el párrafo que presenta una figura va con ella si,
-	// con sus encabezados, la figura y la leyenda, cabe en esto de la hoja. Lo
-	// que falta es para el error del alto estimado.
-	docxKeepMaxFigure = 0.9
+	// docxKeepMaxChain es lo más que mide lo que va amarrado a una figura o a
+	// un bloque de código, con ellos, la leyenda y los encabezados de antes.
+	// Lo que falta de la hoja es para el error del alto estimado.
+	docxKeepMaxChain = 0.9
 )
 
 // docxKeep es lo que se anota al escribir el cuerpo para keepBlocksTogether.
@@ -136,7 +134,7 @@ func (g *DOCXGenerator) keepLead(blocks []domain.Block, i int) error {
 		return nil
 	}
 	moved := g.headingsTwips(blocks, i-1) + g.docxParagraphTwips(lead, g.textTwips())
-	if moved > g.pageTwips(docxKeepMaxPage) || moved+g.chainTwips(blocks, i) > g.pageTwips(docxKeepMaxFigure) {
+	if moved > g.pageTwips(docxKeepMaxPage) || !g.chainFits(blocks, i-1) {
 		return nil
 	}
 	return docxKeepWithNext(lead)
@@ -144,17 +142,28 @@ func (g *DOCXGenerator) keepLead(blocks []domain.Block, i int) error {
 
 // keepListItems mantiene en una hoja una lista corta, la de los n párrafos
 // desde blocks[i], y en una que se parte no deja solo al primero ni al último.
+//
+// La lista corta va además con la figura o el código que presenta su último
+// elemento. Si no caben juntos, ese elemento se queda con su lista: amarrado a
+// lo que sigue, la lista se partía casi en cualquier lugar de la hoja.
 func (g *DOCXGenerator) keepListItems(blocks []domain.Block, i, n int) error {
-	heights, tail := make([]int, n), 0
+	heights := make([]int, n)
 	for k := range heights {
 		heights[k] = g.docxParagraphTwips(blocks[i+k].Paragraph, g.textTwips())
 	}
-	if blocks[i+n-1].Paragraph.KeepNext() {
-		tail = g.chainTwips(blocks, i+n)
-	}
-	for _, k := range g.keepTogether(heights, 0, tail) {
+	kept := g.keepTogether(heights, 0)
+	whole := len(kept) == n-1
+	for _, k := range slices.Backward(kept) {
+		if !whole && !g.chainFits(blocks, i+k) {
+			continue
+		}
 		if err := docxKeepWithNext(blocks[i+k].Paragraph); err != nil {
 			return err
+		}
+	}
+	if last := blocks[i+n-1].Paragraph; whole && last.KeepNext() && !g.chainFits(blocks, i+n-1) {
+		if err := last.SetKeepNext(false); err != nil {
+			return fmt.Errorf("invalid keepNext: %w", err)
 		}
 	}
 	return nil
@@ -186,7 +195,7 @@ func (g *DOCXGenerator) keepTableRows(table domain.Table, headerRows int, widths
 		}
 		heights = append(heights, height)
 	}
-	kept := g.keepTogether(heights, head, 0)
+	kept := g.keepTogether(heights, head)
 	if len(kept) > 0 && kept[0] == 0 && len(kept) < len(heights)-1 {
 		if err := rows[headerRows+1].SetCantSplit(false); err != nil {
 			return fmt.Errorf("invalid cantSplit: %w", err)
@@ -205,14 +214,14 @@ func (g *DOCXGenerator) keepTableRows(table domain.Table, headerRows int, widths
 }
 
 // keepTogether dice cuáles de las filas o elementos de alto heights van con el
-// que sigue. head es el alto del encabezado, que va con el primero, y tail el
-// de lo que va amarrado al último.
-func (g *DOCXGenerator) keepTogether(heights []int, head, tail int) []int {
+// que sigue: todos menos el último si es corta. head es el alto del encabezado,
+// que va con el primero.
+func (g *DOCXGenerator) keepTogether(heights []int, head int) []int {
 	n, total := len(heights), head
 	for _, h := range heights {
 		total += h
 	}
-	if n <= docxKeepMaxItems && total <= g.pageTwips(docxKeepMaxPage) && total+tail <= g.pageTwips(docxKeepMaxChain) {
+	if n <= docxKeepMaxItems && total <= g.pageTwips(docxKeepMaxPage) {
 		all := make([]int, max(n-1, 0))
 		for k := range all {
 			all[k] = k
@@ -226,7 +235,7 @@ func (g *DOCXGenerator) keepTogether(heights []int, head, tail int) []int {
 	if head+heights[0]+heights[1] <= g.pageTwips(docxKeepMaxPair) {
 		pairs = append(pairs, 0)
 	}
-	if last := heights[n-2] + heights[n-1]; last <= g.pageTwips(docxKeepMaxPair) && last+tail <= g.pageTwips(docxKeepMaxFigure) {
+	if heights[n-2]+heights[n-1] <= g.pageTwips(docxKeepMaxPair) {
 		pairs = append(pairs, n-2)
 	}
 	return pairs
@@ -272,6 +281,16 @@ func (g *DOCXGenerator) chainTwips(blocks []domain.Block, i int) int {
 		}
 	}
 	return total
+}
+
+// chainFits dice si cabe en una hoja lo que queda junto al amarrar blocks[i] con
+// el que sigue, contando lo que ya va amarrado antes y después.
+func (g *DOCXGenerator) chainFits(blocks []domain.Block, i int) bool {
+	total := g.docxParagraphTwips(blocks[i].Paragraph, g.textTwips()) + g.chainTwips(blocks, i+1)
+	for i--; i >= 0 && blocks[i].Paragraph != nil && (blocks[i].Paragraph.KeepNext() || docxHeading(blocks[i].Paragraph)); i-- {
+		total += g.docxParagraphTwips(blocks[i].Paragraph, g.textTwips())
+	}
+	return total <= g.pageTwips(docxKeepMaxChain)
 }
 
 func (g *DOCXGenerator) textTwips() int { return int(g.contentWidthIn * 1440) }

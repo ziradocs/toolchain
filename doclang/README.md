@@ -681,13 +681,15 @@ Rules, because these values end up in Word's XML:
 
 - **What stays on one page.** In Word, a data table with up to 10 rows or a list with up to 10 items
   (nested ones count) moves to the next page instead of splitting, if it takes up to a third of the
-  page; in the default theme on A4, that is 8 one-line rows. A longer one splits, without leaving its
-  first or its last row or item alone when the two that stay together are short. The paragraph right
-  before a figure stays with it, unless that paragraph is long (over a third of the page with its
-  headings) or the two fill almost the whole page. A last list item that ends in a colon stays with
-  the code block after it. Code blocks of up to 20 lines do not split. These
-  are Word's "keep with next" settings, so they can be changed in the document. The heights are
-  estimated. Nothing of this applies
+  page; in the default theme on A4, that is 8 one-line rows. A longer one splits. With four rows or
+  items or more, it does not leave its first or its last one alone when the two that stay together
+  are short. The last item of a list, and the first row of a table, can still split between two of
+  their own lines. The paragraph right before a figure stays with it, unless that paragraph is long
+  (over a third of the page with its headings) or the two fill almost the whole page. The same goes
+  for a last list item before a figure, or before a code block if the item ends in a colon; a list
+  that stays on one page goes there whole with them, or without them if they do not fit. Code blocks
+  of up to 20 lines do not split. These are Word's "keep with next" settings, so they can be changed
+  in the document. The heights are estimated. Nothing of this applies
   inside a special block or a blockquote.
 
 Sizes, line spacing, weights, margins and the heading font follow the CSS of the PDF: a variable

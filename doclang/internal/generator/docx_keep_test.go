@@ -194,15 +194,108 @@ func TestDOCXKeep_List(t *testing.T) {
 	}
 }
 
-// Una lista corta y el código que presenta pueden pasar juntos del tope: el
-// último elemento sigue con el código y la lista se parte.
-func TestDOCXKeep_ListAndCodeOverTheLimit(t *testing.T) {
-	src := "1. uno\n2. dos\n3. tres\n4. cuatro\n5. cinco\n6. seis\n7. corre esto:\n\n```\n" + strings.Repeat("x\n", codeBlockKeepTogetherMaxLines) + "```\n"
-	doc, _ := generateDocxFromSource(t, "# T\n\n"+src, GeneratorOptions{Theme: "professional"})
-	got := keepNextTexts(doc)
-	want := []string{"uno", "seis", "corre esto:"}
-	if len(got) < len(want) || !slices.Equal(got[:len(want)], want) {
-		t.Errorf("kept paragraphs = %q, want them to start with %q", got, want)
+// Una lista corta va entera con lo que presenta su último elemento, aunque sea
+// alto. Si no caben juntos en la hoja, no se parte: lo que sigue pasa solo.
+func TestDOCXKeep_ListBeforeSomethingTall(t *testing.T) {
+	dir := t.TempDir()
+	for name, height := range map[string]int{"media.png": 500, "alta.png": 780} {
+		if err := os.WriteFile(filepath.Join(dir, name), pngOfSize(t, 300, height), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	steps := func(n int) string {
+		var b strings.Builder
+		for i := 1; i < n; i++ {
+			fmt.Fprintf(&b, "%d. i%d\n", i, i)
+		}
+		fmt.Fprintf(&b, "%d. fin:\n\n", n)
+		return b.String()
+	}
+	code := "```\n" + strings.Repeat("x\n", codeBlockKeepTogetherMaxLines) + "```\n"
+	for _, tc := range []struct {
+		name, src string
+		want      []string // los elementos que van con el que sigue
+	}{
+		{"two steps and a figure", steps(2) + "![f](media.png)\n", []string{"i1", "fin:"}},
+		{"three steps and the longest code", steps(3) + code, []string{"i1", "i2", "fin:"}},
+		{"seven steps and the longest code", steps(7) + code, []string{"i1", "i2", "i3", "i4", "i5", "i6", "fin:"}},
+		{"one step and a figure that fits", steps(1) + "![f](alta.png)\n", []string{"fin:"}},
+		{"list and figure do not fit in a page", steps(7) + "![f](alta.png)\n", []string{"i1", "i2", "i3", "i4", "i5", "i6"}},
+		{"long list, same figure", steps(12) + "![f](alta.png)\n", []string{"i1", "i11", "fin:"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, _ := generateDocxFromSource(t, "# T\n\nAntes:\n\n"+tc.src, GeneratorOptions{Theme: "professional", AssetRoot: dir, SourceDir: dir})
+			got := slices.DeleteFunc(keepNextTexts(doc), func(s string) bool { return s == "x" })
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("kept items = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// El primer par de una lista que se parte cuenta los encabezados de antes y lo
+// que ya va con su segundo elemento: una cadena más alta que la hoja dejaba una
+// hoja casi vacía.
+func TestDOCXKeep_FirstPairBeforeATallImage(t *testing.T) {
+	dir := t.TempDir()
+	for name, height := range map[string]int{"fig.png": 420, "alta.png": 740} {
+		if err := os.WriteFile(filepath.Join(dir, name), pngOfSize(t, 300, height), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := strings.TrimSpace(strings.Repeat("Texto de varios renglones. ", 12))
+	for _, tc := range []struct {
+		image string
+		want  []string
+	}{
+		{"fig.png", []string{first, "dos", "cinco"}},
+		{"alta.png", []string{"dos", "cinco"}},
+	} {
+		src := "# T\n\n## Uno\n\n### Dos\n\n- " + first + "\n- dos\n- ![f](" + tc.image + ")\n- cuatro\n- cinco\n- seis\n"
+		doc, _ := generateDocxFromSource(t, src, GeneratorOptions{Theme: "professional", AssetRoot: dir, SourceDir: dir})
+		if got := keepNextTexts(doc); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: kept paragraphs = %q, want %q", tc.image, got, tc.want)
+		}
+	}
+}
+
+// El alto estimado cuenta los saltos de línea, el corte después de un guion y
+// la imagen como el alto de su renglón.
+func TestDOCXKeep_EstimatedHeight(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "i.png"), pngOfSize(t, 60, 60), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const imageTwips = 60 * 15 // a 96 puntos por pulgada
+	for _, tc := range []struct {
+		text         string
+		lines, image int
+	}{
+		{"uno", 1, 0},
+		{"uno<br>dos<br>tres", 3, 0},
+		{"[uno<br>dos<br>tres](https://example.com)", 3, 0},
+		{"aaaaa bbbbbbb-ccccccc ddddd", 2, 0},
+		{"aaaaa bbbbbbbcccccccc ddddd", 3, 0},
+		{"uno ![i](i.png)", 0, imageTwips},
+	} {
+		g := NewDOCXGenerator(newTestLogger(), dir)
+		out := filepath.Join(t.TempDir(), "o.docx")
+		if err := g.Generate(parseDocLang(t, "# T\n\n"+tc.text+"\n"), out, GeneratorOptions{Theme: "professional", AssetRoot: dir, SourceDir: dir}); err != nil {
+			t.Fatal(err)
+		}
+		if len(g.keep.prose) != 1 {
+			t.Fatalf("%q: want 1 paragraph, got %d", tc.text, len(g.keep.prose))
+		}
+		for p := range g.keep.prose {
+			line := 0
+			for _, r := range p.Runs() {
+				line = max(line, g.style.BodyLineTwips, docxRenderedHalfPoints(r.Size())*12)
+			}
+			got := g.docxParagraphTwips(p, 2000) - p.SpacingBefore() - p.SpacingAfter()
+			if want := tc.lines*line + tc.image; got != want {
+				t.Errorf("%q: height = %d twips, want %d", tc.text, got, want)
+			}
+		}
 	}
 }
 
@@ -260,28 +353,23 @@ func TestDOCXKeep_FigureWithCaption(t *testing.T) {
 func TestDOCXKeep_Limits(t *testing.T) {
 	g := &DOCXGenerator{contentHeightIn: 10}
 	heights := func(n, h int) []int { return slices.Repeat([]int{h}, n) }
-	page := 14400
 	for _, tc := range []struct {
-		name       string
-		heights    []int
-		head, tail int
-		want       []int
+		name    string
+		heights []int
+		head    int
+		want    []int
 	}{
-		{"none", nil, 0, 0, nil},
-		{"one", heights(1, 100), 100, 0, nil},
-		{"most items", heights(10, 100), 0, 0, seq(0, 8)},
-		{"one more item", heights(11, 100), 0, 0, []int{0, 9}},
-		{"as tall as it can be", heights(3, 1500), 300, 0, []int{0, 1}},
-		{"one twip taller", heights(3, 1500), 301, 0, nil},
-		{"one twip taller, enough to split", heights(4, 1200), 1, 0, []int{2}},
-		{"as tall as it can be with what follows", heights(3, 1000), 0, page/2 - 3000, []int{0, 1}},
-		{"one twip taller with what follows", heights(3, 1000), 0, page/2 - 2999, nil},
-		{"tallest pairs", heights(12, 1200), 0, 0, []int{0, 10}},
-		{"last pair with what follows, as tall as it can be", heights(12, 1200), 0, page*9/10 - 2400, []int{0, 10}},
-		{"last pair with what follows, one twip taller", heights(12, 1200), 0, page*9/10 - 2399, []int{0}},
-		{"pairs one twip taller", heights(12, 1201), 0, 0, nil},
+		{"none", nil, 0, nil},
+		{"one", heights(1, 100), 100, nil},
+		{"most items", heights(10, 100), 0, seq(0, 8)},
+		{"one more item", heights(11, 100), 0, []int{0, 9}},
+		{"as tall as it can be", heights(3, 1500), 300, []int{0, 1}},
+		{"one twip taller", heights(3, 1500), 301, nil},
+		{"one twip taller, enough to split", heights(4, 1200), 1, []int{2}},
+		{"tallest pairs", heights(12, 1200), 0, []int{0, 10}},
+		{"pairs one twip taller", heights(12, 1201), 0, nil},
 	} {
-		if got := g.keepTogether(tc.heights, tc.head, tc.tail); !slices.Equal(got, tc.want) {
+		if got := g.keepTogether(tc.heights, tc.head); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
 		}
 	}
