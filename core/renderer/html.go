@@ -147,7 +147,7 @@ func renderElementToHTML(element ast.Element, variables map[string]interface{}, 
 		return renderSpecialBlockElement(elem, variables, ctx)
 
 	case *ast.CodeGroupElement:
-		return renderCodeGroupElement(elem, variables)
+		return renderCodeGroupElement(elem, variables, ctx)
 
 	case *ast.GridElement:
 		return renderGridElement(elem, variables, ctx)
@@ -2934,9 +2934,14 @@ func renderSpecialBlockElement(elem *ast.SpecialBlockElement, variables map[stri
 	return html.String()
 }
 
-// renderCodeGroupElement procesa grupos de código con tabs
-func renderCodeGroupElement(elem *ast.CodeGroupElement, variables map[string]interface{}) string {
+// renderCodeGroupElement procesa grupos de código con tabs. En papel no hay
+// pestañas: cada bloque lleva además su etiqueta en un .code-group-label, que
+// en pantalla no se ve (hidden) y que las reglas de impresión muestran en vez
+// de la barra. Una etiqueta vacía toma ahí el lenguaje o "Código N", como en
+// el DOCX.
+func renderCodeGroupElement(elem *ast.CodeGroupElement, variables map[string]interface{}, ctx *RenderContext) string {
 	var html strings.Builder
+	codeLabel := labels.ForLanguage(contextLang(ctx)).Code
 
 	html.WriteString(`<div class="code-group">`)
 
@@ -2966,7 +2971,15 @@ func renderCodeGroupElement(elem *ast.CodeGroupElement, variables map[string]int
 		}
 		content := EscapeHTML(codeBody(block.Content, variables))
 		language := EscapeHTMLAttribute(block.Language)
+		label := substituteLineSecure(block.Label, variables)
+		if label == "" {
+			label = EscapeHTML(block.Language)
+		}
+		if label == "" {
+			label = fmt.Sprintf("%s %d", codeLabel, i+1)
+		}
 		fmt.Fprintf(&html, `<div class="code-group-block%s" data-index="%d">`, activeClass, i)
+		fmt.Fprintf(&html, `<div class="code-group-label" hidden>%s</div>`, label)
 		fmt.Fprintf(&html, `<pre><code class="language-%s">%s</code></pre>`, language, content)
 		html.WriteString("</div>")
 	}

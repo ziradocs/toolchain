@@ -4,6 +4,7 @@
 package renderer
 
 import (
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -576,6 +577,39 @@ func TestRenderCodeGroupLabelMatchesLabelHTML(t *testing.T) {
 			if m[1] != want || group.CodeBlocks[0].LabelHTML != want {
 				t.Errorf("%q literal=%v: HTML %q, labelHTML %q, want %q", tc.label, literal, m[1], group.CodeBlocks[0].LabelHTML, want)
 			}
+		}
+	}
+}
+
+// La etiqueta que va con cada bloque en papel dice lo mismo que el botón de
+// su pestaña. Si la pestaña no tiene etiqueta, o la suya se queda vacía al
+// sustituir, en papel dice el lenguaje o "Código N", como en el DOCX; el botón
+// sigue vacío.
+func TestRenderCodeGroupPrintedLabel(t *testing.T) {
+	vars := map[string]interface{}{"v": "<i>", "nada": ""}
+	group := ast.NewCodeGroupElement(diagnostics.Position{})
+	group.CodeBlocks = []ast.CodeBlock{
+		{Language: "bash", Label: "<b>a</b> {{v}}", Content: "a"},
+		{Language: "c<", Content: "b"},
+		{Language: "go", Label: "{{nada}}", Content: "c"},
+		{Content: "d"},
+	}
+	button := regexp.MustCompile(`<button[^>]*>([^<]*)</button>`)
+	printed := regexp.MustCompile(`data-index="\d"><div class="code-group-label" hidden>([^<]*)</div><pre>`)
+	texts := func(re *regexp.Regexp, out string) []string {
+		var got []string
+		for _, m := range re.FindAllStringSubmatch(out, -1) {
+			got = append(got, m[1])
+		}
+		return got
+	}
+	for lang, last := range map[string]string{"": "Código 4", "en": "Code 4"} {
+		out := RenderElementToHTML(group, vars, &RenderContext{Lang: lang})
+		if got, want := texts(button, out), []string{"&lt;b&gt;a&lt;/b&gt; &lt;i&gt;", "", "", ""}; !reflect.DeepEqual(got, want) {
+			t.Errorf("lang %q: tabs %q, want %q", lang, got, want)
+		}
+		if got, want := texts(printed, out), []string{"&lt;b&gt;a&lt;/b&gt; &lt;i&gt;", "c&lt;", "go", last}; !reflect.DeepEqual(got, want) {
+			t.Errorf("lang %q: printed labels %q, want %q", lang, got, want)
 		}
 	}
 }
