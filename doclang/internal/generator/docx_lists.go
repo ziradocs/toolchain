@@ -251,6 +251,7 @@ func (g *DOCXGenerator) addListParagraph(doc domain.Document, numID, level int) 
 	if err := p.SetSpacingAfter(g.parseTwips(g.style.TextSpaceAfter) / 2); err != nil {
 		return nil, fmt.Errorf("invalid spacing after: %w", err)
 	}
+	g.keep.items = append(g.keep.items, p)
 	return p, nil
 }
 
@@ -263,7 +264,9 @@ func (g *DOCXGenerator) renderPoints(doc domain.Document, elem *ast.PointsElemen
 	if listType == "" {
 		listType = "unordered"
 	}
-	return g.renderPointItems(doc, elem.Items, listType, docxListStart(elem.Start, elem.Items), 0, docxTypedPoints(elem.Items))
+	return g.keepList(func() error {
+		return g.renderPointItems(doc, elem.Items, listType, docxListStart(elem.Start, elem.Items), 0, docxTypedPoints(elem.Items))
+	})
 }
 
 // renderPointItems escribe una lista en level. Una lista tipada
@@ -338,7 +341,7 @@ func (g *DOCXGenerator) addCheckbox(p domain.Paragraph, checked bool) error {
 }
 
 func (g *DOCXGenerator) renderChecklist(doc domain.Document, elem *ast.ChecklistElement) error {
-	return g.renderChecklistItems(doc, elem.Items, 0)
+	return g.keepList(func() error { return g.renderChecklistItems(doc, elem.Items, 0) })
 }
 
 func (g *DOCXGenerator) renderChecklistItems(doc domain.Document, items []ast.ChecklistItem, level int) error {
