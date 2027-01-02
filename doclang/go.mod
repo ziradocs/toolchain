@@ -5,7 +5,7 @@ go 1.26.12
 require (
 	github.com/mazznoer/csscolorparser v0.1.8
 	github.com/mmonterroca/docxgo/v2 v2.18.1-0.20261215123347-0272c8943789
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/spf13/cobra v1.10.2
 	github.com/yuin/goldmark v1.8.7
 	go.yaml.in/yaml/v3 v3.0.6
